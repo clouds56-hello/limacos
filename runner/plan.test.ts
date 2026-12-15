@@ -144,6 +144,16 @@ test("the whole-system Darling guest is independent of user-mode QEMU and the na
   expect(plan(cli, "arm64", host, "test", { vm: true }).missing.join()).toContain("automated checks");
   const bundle = { ...cli, inventory: { ...cli.inventory!, bundleId: "example.test" } };
   expect(plan(bundle, "arm64", host, "run", { vm: true }).missing.join()).toContain("standalone");
+  const hud = readRecipe(join(import.meta.dir, "../recipes/deephud.json"));
+  const sha256 = "a0ce867d34187e7804e1e495306049e98bae8d3f1e193c504c97a5b4936bd323";
+  const desktop = { ...cli, sha256, inventory: {
+    ...cli.inventory!, bundleId: hud.bundleId, version: hud.version,
+    main: { ...cli.inventory!.main, name: "Contents/MacOS/deephud", sha256 },
+  } } as Target;
+  const settings = { recipe: hud, vm: true };
+  expect(plan(desktop, "arm64", host, "test", settings).vm).toBe("linux-arm64");
+  expect(plan(desktop, "arm64", host, "run", settings).missing.join()).toContain("headless");
+  expect(plan(bundle, "arm64", host, "test", settings).vm).toBeUndefined();
   expect(plan({ ...target, sha256: "b".repeat(64) }, "arm64", host, "test", options).missing.join())
     .toContain("No verified Darling translator");
   host.armGuest.missing.push("missing boot files");

@@ -4,6 +4,8 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { addArmGraphics } from "./arm-graphics";
+import { stageDesktop, type DesktopProgram } from "./arm-desktop";
+import { prepareArmWebKit, webLibraries } from "./arm-webkit";
 import { installation, verifyDarling, type ManagedDarling } from "./darling";
 import { cacheAsset, fileHash, runnerHome, verifyHash, type Asset } from "./download";
 import { capture } from "./process";
@@ -62,6 +64,11 @@ export type ArmGuest = ReturnType<typeof armGuest>;
 export function decodeGuest(consoleText: string, steps: number, outputs: number) {
   const lines = consoleText.replaceAll("\r", "").split("\n").filter(line => line.startsWith("MR1 "));
   if (lines.includes("MR1 TIMEOUT")) throw new Error("Darling command timed out inside the ARM64 VM");
+  const desktop = lines.find(line => line.startsWith("MR1 DESKTOP "));
+  if (desktop) {
+    const detail = Buffer.from((desktop.split(" ")[4] ?? "").slice(-3072), "hex").toString();
+    throw new Error("ARM64 desktop worker failed. " + detail);
+  }
   const error = lines.find(line => line.startsWith("MR1 ERROR "));
   if (error) throw new Error("Guest startup failed. " + Buffer.from(error.split(" ")[4] ?? "", "hex").toString().slice(-512));
   if (lines.at(-1) !== "MR1 END 0") {
@@ -96,8 +103,9 @@ export function decodeGuest(consoleText: string, steps: number, outputs: number)
 }
 
 // Appending a newc archive to the Debian initramfs avoids repacking the
-// installer. Exclude frameworks unrelated to AAPT2 to fit in guest RAM.
-const prune = String.raw`.*/(WebKit\.framework|Python\.framework|Ruby\.framework|SwiftUI\.framework|JavaScriptCore\.framework|Perl|Applications|usr/share/man|usr/share/doc|usr/share/perl|usr/share/locale|usr/share/i18n)`;
+// installer. Only the WebKit workload needs the larger boot image.
+const common = String.raw`Python\.framework|Ruby\.framework|SwiftUI\.framework|Perl|Applications|usr/share/man|usr/share/doc|usr/share/perl|usr/share/locale|usr/share/i18n`;
+const web = String.raw`WebKit\.framework|JavaScriptCore\.framework|`;
 
 function addArchive(destination: string, cwd: string, paths: string[], owner = "0:0") {
   const list = capture(["find", ...paths, "-print0"], cwd, { PATH: process.env.PATH }, undefined, 60_000);
@@ -117,9 +125,12 @@ function addArchive(destination: string, cwd: string, paths: string[], owner = "
 
 // The expensive part is walking the whole runtime tree. Keep just the
 // read-only base in the cache. Never persist argv, guest state or test data.
-function baseImage(runtime: ManagedDarling, initrd: string) {
+function baseImage(runtime: ManagedDarling, initrd: string, webkit: boolean) {
+  const prune = ".*/(" + (webkit ? "" : web) + common + ")";
   const images = join(runnerHome(), "images");
-  const key = sha256([runtime.build, runtime.sha256, bootFiles[1].sha256, prune, "newc-v1"].join("\n"));
+  const libraries = webkit ? webLibraries : [];
+  const key = sha256([runtime.build, runtime.sha256, bootFiles[1].sha256, prune, "newc-v1",
+    ...libraries.map(lib => lib.result)].join("\n"));
   const destination = join(images, key);
   const file = join(destination, "base.img");
   if (!existsSync(destination)) {
@@ -130,7 +141,12 @@ function baseImage(runtime: ManagedDarling, initrd: string) {
       copyFileSync(initrd, image);
       appendFileSync(image, Buffer.alloc((-statSync(image).size) & 3));
       addArchive(image, dirname(installation("arm64")), ["arm64", "-regextype", "posix-extended",
-        "-regex", prune, "-prune", "-o"]);
+        "-regex", prune, "-prune", "-o", ...libraries.flatMap(lib => ["!", "-path", lib.path])]);
+      if (webkit) {
+        prepareArmWebKit(runtime, scratch);
+        addArchive(image, scratch, libraries.map(lib => lib.path));
+        rmSync(join(scratch, "arm64"), { recursive: true });
+      }
       writeFileSync(join(scratch, "sha256"), fileHash(image));
       try {
         renameSync(scratch, destination);
@@ -147,7 +163,7 @@ function baseImage(runtime: ManagedDarling, initrd: string) {
 }
 
 export function runArmGuest(
-  guest: ArmGuest, program: Buffer, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
+  guest: ArmGuest, program: Buffer | DesktopProgram, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
   graphics?: "metal",
 ) {
   if (!guest.emulator || !guest.compiler || !guest.runtime || guest.missing.length) {
@@ -179,9 +195,13 @@ export function runArmGuest(
     const input = join(scratch, "input");
     mkdirSync(input);
     cpSync(work, join(input, "work"), { recursive: true });
-    writeFileSync(join(input, "program"), program, { mode: 0o755 });
+    const desktop = Buffer.isBuffer(program) ? undefined : program.profile;
+    let launch: string[] = [];
+    if (Buffer.isBuffer(program)) writeFileSync(join(input, "program"), program, { mode: 0o755 });
+    else launch = stageDesktop(runtime, program, input, scratch);
     writeFileSync(join(input, "outputs"), outputs.map(name => name + "\n").join(""));
-    for (const [index, args] of cases.entries()) {
+    for (const [index, values] of cases.entries()) {
+      const args = [...values, ...launch];
       const vector = args.map(arg => arg + "\0").join("");
       if (args.length > 128 || Buffer.byteLength(vector) + 4 > 65536 || args.some(arg => arg.includes("\0"))) {
         throw new Error("Invalid ARM64 guest arguments");
@@ -191,10 +211,10 @@ export function runArmGuest(
       writeFileSync(join(input, "case-" + index), Buffer.concat([header, Buffer.from(vector)]));
     }
 
-    copyFileSync(baseImage(runtime, guest.initrd), boot, constants.COPYFILE_FICLONE);
+    copyFileSync(baseImage(runtime, guest.initrd, desktop === "deephud"), boot, constants.COPYFILE_FICLONE);
     chmodSync(boot, 0o600);
-    if (graphics) addArmGraphics(scratch);
-    addArchive(boot, scratch, ["entry", graphics ? "usr" : libs]);
+    if (graphics || desktop) addArmGraphics(scratch, guest.compiler, desktop);
+    addArchive(boot, scratch, ["entry", graphics || desktop ? "usr" : libs, ...(desktop ? ["etc"] : [])]);
     addArchive(boot, scratch, ["input"], "1000:1000");
 
     const emulatorEnv: NodeJS.ProcessEnv = { ...env };
@@ -202,10 +222,10 @@ export function runArmGuest(
       emulatorEnv.LD_LIBRARY_PATH = join(privateQemu(), "lib");
     }
     const result = capture([guest.emulator, "-M", "virt", "-accel", "tcg,thread=multi", "-cpu", "max",
-      "-m", "5120", "-smp", "4", "-nodefaults", "-display", "none", "-no-reboot",
+      "-m", desktop ? "8192" : "5120", "-smp", "4", "-nodefaults", "-display", "none", "-no-reboot",
       "-serial", "stdio", "-nic", "none", "-kernel", guest.kernel, "-initrd", boot,
       "-append", "rdinit=/entry console=ttyAMA0 panic=1 rootfstype=ramfs loglevel=4"],
-    scratch, emulatorEnv, undefined, 600_000);
+    scratch, emulatorEnv, undefined, desktop ? 1500_000 : 600_000);
     if (result.status !== 0) throw new Error("QEMU failed. " + result.stderr.toString().slice(-512));
     return decodeGuest(result.stdout.toString(), cases.length, outputs.length);
   } finally {

@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ManagedDarling } from "./darling";
 import { isDeepHud, prepareDeepHud } from "./deephud";
-import { savedTimer } from "./desktop";
+import { partialRecovery, recoveryDialog, savedTimer, timerImage } from "./timer";
 import { trayIds } from "./desktop-worker";
+import { root } from "./runtime";
 import { readRecipe } from "./recipe";
 import { temporary } from "./process";
 import type { Target } from "./plan";
@@ -62,6 +63,32 @@ test("tray actions are selected by label and enabled state even if IDs change", 
   expect(trayIds(layout(entry(2, "Show"), entry(5, "Quit"), toggle))).toEqual({ toggle: 42, quit: 5 });
   expect(() => trayIds(layout(toggle))).toThrow("unavailable");
   expect(() => trayIds(layout(toggle, entry(3, "Quit", false)))).toThrow("unavailable");
+});
+
+test.skipIf(!Bun.which("magick"))("recovery requires the complete resized window", () => {
+  const file = join(root, "experiments/darling/evidence/recovery.png");
+  const loaded = Bun.spawnSync(["magick", file, "-depth", "8", "rgb:-"]);
+  expect(loaded.exitCode).toBe(0);
+  const frame = { width: 420, height: 420, pixels: loaded.stdout };
+  expect(recoveryDialog(frame)).toBe(true);
+  // During a resize, Xvfb can show a fragment of the dialog with the
+  // left part of the Resume button in place and the old frame above it.
+  frame.pixels.fill(0, 0, 420 * 60 * 3);
+  expect(partialRecovery(frame)).toBe(true);
+  expect(recoveryDialog(frame)).toBe(false);
+});
+
+test.skipIf(!Bun.which("magick"))("the host can distinguish each ARM64 timer state after transfer", () => {
+  for (const name of ["ready", "running", "paused", "resumed", "compact", "recovery", "recovered"]) {
+    const file = join(root, "experiments/darling/evidence/arm64/deephud", name + ".png");
+    const loaded = Bun.spawnSync(["magick", file, "-depth", "8", "rgb:-"]);
+    expect(loaded.exitCode).toBe(0);
+    const [width, height] = name === "compact" || name === "recovered" ? [280, 86] :
+      name === "recovery" ? [420, 420] : [340, 286];
+    const frame = { width, height, pixels: loaded.stdout };
+    expect(timerImage(frame, name)).toBe(true);
+    expect(timerImage(frame, name === "running" || name === "resumed" ? "paused" : "running")).toBe(false);
+  }
 });
 
 test("recovery evidence requires persisted compact mode and paused elapsed time", () => {

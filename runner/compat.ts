@@ -14,7 +14,7 @@ export function desktopRequirements(profile: NonNullable<Recipe["compatibility"]
   else missing.push(...frameworks.filter(name => !runtime.frameworks.includes(name)));
   if (profile === "butterfly") tools.push("llvm-lipo");
   if (automated) {
-    tools.push("xvfb-run", "Xvfb", "xauth", "xdotool", "xwd", "dbus-run-session", "magick");
+    tools.push("xvfb-run", "Xvfb", "xauth", "xdotool", "xwd", "dbus-run-session");
     if (profile === "deephud") tools.push("busctl");
   }
   return missing.concat(tools.filter(tool => !Bun.which(tool)));

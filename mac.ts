@@ -27,8 +27,8 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup metal [--arch native|both] [--vm] [--from directory] [--json]
-  bun mac.ts setup butterfly [--arch native|both] [--from directory] [--json]
-  bun mac.ts setup deephud [--arch native|both] [--from directory] [--json]
+  bun mac.ts setup butterfly [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts build <Cargo project> [--bin name] [--arch both] [--output file]
@@ -45,7 +45,7 @@ Targets
 Options
   --arch      arm64 | x86_64 | native | auto | both (plan, test, setup or prepare)
   --from      install pinned archives offline from a local directory
-  --vm        include ARM64 boot files at setup or try a standalone CLI in the VM
+  --vm        include ARM64 guest assets at setup or use the VM for ARM64 checks
   --bin       select a Rust binary target for build
   --output    destination executable for build (default dist/<binary>-macos)
   --runtime   probe | darling (default selects by executable)
@@ -145,13 +145,15 @@ export async function main(argv: string[]): Promise<number> {
         values.recipe || values.prefix || values.runtime || values["cli-only"]) {
       throw new Error("Expected setup darling, metal, ripgrep, deephud or butterfly");
     }
-    if (["deephud", "butterfly"].includes(input) && values.vm) throw new Error("--vm supports command-line targets only");
     const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
     if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
+    const desktop = input === "deephud" || input === "butterfly" ? input : undefined;
+    const graphics = input === "metal" || input === "butterfly";
     const result = forDisplay({
       ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
-      graphics: ["metal", "butterfly"].includes(input) ? archs.map(arch => setupGraphics(arch, values.from)) : undefined,
-      guestGraphics: values.vm && input === "metal" ? setupArmGraphics(values.from) : undefined,
+      graphics: graphics ? archs.map(arch => setupGraphics(arch, values.from))
+        : values.vm && desktop ? [setupGraphics("arm64", values.from)] : undefined,
+      guestGraphics: values.vm && (graphics || desktop) ? setupArmGraphics(values.from, desktop) : undefined,
       apps: input === "deephud" ? await setupDeepHud(archs, values.from)
         : input === "butterfly" ? await setupButterfly(archs, values.from)
         : input === "ripgrep" ? setupRipgrep(hostArch(), archs, values.from) : undefined,

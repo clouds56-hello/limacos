@@ -31,4 +31,5 @@ test("incomplete or repeated guest results and wrong architectures fail closed",
   expect(() => decodeGuest(sample, 0, 0)).toThrow();
   expect(() => decodeGuest("MR1 TIMEOUT\n" + sample, 1, 1)).toThrow("timed out");
   expect(() => decodeGuest("MR1 ERROR 0 4 74657374\nMR1 END 1", 1, 1)).toThrow("test");
+  expect(() => decodeGuest("MR1 DESKTOP 1 4 74657374\nMR1 END 1", 2, 14)).toThrow("desktop worker failed. test");
 });

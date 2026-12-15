@@ -19,6 +19,7 @@
 
 #define HOME "/guest"
 #define APP "/input/program"
+#define WORKER "/input/worker/desktop-worker.ts"
 #define MAX_DATA 65536
 #define MAX_ARGS 128
 
@@ -103,21 +104,53 @@ static int output_count(void) {
     return count;
 }
 
-static void run_case(unsigned index, const char *file) {
+// Only the runner's desktop profiles provide WORKER. Xvfb and the session
+// bus live inside this disposable VM. Nothing connects to the host display.
+static void start_display(void) {
+    if (setenv("DISPLAY", ":1", 1) || setenv("LANG", "C.UTF-8", 1) ||
+        setenv("XDG_CACHE_HOME", HOME, 1) || setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1) ||
+        setenv("GALLIVM_PERF", "nopt", 1) || setenv("LP_NUM_THREADS", "2", 1) ||
+        setenv("MAC_RUNNER_ARM_GUEST", "1", 1)) fail("display environment");
+    pid_t server = fork();
+    if (server < 0) fail("fork");
+    if (server == 0) {
+        execlp("Xvfb", "Xvfb", ":1", "-screen", "0", "1280x800x24",
+               "-nolisten", "tcp", "-ac", "-noreset", NULL);
+        fail("Xvfb");
+    }
+    for (int i = 0; i < 300; ++i) {
+        if (!access("/tmp/.X11-unix/X1", F_OK)) return;
+        usleep(100000);
+    }
+    fail("X display");
+}
+
+static void run_case(unsigned index, const char *file, int desktop) {
     unsigned char data[MAX_DATA];
     size_t size = read_file(file, data, sizeof(data));
-    char *argv[MAX_ARGS + 4] = {"darling", "exec", APP};
-    unsigned count = 3;
+    char *argv[MAX_ARGS + 5] = {"darling", "exec", APP};
+    if (desktop) {
+        argv[0] = "dbus-run-session";
+        argv[1] = "--";
+        argv[2] = "bun";
+        argv[3] = WORKER;
+    }
+    unsigned first = desktop ? 4 : 3;
+    unsigned count = first;
     // Four little-endian bytes followed by the argument vector.
     unsigned timeout;
     if (size < sizeof(timeout)) fail("case header");
     memcpy(&timeout, data, sizeof(timeout));
     for (size_t i = sizeof(timeout); i < size;) {
-        if (count == MAX_ARGS + 3 || data[size - 1] != 0) fail("argument vector");
+        if (count == MAX_ARGS + first || data[size - 1] != 0) fail("argument vector");
         argv[count++] = (char *)&data[i];
         i += strlen((char *)&data[i]) + 1;
     }
     int status = run(argv, 1, timeout);
+    if (desktop && status) {
+        emit("DESKTOP", index, HOME "/stderr");
+        exit(1);
+    }
     printf("MR1 CASE %u %d %d\n", index, status, output_count());
     emit("STDOUT", index, HOME "/stdout");
     emit("STDERR", index, HOME "/stderr");
@@ -134,6 +167,8 @@ static int workload(void) {
         setenv("XDG_RUNTIME_DIR", HOME, 1) || setenv("DPREFIX", HOME "/prefix", 1) ||
         setenv("DARLING_NONROOT", "1", 1) || setenv("TZ", "UTC", 1) || setenv("LANG", "C", 1))
         fail("guest environment");
+    int desktop = access(WORKER, R_OK) == 0;
+    if (desktop) start_display();
     if (run((char *[]){"cp", "-R", "/input/work", "work", NULL}, 0, 0) || chdir("work"))
         fail("work directory");
     if (run((char *[]){"darling", "--help", NULL}, 1, 0)) fail("prefix setup");
@@ -143,14 +178,24 @@ static int workload(void) {
         emit("ERROR", 0, HOME "/stderr");
         return arch;
     }
+    if (desktop && access("/input/thread-check", X_OK) == 0 &&
+        run((char *[]){"darling", "exec", "/input/thread-check", NULL}, 1, 60000)) {
+        emit("ERROR", 0, HOME "/stderr");
+        return 1;
+    }
 
+    if (desktop && (run((char *[]){"mkdir", "-p", HOME "/prefix/usr/local", NULL}, 0, 0) ||
+        run((char *[]){"cp", "-R", "/input/lib", HOME "/prefix/usr/local/", NULL}, 0, 0)))
+        fail("desktop libraries");
     char path[64];
     for (unsigned i = 0; ; ++i) {
         snprintf(path, sizeof(path), "/input/case-%u", i);
         if (access(path, F_OK)) break;
-        run_case(i, path);
+        if (desktop && i && run((char *[]){"darling", "--help", NULL}, 1, 0)) fail("reopen prefix");
+        run_case(i, path, desktop);
     }
-    if (run((char *[]){"darling", "shutdown", NULL}, 0, 0)) fail("Darling shutdown");
+    // The desktop worker shuts down Darling before checking saved state.
+    if (!desktop && run((char *[]){"darling", "shutdown", NULL}, 0, 0)) fail("Darling shutdown");
 
     FILE *files = fopen("/input/outputs", "r");
     if (!files) fail("output manifest");
@@ -179,6 +224,18 @@ static int boot(void) {
     write_file("/etc/passwd", "root:x:0:0:root:/root:/bin/sh\nguest:x:1000:1000:guest:" HOME ":/bin/sh\n");
     write_file("/etc/group", "root:x:0:\nguest:x:1000:\n");
     write_file("/etc/hosts", "127.0.0.1 localhost\n");
+    if (access(WORKER, R_OK) == 0) {
+        if (mkdir("/tmp/.X11-unix", 01777) || chmod("/tmp/.X11-unix", 01777)) return 1;
+        // D-Bus needs a machine ID. Generate one from the guest's boot UUID.
+        unsigned char uuid[40];
+        size_t n = read_file("/proc/sys/kernel/random/boot_id", uuid, sizeof(uuid));
+        char id[34] = {0};
+        size_t j = 0;
+        for (size_t i = 0; i < n && j < 32; ++i) if (uuid[i] != '-') id[j++] = uuid[i];
+        if (j != 32) return 1;
+        id[j] = '\n';
+        write_file("/etc/machine-id", id);
+    }
     pid_t child = fork();
     if (child == 0) exit(workload());
     return wait_child(child);

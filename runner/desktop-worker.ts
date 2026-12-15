@@ -1,17 +1,17 @@
 // The desktop test starts this worker on a private X display and session bus.
 // Everything it observes comes from the running app's window and tray menu.
 import { strict as assert } from "node:assert";
-import { closeSync, fstatSync, openSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { capture } from "./process";
-import { sha256 } from "./runtime";
-import { savedTimer } from "./desktop";
+import { packFrame, readWindow, toPng, type Frame } from "./frame";
+import { active, digits, partialRecovery, ready, recoveryDialog, savedTimer } from "./timer";
 import { discardPrompt, drawn, editor, pen, stroke, templates } from "./canvas";
 
-type Frame = { width: number; height: number; pixels: Buffer; image: Buffer };
 const cwd = process.cwd();
+const translated = process.env.MAC_RUNNER_ARM_GUEST === "1";
 
-function command(cmd: string[], input?: Buffer) {
-  const result = capture(cmd, cwd, process.env, input, 5_000);
+function command(cmd: string[]) {
+  const result = capture(cmd, cwd, process.env, undefined, translated ? 90_000 : 5_000);
   if (result.status !== 0) throw new Error(cmd[0] + " failed. " + result.stderr.toString().slice(-256));
   return result.stdout;
 }
@@ -29,50 +29,15 @@ function guestDiagnostic() {
 }
 
 function screenshot(id: string): Frame {
-  const image = command(["xwd", "-silent", "-id", id]);
-  // XWD stores header fields in network byte order.
-  const width = image.readUInt32BE(16);
-  const height = image.readUInt32BE(20);
-  const pixels = command(["magick", "xwd:-", "-depth", "8", "rgb:-"], image);
-  assert.equal(pixels.length, 3 * width * height);
-  return { width, height, pixels, image };
+  return readWindow(command(["xwd", "-silent", "-id", id]));
 }
 
 function save(frame: Frame, name: string) {
-  const png = command(["magick", "xwd:-", "-strip", "-define", "png:exclude-chunks=date,time", "png24:-"], frame.image);
-  writeFileSync(name + ".png", png);
-}
-
-// The v1.0.0 release starts in the mint theme in a new prefix. Check the
-// foreground and background of the actual play/pause icon, not wall time.
-function green(frame: Frame, x: number, y: number) {
-  const p = (y * frame.width + x) * 3;
-  const [r, g, b] = frame.pixels.subarray(p, p + 3);
-  return g > 175 && g > r + 40 && g > b + 25;
-}
-
-function active(frame: Frame, running: boolean, compact = false) {
-  const [w, h, x, y] = compact ? [280, 86, 206, 43] : [340, 286, 130, 251];
-  return frame.width === w && frame.height === h && green(frame, x - 8, y) && green(frame, x, y) === running;
-}
-
-// Exclude notifications, controls and the rest of the animated UI. Compare
-// the shapes of the digits in the same small region on successive frames.
-function digits(frame: Frame) {
-  const [left, top, width, height] = frame.width === 280 ? [68, 37, 90, 20] : [110, 108, 120, 34];
-  const mask = Buffer.alloc(width * height);
-  let ink = 0;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const offset = (frame.width * (y + top) + x + left) * 3;
-      if (frame.pixels[offset + 1] < 115) {
-        mask[y * width + x] = 1;
-        ink++;
-      }
-    }
+  if (translated) {
+    packFrame(frame).forEach((bytes, index) => writeFileSync(name + "." + index, bytes));
+  } else {
+    writeFileSync(name + ".png", toPng(frame));
   }
-  assert.ok(ink > 100 && ink < mask.length / 2, "Timer digits are not visible");
-  return sha256(mask);
 }
 
 const menuPath = "/StatusNotifierItem/Menu";
@@ -96,7 +61,8 @@ function tray() {
   const service = services.split("\n").map(line => line.trim().split(/\s+/)[0])
     .find(name => name.includes("StatusNotifierItem"));
   if (!service) throw new Error("No tray service yet");
-  const call = ["busctl", "--user", "--timeout=3", "--json=short", "call", service, menuPath, menuInterface];
+  const call = ["busctl", "--user", translated ? "--timeout=30" : "--timeout=3", "--json=short",
+    "call", service, menuPath, menuInterface];
   const layout = JSON.parse(command([...call, "GetLayout", "iias", "0", "1", "0"]).toString());
   const ids = trayIds(layout);
   return (item: keyof typeof ids) => {
@@ -116,10 +82,12 @@ async function desktop(phase: string, cmd: string[]) {
   closeSync(fd);
 
   async function until<T>(message: string, sample: () => T | undefined, timeout = 12_000) {
-    const deadline = performance.now() + timeout;
+    const deadline = performance.now() + timeout * (translated ? 6 : 1);
     let last = "";
     do {
-      if (app.exitCode !== null || app.signalCode) throw new Error(name + " exited before " + message);
+      if (app.exitCode !== null || app.signalCode) {
+        throw new Error(name + " exited with " + (app.signalCode ?? app.exitCode) + " before " + message);
+      }
       try {
         const result = sample();
         if (result !== undefined) return result;
@@ -145,7 +113,7 @@ async function desktop(phase: string, cmd: string[]) {
       ...(butterfly ? ["--window", id, "660", "160"] : ["100", "400"])]);
 
     const waitForQuit = async () => {
-      const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), 15_000).unref());
+      const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), translated ? 90_000 : 15_000).unref());
       const status = await Promise.race([app.exited, deadline]);
       assert.equal(status, 0, name + " did not quit cleanly");
     };
@@ -157,7 +125,8 @@ async function desktop(phase: string, cmd: string[]) {
       click(482, 42);
       const blank = (shot: Frame) => editor(shot) && pen(shot);
       save(await frame("the pen palette", blank), "canvas");
-      const move = ([x, y]: [number, number]) => ["mousemove", "--window", id, String(x), String(y), "sleep", "0.10"];
+      const move = ([x, y]: [number, number]) => ["mousemove", "--window", id, String(x), String(y), "sleep",
+        translated ? (y === 397 ? "3.25" : "1.25") : "0.10"];
       command(["xdotool", ...move(stroke[0]), "mousedown", "1", ...stroke.slice(1).flatMap(move),
         "mouseup", "1", "mousemove", "--window", id, "650", "270"]);
       save(await frame("a check mark on the canvas", drawn, 25_000), "stroke");
@@ -166,7 +135,7 @@ async function desktop(phase: string, cmd: string[]) {
       command(["xdotool", "mousemove", "--window", id, "780", "20", "sleep", "0.23", "click", "1"]);
       // This worker runs in a fresh disposable profile. A delayed autosave
       // sometimes prompts about this test's untitled document after Undo.
-      const end = performance.now() + 10_000;
+      const end = performance.now() + (translated ? 60_000 : 10_000);
       while (app.exitCode === null && !app.signalCode && performance.now() < end) {
         await Bun.sleep(250);
         let dialog = false;
@@ -178,17 +147,36 @@ async function desktop(phase: string, cmd: string[]) {
         }
       }
       await waitForQuit();
+      const log = readFileSync("guest.log", "utf8");
+      assert.ok(log.includes("Using the Skia rendering backend (Metal)"), "Expected Flutter's Skia renderer");
+      assert.doesNotMatch(log, /Shader compilation error|MPSImageBilinearScale is unavailable/,
+        "Butterfly encountered an unsupported graphics operation");
       return;
     }
 
     const event = await until("the tray menu", tray, 30_000);
     if (reopen) {
-      const recovery = await frame("the recovery dialog",
-        f => f.width === 420 && f.height === 420 && green(f, 70, 272), 40_000);
+      // On some resizes WebKit retains tiles from the smaller surface.
+      // Ask X11 for a fresh layout in this test window only. Restore the
+      // original size and check every region again before clicking Resume.
+      let partialSince = 0;
+      let resized = false;
+      const recovery = await frame("the recovery dialog", shot => {
+        if (recoveryDialog(shot)) return true;
+        if (!resized && partialRecovery(shot)) {
+          partialSince ||= performance.now();
+          if (performance.now() - partialSince > (translated ? 4_000 : 1_200)) {
+            command(["xdotool", "windowsize", id, "422", "422", "sleep", translated ? "1.5" : "0.35",
+              "windowsize", id, "420", "420"]);
+            resized = true;
+          }
+        }
+        return false;
+      }, 40_000);
       save(recovery, "recovery");
       click(190, 274);
     } else {
-      const idle = await frame("the stopwatch", f => f.width === 340 && f.height === 286 && green(f, 82, 251), 40_000);
+      const idle = await frame("the stopwatch", ready, 40_000);
       save(idle, "ready");
       click(91, 251);
     }
@@ -237,6 +225,10 @@ async function desktop(phase: string, cmd: string[]) {
 if (import.meta.main) {
   try {
     await desktop(process.argv[2], process.argv.slice(3));
+    if (translated) {
+      command(["darling", "shutdown"]);
+      if (process.argv[2] !== "draw") process.stdout.write(String(savedTimer(process.env.DPREFIX!)));
+    }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

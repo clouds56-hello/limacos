@@ -69,7 +69,8 @@ export function plan(
   const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
     selected?.platform === "macOS" && selected.entry && !profile);
   const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
-    && (standalone || target.metal || ripgrep || (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
+    && (standalone || target.metal || matchesProfile || ripgrep ||
+      (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
   if (target.metal) {
@@ -95,7 +96,14 @@ export function plan(
     }
     if (runtime !== "darling") missing.push("Desktop compatibility requires Darling");
     if (mode === "test" && options.prefix) missing.push("The desktop test always uses a fresh prefix");
-    if (arch === health.host) missing.push(...desktopRequirements(profile, health.managed, mode === "test"));
+    if (guest && mode === "run") {
+      missing.push("Use test " + profile + " --vm for the headless ARM64 workflow");
+    } else if (guest) {
+      missing.push(...desktopRequirements(profile, managed, false), ...armGraphicsRequirements(profile));
+      if (profile === "deephud" && !Bun.which("llvm-lipo")) missing.push("llvm-lipo");
+      if (profile === "deephud" && !existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup deephud --vm");
+      notes.push("Headless desktop test in the ARM64 guest. Interactive windows need a matching host CPU");
+    } else if (arch === health.host) missing.push(...desktopRequirements(profile, health.managed, mode === "test"));
     if (mode === "test") notes.push("Uses a disposable prefix, virtual X display and private D-Bus session");
   }
   if (!target.archs.includes(arch)) missing.push("No " + arch + " slice in " + target.name);
@@ -144,7 +152,9 @@ export function plan(
     if (options.prefix) missing.push("The ARM64 VM always uses a disposable prefix");
     notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem");
     if (standalone) notes.push("Experimental CLI execution. No stdin, desktop or host directory. Streams limited to 64 KiB");
-    else if (!target.metal) notes.push("Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
+    else if (!target.metal && !matchesProfile) {
+      notes.push("Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
+    }
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
     missing.push(...health.missing.darling);
@@ -169,7 +179,7 @@ export function plan(
     managedBuild: managed?.build,
     runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : managed?.sha256,
     file: target.file, sha256: target.sha256, recipe: recipe?.id, compatibility: recipe?.compatibility, metal: target.metal,
-    manual: recipe?.manual, missing, notes,
+    manual: guest && matchesProfile ? undefined : recipe?.manual, missing, notes,
   };
 }
 

@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. Intel macOS releases of [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries. Physical ARM64 hardware and the ARM64 GUI remain untested.
+**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). Physical ARM64 hardware remains untested.
 
 [Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](experiments/macho/README.md) · [Test recipes](recipes)
 
@@ -47,7 +47,7 @@ The project plays the developer-facing role. The [Winetricks](https://github.com
 
 - `--arch auto` prefers the host CPU when available. `native` requires the host CPU. An explicit `arm64` or `x86_64` request cannot fall back to another slice.
 - `--arch both` requires both routes in `plan` or `test`. The default built-in suite tests AAPT2 and the counter twice, plus the Intel-only startup samples on x86_64. A blocked job makes the test command fail.
-- `--runtime probe` or `--runtime darling` overrides automatic selection. Unknown apps default to Darling. A direct Darling launch needs matching host and guest CPUs. The runtime controls slice selection in universal files. On Intel Linux, the ARM64 AAPT2 path boots a separate Linux guest.
+- `--runtime probe` or `--runtime darling` overrides automatic selection. Unknown apps default to Darling. A direct Darling launch needs matching host and guest CPUs. On Intel Linux, selected ARM64 tests boot a separate Linux guest.
 - `test --json` records per-job status, elapsed time, CPU, runtime, translator, checks and output hashes. Exit code 0 means all requested checks passed. A failed or blocked test returns 1. Blocked plans and invalid requests return 2. `run` forwards the guest's exit code.
 
 Runner diagnostics, JSON reports and saved recipe logs redact local account names, hostnames and absolute paths. The `run` command forwards the application's own output unchanged. Review application output and generated files before sharing them.
@@ -85,7 +85,7 @@ Managed launches use Darling's non-root mode, a dedicated home and an exclusive 
 
 ## Run ARM64 Darling on Intel Linux
 
-The optional [QEMU system emulator](https://www.qemu.org/docs/master/system/arm/virt.html) runs ARM64 Linux, Darling and a macOS CLI in a disposable guest. Its virtual hardware has four CPUs, 5 GiB RAM, a serial console, no network adapter and no host filesystem mount. This path passed the same AAPT2 and ripgrep comparisons as native Intel Darling. General applications and GUI bundles still require a matching Linux CPU.
+The optional [QEMU system emulator](https://www.qemu.org/docs/master/system/arm/virt.html) runs ARM64 Linux, Darling and the macOS application in a disposable guest. Its virtual hardware has four CPUs, a serial console, no network adapter and no host filesystem mount. Command-line jobs use 5 GiB of RAM. Desktop tests use 8 GiB. This path passed the same AAPT2 and ripgrep comparisons as native Intel Darling.
 
 ```sh
 bun mac.ts setup darling --arch both --vm
@@ -97,6 +97,21 @@ bun mac.ts run aapt2 --runtime darling --arch arm64 -- version
 Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with static libc, and an ARM64 sysroot with libgcc and libstdc++. Use `QEMU_SYSTEM_AARCH64` and `AARCH64_SYSROOT` for custom locations. Allow about 1 GiB for a locally checksummed boot image under `images` and another 1 GiB temporary space per run. For offline setup add [the pinned Debian kernel and initramfs](runner/arm-guest.ts) as `debian-linux` and `debian-initrd.gz` to the directory passed to `--from`. Only the boot files are used. No operating system is installed on disk.
 
 The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. All cases in a job share a working directory. The VM accepts no persistent `--prefix` and no files from the host user's current directory. `run` supports version and help requests in this mode. Use `test` for full workloads. Leave `DARLING_BIN` unset for the managed VM.
+
+### Test both desktop architectures
+
+On Intel Linux, install the prerequisites above plus Clang, `ld64.lld`, `llvm-lipo`, `bsdtar` and the inspection and native desktop dependencies below. Use the following commands to compare the same GUI interactions on both macOS CPUs.
+
+```sh
+bun mac.ts setup deephud --arch both --vm
+bun mac.ts setup butterfly --arch both --vm
+bun mac.ts test deephud --arch both --artifacts ./results
+bun mac.ts test butterfly --arch both --artifacts ./results
+```
+
+For the translated test alone use `--arch arm64 --vm` at setup and `--vm` at test. Each guest starts a private Xvfb display and session bus. The worker sends compressed images of the app window over the serial console. Interactive `run` needs a matching Linux CPU. Plan for several minutes per ARM64 desktop test, up to 25 minutes per guest, about 2 GiB for both cached boot images and another 2 GiB of temporary storage per job.
+
+For offline desktop setup, keep the [ARM64 package archives](runner/arm-packages.ts), [graphics dependencies](runner/graphics.ts) and [ARM64 Bun zip](runner/arm-graphics.ts) alongside the app, Debian and Darling downloads. Reuse the entire `downloads` directory with `--from`. The runner verifies the archives and extracts selected files into private storage without running package scripts.
 
 ## Test a released Rust CLI
 
@@ -126,7 +141,7 @@ The runner builds a single Cargo binary. Use `--bin` to choose one in a multi-bi
 
 The [builder](runner/build.ts) compiles the standard library for macOS 11 using [Cargo build-std](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#build-std). It uses the universal libraries in Darling as the linker's system root. LLVM emits ad hoc signatures. The [local verifier](runner/signature.ts) checks the SHA-256 page hashes in each LLD CodeDirectory and the universal slice layout. An ad hoc signature carries no trusted publisher identity. No Developer ID certificate, provisioning service or notarization is involved. Passing a Darling test does not establish that macOS will accept or run the executable.
 
-For a trusted standalone macOS CLI, `--vm` explicitly enables an experimental ARM64 Linux guest on Intel hosts. With `--arch both`, Intel runs directly and ARM64 runs in the guest. Without `--vm` only the pinned AAPT2 and ripgrep releases can automatically select this route. The VM has no desktop, stdin or host directory mount. A recipe's `inputs` map provides relative UTF-8 files in a fresh working directory. The [count-lines recipe](recipes/count-lines.json) checks exact output, error streams and exit codes. Each stream is limited to 64 KiB in the VM.
+For a trusted standalone macOS CLI, `--vm` explicitly enables an experimental ARM64 Linux guest on Intel hosts. With `--arch both`, Intel runs directly and ARM64 runs in the guest. Only the pinned AAPT2 and ripgrep command-line releases can automatically select this route. The CLI guest has no desktop, stdin or host directory mount. A recipe's `inputs` map provides relative UTF-8 files in a fresh working directory. The [count-lines recipe](recipes/count-lines.json) checks exact output, error streams and exit codes. Each stream is limited to 64 KiB in the VM.
 
 ## Test a released Tauri application
 
@@ -139,7 +154,7 @@ bun mac.ts run deephud
 
 `setup deephud` installs managed Darling and [DeepHUD v1.0.0](https://github.com/hktjayaranga/deephud/releases/tag/v1.0.0) for the native CPU. Use `--arch both` to inspect both releases. For offline setup add `DeepHUD_x64.app.tar.gz` or `DeepHUD_aarch64.app.tar.gz` to your Darling archive directory and specify `--from`. The runner checks the archive, release version, bundle ID, CPU and executable SHA-256. It leaves the application bundle unchanged.
 
-Install `plistutil`, `llvm-otool`, `llvm-lipo`, Clang with macOS targets, and `ld64.lld`. The GUI needs Darling's Linux desktop dependencies including X11 and D-Bus. The automated test uses `xvfb-run`, Xvfb, xauth, xdotool, xwd, ImageMagick 7, dbus-run-session and busctl. Allow an additional 1.6 GB for a temporary prefix. Interactive use needs a running X display and a session bus. Tray accessibility depends on your desktop.
+Install `plistutil`, `llvm-otool`, `llvm-lipo`, Clang with macOS targets, and `ld64.lld`. The GUI needs Darling's Linux desktop dependencies including X11 and D-Bus. The native automated test uses `xvfb-run`, Xvfb, xauth, xdotool, xwd, dbus-run-session and busctl. Allow an additional 1.6 GB for a temporary prefix. Interactive use needs a running X display and a session bus. Tray accessibility depends on your desktop.
 
 | On launch | After starting | Paused from the tray |
 | --- | --- | --- |
@@ -150,6 +165,8 @@ Install `plistutil`, `llvm-otool`, `llvm-lipo`, Clang with macOS targets, and `l
 | ![Compact timer at three seconds](experiments/darling/evidence/compact.png) | ![DeepHUD offers to resume at three seconds](experiments/darling/evidence/recovery.png) | ![Recovered timer at five seconds](experiments/darling/evidence/recovered.png) |
 
 The test uses a fresh prefix, private display and private session bus. It clicks Start, observes two changes in the timer digits, triggers the tray's pause and resume actions, checks a pause for 2.1 seconds, switches to compact mode and quits. It then restarts Darling, resumes the saved session and verifies both the visible UI and the persisted timer. Seven app-window screenshots and a JSON report are available with `--artifacts`. Screenshots capture live timing, so hashes can vary between runs.
+
+The [ARM64 screenshots](experiments/darling/evidence/arm64/deephud) show a saved session at 21 seconds and the recovered timer at 25 seconds. The translated profile adapts thread-local storage reads in private copies of four Darling libraries. It checks the actual thread layout in the guest before launching WebKit.
 
 The [DeepHUD profile](recipes/deephud.json) enables a [compatibility library](experiments/darling/deephud.m) built against the pinned Darling runtime. It adjusts window drawing, implements missing Objective-C methods and supplies WebKit fallbacks. **Sound is unavailable.** The recovery dialog uses a CSS checkbox and omits a decorative glyph. This result covers the tested timer workflow. Global shortcuts, GPU acceleration, scheduling and notifications remain unverified. See the [experiment notes](docs/feasibility.md#acceptance-test-for-deephud) for details.
 
@@ -192,7 +209,7 @@ Setup installs the [Butterfly 2.6.4 macOS release](https://github.com/LinwoodDev
 
 The test starts with an empty profile and a private display. It checks the rendered template choices, clicks Plain, selects the pen, draws with mouse events, locates ink along both arms of the check mark and verifies that Undo clears it. It closes the test document, discards any pending changes in this disposable profile and requires exit status 0. Interactive `run` uses a persistent prefix and leaves document handling to the user.
 
-The [compatibility library](experiments/darling/flutter) selects Flutter's Skia Metal renderer, adapts generated shaders and supplies release-specific fixes for Dart and AppKit. The original application and shared Darling files remain unchanged. The test covers the Intel slice. Impeller, MPS image scaling, hardware acceleration, file interoperability and general plugin compatibility remain outside this result. See the [experiment notes](docs/feasibility.md#flutter-desktop-experiment).
+The [compatibility library](experiments/darling/flutter) selects Flutter's Skia Metal renderer, adapts generated shaders and supplies release-specific fixes for Dart and AppKit. The original application and shared Darling files remain unchanged. The [ARM64 guest captures](experiments/darling/evidence/arm64/butterfly) show the same sequence as Intel. Impeller, MPS image scaling, hardware acceleration, file interoperability and general plugin compatibility remain outside this result. See the [experiment notes](docs/feasibility.md#flutter-desktop-experiment).
 
 ## Bring an application
 
