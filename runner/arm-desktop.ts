@@ -1,5 +1,6 @@
 import { copyFileSync, cpSync, mkdirSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
+import { verifyBundle } from "./app";
 import type { Desktop } from "./arm-graphics";
 import type { ManagedDarling } from "./darling";
 import { verifyButterfly } from "./butterfly";
@@ -15,16 +16,21 @@ export type DesktopProgram = { profile: Desktop; file: string; sha256: string };
 // Neither a native display socket nor the host application's path is forwarded.
 export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input: string, scratch: string) {
   const base = dirname(dirname(dirname(app.file)));
-  const bundle = app.profile === "deephud" ? "DeepHUD.app" : "butterfly.app";
+  const bundle = app.profile === "window" ? basename(base) : app.profile === "deephud" ? "DeepHUD.app" : "butterfly.app";
   const executable = relative(base, app.file);
-  if (executable !== "Contents/MacOS/" + app.profile) throw new Error("Unexpected desktop executable");
+  const name = app.profile === "window" ? verifyBundle(base).executable : app.profile;
+  if (executable !== "Contents/MacOS/" + name) throw new Error("Unexpected desktop executable");
   const dir = join(input, bundle);
   cpSync(base, dir, { recursive: true, verbatimSymlinks: true });
   verifyHash(join(dir, executable), app.sha256);
   const worker = join(input, "worker");
   mkdirSync(worker);
-  for (const name of ["desktop-worker.ts", "process.ts", "runtime.ts", "frame.ts", "canvas.ts", "timer.ts"]) {
+  for (const name of ["desktop-worker.ts", "process.ts", "runtime.ts", "frame.ts", "canvas.ts", "timer.ts", "window.ts"]) {
     copyFileSync(join(import.meta.dir, name), join(worker, name));
+  }
+  if (app.profile === "window") {
+    verifyBundle(dir);
+    return ["darling", "exec", join("/input", bundle, executable)];
   }
   const prefix = join(scratch, "build");
   mkdirSync(prefix);

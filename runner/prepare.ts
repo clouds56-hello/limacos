@@ -26,6 +26,8 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
       "experiments/darling/metal.m", "experiments/darling/guest-vulkan.c", "experiments/darling/thread-check.c",
       "experiments/darling/flutter",
       "experiments/rust-cli/Cargo.toml", "experiments/rust-cli/Cargo.lock", "experiments/rust-cli/src",
+      "experiments/rust-app/Cargo.toml", "experiments/rust-app/Cargo.lock", "experiments/rust-app/build.rs",
+      "experiments/rust-app/resources", "experiments/rust-app/src",
       "experiments/macho/fixtures.sha256",
       "experiments/macho/inputs", "experiments/macho/aapt2-reference.json",
       "experiments/macho/checks.ts", "experiments/macho/inspect.ts"]) {

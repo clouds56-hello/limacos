@@ -184,7 +184,8 @@ static int workload(void) {
         return 1;
     }
 
-    if (desktop && (run((char *[]){"mkdir", "-p", HOME "/prefix/usr/local", NULL}, 0, 0) ||
+    if (desktop && !access("/input/lib", R_OK) &&
+        (run((char *[]){"mkdir", "-p", HOME "/prefix/usr/local", NULL}, 0, 0) ||
         run((char *[]){"cp", "-R", "/input/lib", HOME "/prefix/usr/local/", NULL}, 0, 0)))
         fail("desktop libraries");
     char path[64];

@@ -3,14 +3,16 @@ import { join } from "node:path";
 import type { ManagedDarling } from "./darling";
 import { capture } from "./process";
 import { root } from "./runtime";
-import type { Recipe } from "./recipe";
+import type { Desktop } from "./arm-graphics";
 
-export function desktopRequirements(profile: NonNullable<Recipe["compatibility"]>,
+export function desktopRequirements(profile: Desktop,
   runtime: ManagedDarling | undefined, automated: boolean) {
   const missing: string[] = [];
-  const tools = ["clang", "ld64.lld"];
-  const frameworks = profile === "deephud" ? ["AppKit", "WebKit"] : ["AppKit", "Metal", "MetalPerformanceShaders"];
-  if (!runtime) missing.push("Desktop compatibility needs managed Darling. Unset DARLING_BIN and run setup " + profile);
+  const tools = profile === "window" ? [] : ["clang", "ld64.lld"];
+  const frameworks = profile === "deephud" ? ["AppKit", "WebKit"] : profile === "window" ? ["AppKit"]
+    : ["AppKit", "Metal", "MetalPerformanceShaders"];
+  if (!runtime) missing.push("Desktop compatibility needs managed Darling. Unset DARLING_BIN and run setup " +
+    (profile === "window" ? "desktop" : profile));
   else missing.push(...frameworks.filter(name => !runtime.frameworks.includes(name)));
   if (profile === "butterfly") tools.push("llvm-lipo");
   if (automated) {

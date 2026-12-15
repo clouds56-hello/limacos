@@ -46,8 +46,8 @@ export function runTests(jobs: Job[], health: Health, destination?: string) {
         }
         runner = binaries.get(arch)!;
       }
-      if (plan.compatibility) {
-        verifyDesktop(plan, runner, item, dir);
+      if (plan.compatibility || recipe?.window) {
+        verifyDesktop(plan, runner, item, dir, recipe?.window);
       } else if (plan.metal) {
         const result = plan.vm ? virtualMetal(plan) : withLaunch(plan, runner, launch =>
           capture(launch.cmd, launch.env.HOME!, launch.env, undefined, 60_000));

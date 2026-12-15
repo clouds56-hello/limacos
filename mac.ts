@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { inspect } from "./experiments/macho/inspect";
 import { architectures, chooseArch, doctor, hostArch, type Health } from "./runner/platform";
 import { prepare } from "./runner/prepare";
@@ -11,7 +11,9 @@ import { setupArmGraphics } from "./runner/arm-graphics";
 import { butterflyPath, isButterfly, setupButterfly } from "./runner/butterfly";
 import { setupArmGuest } from "./runner/arm-guest";
 import { buildRust } from "./runner/build";
+import { verifyBundle } from "./runner/app";
 import { verifyFile } from "./runner/signature";
+import { setupSigning } from "./runner/signing";
 import { deepHudPath, isDeepHud, setupDeepHud } from "./runner/deephud";
 import { isRipgrep, ripgrepPath, setupRipgrep } from "./runner/ripgrep";
 import { buildProbe } from "./runner/probe";
@@ -26,13 +28,16 @@ const help = `Run Mac applications and compatibility checks on Linux
 
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup desktop [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup metal [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup butterfly [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup signing [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts build <Cargo project> [--bin name] [--arch both] [--output file]
-  bun mac.ts verify-signature <file> [--json]
+  bun mac.ts build <Cargo project> --bundle-id <id> [--resources dir] [--output name.app] [--arch both]
+  bun mac.ts verify-signature <file|bundle.app> [--json]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
   bun mac.ts run <target> [options] [-- guest arguments...]
@@ -47,7 +52,9 @@ Options
   --from      install pinned archives offline from a local directory
   --vm        include ARM64 guest assets at setup or use the VM for ARM64 checks
   --bin       select a Rust binary target for build
-  --output    destination executable for build (default dist/<binary>-macos)
+  --output    destination file or new app directory for build
+  --bundle-id build and ad hoc sign a macOS application with this identifier
+  --resources copy plain files into the signed application's Resources directory
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
   --prefix    Darling prefix directory (default per app and CPU)
@@ -111,6 +118,7 @@ export async function main(argv: string[]): Promise<number> {
       prefix: { type: "string" }, artifacts: { type: "string" },
       from: { type: "string" }, vm: { type: "boolean" },
       bin: { type: "string" }, output: { type: "string" },
+      "bundle-id": { type: "string" }, resources: { type: "string" },
       "cli-only": { type: "boolean" },
     },
   });
@@ -120,20 +128,28 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error("Only run accepts extra guest arguments after --");
   }
   if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
-  if (mode !== "build" && (values.bin !== undefined || values.output !== undefined)) {
-    throw new Error("--output and --bin are for build");
+  if (mode !== "build" && [values.bin, values.output, values["bundle-id"], values.resources].some(v => v !== undefined)) {
+    throw new Error("--output, --bin, --bundle-id and --resources are for build");
   }
   if (mode === "build" || mode === "verify-signature") {
     if (!input || values.from !== undefined || values.vm || values.prefix || values.recipe || values.runtime ||
       values["cli-only"] || (mode === "verify-signature" && values.arch)) {
       throw new Error("Expected " + mode + (mode === "build" ? " <Cargo project> [--arch both]" : " <file>"));
     }
+    const identifier = values["bundle-id"];
+    if (values.resources !== undefined && (!identifier || !values.resources)) {
+      throw new Error("--resources needs a directory and --bundle-id");
+    }
     const report = forDisplay(mode === "build" ? buildRust(input, chooseArch(values.arch ?? "both", [...architectures]),
-      values.bin, values.output) : verifyFile(input));
+      values.bin, values.output, identifier !== undefined ? { identifier, resources: values.resources } : undefined)
+      : lstatSync(input).isDirectory() ? verifyBundle(input) : verifyFile(input));
     if (values.json) print(report);
     else {
       if ("output" in report) console.log("Built " + report.output);
-      console.log("SHA-256 " + report.sha256);
+      if ("identifier" in report && "resourceCount" in report) {
+        console.log("Verified bundle " + report.identifier + " and " + report.resourceCount + " resources");
+      }
+      console.log("Executable SHA-256 " + report.sha256);
       for (const slice of report.slices) {
         console.log("Verified " + slice.arch + " ad hoc signature  " + slice.pages + " pages");
       }
@@ -141,13 +157,20 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (mode === "setup") {
-    if (!["darling", "metal", "deephud", "butterfly", "ripgrep"].includes(input) ||
+    if (!["darling", "desktop", "metal", "deephud", "butterfly", "ripgrep", "signing"].includes(input) ||
         values.recipe || values.prefix || values.runtime || values["cli-only"]) {
-      throw new Error("Expected setup darling, metal, ripgrep, deephud or butterfly");
+      throw new Error("Expected setup darling, desktop, metal, ripgrep, deephud, butterfly or signing");
+    }
+    if (input === "signing") {
+      if (values.arch !== undefined || values.vm) throw new Error("Signing uses only the Linux host CPU");
+      const result = setupSigning(hostArch(), values.from);
+      if (values.json) print(result);
+      else console.log((result.reused ? "Verified" : "Installed") + " rcodesign " + result.version + "  " + result.host);
+      return 0;
     }
     const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
     if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
-    const desktop = input === "deephud" || input === "butterfly" ? input : undefined;
+    const desktop = input === "deephud" || input === "butterfly" ? input : input === "desktop" ? "window" : undefined;
     const graphics = input === "metal" || input === "butterfly";
     const result = forDisplay({
       ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,

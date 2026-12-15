@@ -10,15 +10,24 @@ import type { Plan } from "./plan";
 import { capture, temporary, type Evidence } from "./process";
 import { sha256 } from "./runtime";
 import { savedTimer, timerImage } from "./timer";
+import { matchesWindow, type WindowTest } from "./window";
 
 const windows = {
   draw: ["templates", "canvas", "stroke", "undo"],
   first: ["ready", "running", "paused", "resumed", "compact"],
   reopen: ["recovery", "recovered"],
 };
-type Phase = keyof typeof windows;
+type Phase = keyof typeof windows | "window";
 
-function nativePhase(plan: Plan, runner: string[], scratch: string, phase: Phase) {
+function names(phase: Phase, test?: WindowTest) {
+  return phase === "window" ? test!.steps.map(step => step.name) : windows[phase];
+}
+
+function workerArgs(phase: Phase, test?: WindowTest) {
+  return phase === "window" ? [phase, JSON.stringify(test)] : [phase];
+}
+
+function nativePhase(plan: Plan, runner: string[], scratch: string, phase: Phase, test?: WindowTest) {
   const cwd = join(scratch, phase);
   const prefix = join(scratch, "prefix");
   mkdirSync(cwd);
@@ -29,34 +38,38 @@ function nativePhase(plan: Plan, runner: string[], scratch: string, phase: Phase
     for (const key of ["DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"]) delete env[key];
     const result = capture([
       "xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp", "dbus-run-session", "--",
-      process.execPath, join(import.meta.dir, "desktop-worker.ts"), phase, ...launch.cmd,
+      process.execPath, join(import.meta.dir, "desktop-worker.ts"), ...workerArgs(phase, test), ...launch.cmd,
     ], cwd, env, undefined, 180_000);
     if (result.status !== 0) throw new Error("Desktop test failed. " + result.stderr.toString().slice(-1536));
   }));
   return {
-    images: windows[phase].map(name => readFileSync(join(cwd, name + ".png"))),
-    stored: phase === "draw" ? 0 : savedTimer(prefix),
+    images: names(phase, test).map(name => readFileSync(join(cwd, name + ".png"))),
+    stored: phase === "draw" || phase === "window" ? 0 : savedTimer(prefix),
   };
 }
 
-function virtualPhases(plan: Plan, scratch: string, phases: Phase[]) {
-  assert.ok(plan.compatibility && plan.file && plan.sha256);
-  const program = { profile: plan.compatibility, file: plan.file, sha256: plan.sha256 };
-  const outputs = phases.flatMap(phase => windows[phase].flatMap(name => [name + ".0", name + ".1"]));
-  const { cases, files } = runArmGuest(checkedVm(plan), program, scratch, phases.map(p => [p]), outputs,
+function virtualPhases(plan: Plan, scratch: string, phases: Phase[], test?: WindowTest) {
+  const profile = test ? "window" : plan.compatibility;
+  assert.ok(profile && plan.file && plan.sha256);
+  const program = { profile, file: plan.file, sha256: plan.sha256 } as const;
+  const outputs = phases.flatMap(phase => names(phase, test).flatMap(name => [name + ".0", name + ".1"]));
+  const { cases, files } = runArmGuest(checkedVm(plan), program, scratch, phases.map(p => workerArgs(p, test)), outputs,
     phases.map(() => 660_000));
   let offset = 0;
   return phases.map((phase, index) => {
     const result = cases[index];
     assert.equal(result.status, 0, "ARM64 desktop worker failed");
     const stored = Number(result.stdout.toString());
-    if (phase !== "draw") assert.ok(Number.isFinite(stored) && stored >= 1000, "Missing saved timer in guest");
-    const images = windows[phase].map(name => {
-      const [width, height] = phase === "draw" ? [800, 600] : name === "recovery" ? [420, 420]
+    if (phase === "first" || phase === "reopen") {
+      assert.ok(Number.isFinite(stored) && stored >= 1000, "Missing saved timer in guest");
+    }
+    const images = names(phase, test).map((name, i) => {
+      const [width, height] = test ? test.size : phase === "draw" ? [800, 600] : name === "recovery" ? [420, 420]
         : name === "compact" || name === "recovered" ? [280, 86] : [340, 286];
       const frame = unpackFrame(files.slice(offset, offset + 2), width, height);
       offset += 2;
-      const matches = phase !== "draw" ? timerImage(frame, name) : name === "templates" ? templates(frame)
+      const matches = test ? matchesWindow(frame, test, test.steps[i])
+        : phase !== "draw" ? timerImage(frame, name) : name === "templates" ? templates(frame)
         : name === "stroke" ? drawn(frame) : editor(frame) && pen(frame);
       assert.ok(matches, "Unexpected ARM64 screenshot for " + name);
       return toPng(frame);
@@ -65,21 +78,24 @@ function virtualPhases(plan: Plan, scratch: string, phases: Phase[]) {
   });
 }
 
-export function verifyDesktop(plan: Plan, runner: string[], report: Evidence, artifacts?: string) {
-  assert.ok(plan.managedBuild && plan.compatibility && !plan.prefix && !plan.missing.length);
+export function verifyDesktop(plan: Plan, runner: string[], report: Evidence, artifacts?: string, test?: WindowTest) {
+  assert.ok(plan.managedBuild && (plan.compatibility || test) && !plan.prefix && !plan.missing.length);
   const scratch = mkdtempSync(join(runnerHome(), ".desktop-"));
   try {
     let elapsed = 0;
-    const phases: Phase[] = plan.compatibility === "butterfly" ? ["draw"] : ["first", "reopen"];
-    const guest = plan.vm ? virtualPhases(plan, scratch, phases) : undefined;
+    const phases: Phase[] = test ? ["window"] : plan.compatibility === "butterfly" ? ["draw"] : ["first", "reopen"];
+    const guest = plan.vm ? virtualPhases(plan, scratch, phases, test) : undefined;
     for (const [index, phase] of phases.entries()) {
-      const { images, stored } = guest?.[index] ?? nativePhase(plan, runner, scratch, phase);
-      for (const [i, name] of windows[phase].entries()) {
+      const { images, stored } = guest?.[index] ?? nativePhase(plan, runner, scratch, phase, test);
+      for (const [i, name] of names(phase, test).entries()) {
         const file = name + ".png";
         report.outputs[file] = sha256(images[i]);
         if (artifacts) writeFileSync(join(artifacts, file), images[i]);
       }
-      if (phase === "draw") {
+      if (test) {
+        for (const step of test.steps) report.checks.push(step.name + " matched " + step.pixels.length + " RGB samples");
+        report.checks.push("Quit by mouse and exited with status 0");
+      } else if (phase === "draw") {
         report.checks.push("Opened the Plain template in Butterfly with Skia and Metal",
           "Selected the pen and matched both arms of a drawn check mark",
           "Undo cleared the canvas and the window closed with status 0");

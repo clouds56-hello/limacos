@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { sha256 } from "./probe";
 import { capture, temporary, type Evidence } from "./process";
 import { diagnostic } from "./privacy";
+import { windowTest, type WindowTest } from "./window";
 
 type Check = {
   name: string;
@@ -22,6 +23,7 @@ export type Recipe = {
   version?: string;
   sha256?: string;
   compatibility?: "deephud" | "butterfly";
+  window?: WindowTest;
   inputs?: Record<string, string>;
   checks?: Check[];
   manual?: string[];
@@ -45,13 +47,18 @@ function checkInput(name: string, content: unknown) {
 // Ingredients are data only. No command strings or hooks run on the host.
 export function readRecipe(path: string): Recipe {
   const recipe: unknown = JSON.parse(readFileSync(path, "utf8"));
-  fields(recipe, ["id", "bundleId", "version", "sha256", "checks", "manual", "compatibility", "inputs"]);
+  fields(recipe, ["id", "bundleId", "version", "sha256", "checks", "manual", "compatibility", "inputs", "window"]);
   assert.ok(typeof recipe.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(recipe.id), "Invalid recipe ID");
   for (const key of ["bundleId", "version", "sha256"]) {
     if (key in recipe) assert.ok(typeof recipe[key] === "string" && recipe[key], "Expected " + key);
   }
   if ("sha256" in recipe) assert.match(recipe.sha256 as string, /^[a-f0-9]{64}$/);
   if ("manual" in recipe) assert.ok(strings(recipe.manual) && recipe.manual.length, "Invalid manual checklist");
+  if ("window" in recipe) {
+    assert.ok(recipe.bundleId && !("compatibility" in recipe) && !("checks" in recipe),
+      "A window recipe needs a bundle ID and its own window steps");
+    windowTest(recipe.window);
+  }
   if ("compatibility" in recipe) {
     assert.ok((recipe.compatibility === "deephud" || recipe.compatibility === "butterfly") &&
       recipe.id === recipe.compatibility && !("checks" in recipe),

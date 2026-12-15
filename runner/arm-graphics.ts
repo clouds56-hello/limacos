@@ -10,7 +10,7 @@ import { root, verifyElf } from "./runtime";
 const multiarch = "usr/lib/aarch64-linux-gnu";
 const mirror = "https://ports.ubuntu.com/ubuntu-ports/";
 
-export type Desktop = NonNullable<Recipe["compatibility"]>;
+export type Desktop = NonNullable<Recipe["compatibility"]> | "window";
 
 export const guestBun: Asset = {
   name: "bun-linux-aarch64.zip",
@@ -39,7 +39,7 @@ export function armGraphicsRequirements(desktop?: Desktop) {
   const missing = [];
   if (!Bun.which("bsdtar")) missing.push("bsdtar (libarchive)");
   if (archives(desktop).some(({ name }) => !existsSync(join(runnerHome(), "downloads", name)))) {
-    missing.push("Run bun mac.ts setup " + (desktop ?? "metal") + " --arch arm64 --vm");
+    missing.push("Run bun mac.ts setup " + (desktop === "window" ? "desktop" : desktop ?? "metal") + " --arch arm64 --vm");
   }
   return missing;
 }

@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { inspect } from "../experiments/macho/inspect";
+import { verifyBundle } from "./app";
 import { architectures, type Arch, type Health } from "./platform";
 import { macAaptHash, probeInputs } from "./probe";
 import { runnerHome } from "./download";
@@ -64,12 +65,13 @@ export function plan(
   const bundleId = info && "bundleId" in info ? info.bundleId : undefined;
   const version = info && "version" in info ? info.version : undefined;
   const profile = recipe?.compatibility;
+  const window = recipe?.window;
   const matchesProfile = profile === "deephud" ? isDeepHud(info, arch) : profile === "butterfly" && isButterfly(info, arch);
   const ripgrep = isRipgrep(target.sha256, arch);
   const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
     selected?.platform === "macOS" && selected.entry && !profile);
   const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
-    && (standalone || target.metal || matchesProfile || ripgrep ||
+    && (standalone || target.metal || matchesProfile || (window && options.vm && bundleId) || ripgrep ||
       (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
@@ -106,6 +108,24 @@ export function plan(
     } else if (arch === health.host) missing.push(...desktopRequirements(profile, health.managed, mode === "test"));
     if (mode === "test") notes.push("Uses a disposable prefix, virtual X display and private D-Bus session");
   }
+  if (window) {
+    if (runtime !== "darling" || !target.file || !bundleId) missing.push("Window tests need a macOS .app and Darling");
+    if (mode === "test" && options.prefix) missing.push("The window test always uses a fresh prefix");
+    if (guest) {
+      if (mode === "run") missing.push("Use test for headless ARM64 windows");
+      missing.push(...desktopRequirements("window", managed, false), ...armGraphicsRequirements("window"));
+      if (!existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup desktop --vm");
+      try {
+        const app = verifyBundle(dirname(dirname(dirname(target.file!))));
+        if (app.sha256 !== target.sha256 || app.identifier !== bundleId) throw new Error("Bundle mismatch");
+      } catch {
+        missing.push("The ARM64 window test needs a verified app from build --bundle-id");
+      }
+    } else if (arch === health.host && mode !== "run") {
+      missing.push(...desktopRequirements("window", managed, true));
+    }
+    if (mode !== "run") notes.push("Checks " + window.steps.length + " window states on a private display");
+  }
   if (!target.archs.includes(arch)) missing.push("No " + arch + " slice in " + target.name);
   if (selected?.platform && selected.platform !== "macOS") {
     missing.push("Platform is " + selected.platform + ". A macOS slice is required");
@@ -123,7 +143,7 @@ export function plan(
   if (recipe?.bundleId && recipe.bundleId !== bundleId) missing.push("Expected bundle " + recipe.bundleId);
   if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
   if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
-  if (mode === "test" && recipe && !recipe.checks && !matchesProfile) missing.push("Manual recipe. Use run and follow the checklist");
+  if (mode === "test" && recipe && !recipe.checks && !matchesProfile && !window) missing.push("Manual recipe. Use run and follow the checklist");
   if (mode === "test" && !recipe && !ripgrep && !target.metal && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }
@@ -152,7 +172,7 @@ export function plan(
     if (options.prefix) missing.push("The ARM64 VM always uses a disposable prefix");
     notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem");
     if (standalone) notes.push("Experimental CLI execution. No stdin, desktop or host directory. Streams limited to 64 KiB");
-    else if (!target.metal && !matchesProfile) {
+    else if (!target.metal && !matchesProfile && !window) {
       notes.push("Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
     }
   } else {
@@ -166,7 +186,7 @@ export function plan(
     const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? (target.metal ? "metal" : "app");
     const base = managed ? join(runnerHome(), "prefixes", managed.build) : join(state, "mac-runner", "prefixes");
     prefix = resolve(options.prefix ?? join(base, key, arch));
-    if (profile && mode === "test") prefix = undefined;
+    if ((profile || window) && mode === "test") prefix = undefined;
     if (managed) notes.push("Managed Darling " + managed.build + ", unprivileged mode");
     notes.push("Darling selects the slice for a direct launch on this host");
     if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");

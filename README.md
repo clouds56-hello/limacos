@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). Physical ARM64 hardware remains untested.
+**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also [built, signed and tested a universal Rust app](#build-sign-and-test-a-rust-application) on Linux. Physical ARM64 hardware remains untested.
 
 [Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](experiments/macho/README.md) · [Test recipes](recipes)
 
@@ -143,6 +143,30 @@ The [builder](runner/build.ts) compiles the standard library for macOS 11 using 
 
 For a trusted standalone macOS CLI, `--vm` explicitly enables an experimental ARM64 Linux guest on Intel hosts. With `--arch both`, Intel runs directly and ARM64 runs in the guest. Only the pinned AAPT2 and ripgrep command-line releases can automatically select this route. The CLI guest has no desktop, stdin or host directory mount. A recipe's `inputs` map provides relative UTF-8 files in a fresh working directory. The [count-lines recipe](recipes/count-lines.json) checks exact output, error streams and exit codes. Each stream is limited to 64 KiB in the VM.
 
+## Build, sign and test a Rust application
+
+[Color Notes](experiments/rust-app) reads three palettes from its signed resources. Rust manages the selected page and draws the swatches through a small Objective-C bridge to AppKit. On Intel Linux with the Rust and desktop prerequisites above, add Clang and the host signing tool. The build below needs a new output directory.
+
+```sh
+bun mac.ts setup desktop --arch both --vm
+bun mac.ts setup signing
+bun mac.ts build experiments/rust-app --arch both --bundle-id org.example.color-notes \
+  --resources experiments/rust-app/resources --output "./dist/Color Notes.app"
+bun mac.ts verify-signature "./dist/Color Notes.app"
+bun mac.ts test "./dist/Color Notes.app" --arch both --vm \
+  --recipe recipes/color-notes.json --artifacts ./results
+```
+
+| ARM64 on launch | Intel after two Next clicks |
+| --- | --- |
+| ![Santa Fe at dawn on ARM64](experiments/rust-app/evidence/arm64/dawn.png) | ![Night market on Intel](experiments/rust-app/evidence/x86_64/night.png) |
+
+The [window recipe](recipes/color-notes.json) checks the CPU in the window title, the exact size and five swatch colors. It clicks Next twice and Back once, checks the five colors after each click, then clicks Quit and requires exit status 0. The original app runs without an injected library. For native-only testing use `setup desktop`, `--arch native` and omit `--vm`. Use `bun mac.ts run "./dist/Color Notes.app"` on your own X display.
+
+`--bundle-id` packages a single Cargo executable and optional plain resources in a new `.app`. Use simple ASCII names. The resource tree can contain subdirectories, with no symlinks, executable files, localized bundles or nested code. Without `--output`, the destination is `dist/<binary>.app`. The runner signs its own temporary build with [rcodesign 0.29.0](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0), checks the result and only then publishes the directory. Offline setup uses `setup signing --from ./archives` with the [pinned host archive](runner/signing.ts).
+
+**This is ad hoc development signing.** The [local checks](runner/app.ts) cover the binary pages, bundle identifier, Info.plist, requirements, resource manifest and every resource file for this exact layout. The reported SHA-256 identifies the executable. Anyone who can replace the app can regenerate those hashes. No signing key, trusted publisher, timestamp, notarization or Apple launch-policy check is involved.
+
 ## Test a released Tauri application
 
 ```sh
@@ -225,3 +249,5 @@ bun mac.ts test ./DeepHUD.app --recipe recipes/deephud.json
 Use a trusted bundle matching the Linux CPU. Omit `--recipe` on a local file to try a direct launch without compatibility changes. The adapter invokes [`darling exec`](https://github.com/darlinghq/darling/blob/master/src/startup/darling.c) on the main executable. This is a foreground launch, without Launch Services. [`DPREFIX`](https://docs.darlinghq.org/darling-prefix.html) is separate per recipe or executable, build and CPU. Use `--prefix ./app-state` for an explicit interactive location. Lookup order is an explicit `DARLING_BIN`, the managed installation, then `darling` on PATH. External launchers inherit the calling environment and manage their own server, with prefixes under `$XDG_STATE_HOME/mac-runner/prefixes` by default.
 
 [The AAPT2 recipe](recipes/aapt2.json) demonstrates automated checks. Each has an argument array, expected exit status, optional `stdoutContains` or `stderrContains`, and optional `timeoutMs` (15 seconds by default). Use `stdoutEquals` or `stderrEquals` to check exact UTF-8 bytes, including trailing newlines. Checks share a fresh working directory. The DeepHUD recipe selects a built-in workflow by name. Recipes cannot specify custom host commands or libraries. Manual checklists never count as automated passes.
+
+To test a GUI, give the recipe a `bundleId` and a [window section](recipes/color-notes.json). Titles are literal with an optional `{arch}` placeholder for `x86_64` or `arm64`. Coordinates start at the top left of the app window. The first step checks the initial pixels. Each later step clicks once and waits for every `[x, y, "#RRGGBB"]` sample to match. Use up to 16 steps with 64 samples per step on the private 1280 × 800 display. Each step produces an app-only screenshot. The last `quit` click must close the app cleanly. Native window recipes support trusted macOS bundles. The translated `--vm` route for custom windows currently accepts verified runner-built apps.

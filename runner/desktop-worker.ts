@@ -6,6 +6,7 @@ import { capture } from "./process";
 import { packFrame, readWindow, toPng, type Frame } from "./frame";
 import { active, digits, partialRecovery, ready, recoveryDialog, savedTimer } from "./timer";
 import { discardPrompt, drawn, editor, pen, stroke, templates } from "./canvas";
+import { matchesWindow, windowPattern, windowTest } from "./window";
 
 const cwd = process.cwd();
 const translated = process.env.MAC_RUNNER_ARM_GUEST === "1";
@@ -73,7 +74,8 @@ function tray() {
 async function desktop(phase: string, cmd: string[]) {
   const reopen = phase === "reopen";
   const butterfly = phase === "draw";
-  const name = butterfly ? "Linwood Butterfly" : "DeepHUD";
+  const steps = phase === "window" ? windowTest(JSON.parse(cmd.shift()!)) : undefined;
+  const name = steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
   if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || cmd[1] !== "exec") {
     throw new Error("Run the desktop worker through the test command");
   }
@@ -101,7 +103,8 @@ async function desktop(phase: string, cmd: string[]) {
 
   try {
     const id = await until("a visible window", () => {
-      const ids = command(["xdotool", "search", "--onlyvisible", "--name", "^" + name + "$"]);
+      const pattern = windowPattern(name, process.arch === "arm64" ? "arm64" : "x86_64");
+      const ids = command(["xdotool", "search", "--onlyvisible", "--name", pattern]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
     }, 60_000);
     const frame = (name: string, check: (image: Frame) => boolean, timeout?: number) => until(name, () => {
@@ -117,6 +120,17 @@ async function desktop(phase: string, cmd: string[]) {
       const status = await Promise.race([app.exited, deadline]);
       assert.equal(status, 0, name + " did not quit cleanly");
     };
+    if (steps) {
+      command(["xdotool", "windowfocus", id]);
+      for (const step of steps.steps) {
+        if (step.click) click(...step.click);
+        const image = await frame(step.name + " pixels", f => matchesWindow(f, steps, step), 30_000);
+        save(image, step.name);
+      }
+      click(...steps.quit);
+      await waitForQuit();
+      return;
+    }
     if (butterfly) {
       command(["xdotool", "windowfocus", id]);
       save(await frame("Quickstart templates", templates, 45_000), "templates");
@@ -227,7 +241,7 @@ if (import.meta.main) {
     await desktop(process.argv[2], process.argv.slice(3));
     if (translated) {
       command(["darling", "shutdown"]);
-      if (process.argv[2] !== "draw") process.stdout.write(String(savedTimer(process.env.DPREFIX!)));
+      if (["first", "reopen"].includes(process.argv[2])) process.stdout.write(String(savedTimer(process.env.DPREFIX!)));
     }
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

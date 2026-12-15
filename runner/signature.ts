@@ -1,4 +1,4 @@
-// Validate only the linker-generated, ad hoc SHA-256 form used by our build.
+// Validate only the two ad hoc SHA-256 forms used by our build.
 // The CodeDirectory covers the pages before LC_CODE_SIGNATURE's data. This
 // checks their integrity against the embedded hashes, not publisher identity.
 // Layouts follow XNU cs_blobs.h and LLD's MachO/CodeSignatureSection.
@@ -16,7 +16,42 @@ function cpu(type: number): Arch {
   throw new Error("Expected a 64-bit Intel or ARM Mach-O executable");
 }
 
-function verifySlice(data: Buffer) {
+export type BundleSeal = { identifier: string; info: Buffer; resources: Buffer };
+
+// Our rcodesign builds have exactly three blobs. The requirements set is
+// empty, and an ad hoc signature has no CMS certificate chain. All three
+// negative slots preceding the page hashes must match the actual bytes.
+function directory(signature: Buffer, bundle?: BundleSeal) {
+  const size = signature.readUInt32BE(4);
+  const start = signature.readUInt32BE(16);
+  requireFormat(signature.readUInt32BE(0) === 0xfade0cc0 && signature.readUInt32BE(12) === 0 &&
+    size <= signature.length && start + 88 <= size && !signature.subarray(size).some(Boolean),
+  "Malformed embedded signature");
+  if (!bundle) {
+    requireFormat(signature.readUInt32BE(8) === 1 && size === signature.length && start === 24 &&
+      signature.readUInt32BE(20) === 0, "Expected one linker CodeDirectory");
+    return signature.subarray(start);
+  }
+  const requirements = signature.readUInt32BE(24);
+  const cms = signature.readUInt32BE(32);
+  requireFormat(signature.readUInt32BE(8) === 3 && start === 36 && signature.readUInt32BE(20) === 2 &&
+    signature.readUInt32BE(28) === 0x10000 && requirements >= start + 88 && cms === requirements + 12 &&
+    cms + 8 === size && signature.toString("hex", requirements, cms) === "fade0c010000000c00000000" &&
+    signature.toString("hex", cms, size) === "fade0b0100000008", "Unexpected ad hoc bundle signature");
+  const cd = signature.subarray(start, requirements);
+  const hashes = cd.readUInt32BE(16);
+  const name = Buffer.from(bundle.identifier + "\0");
+  requireFormat(hashes === 88 + name.length + 3 * 32 && hashes <= cd.length &&
+    cd.subarray(88, hashes - 3 * 32).equals(name), "Bundle identifier mismatch");
+  const slots = [bundle.info, signature.subarray(requirements, cms), bundle.resources];
+  for (const [i, bytes] of slots.entries()) {
+    const end = hashes - i * 32;
+    requireFormat(cd.toString("hex", end - 32, end) === sha256(bytes), "Bundle slot " + (i + 1) + " hash mismatch");
+  }
+  return cd;
+}
+
+function verifySlice(data: Buffer, bundle?: BundleSeal) {
   requireFormat(data.length >= 32 && data.readUInt32LE(0) === 0xfeedfacf && data.readUInt32LE(12) === 2,
     "Expected a little-endian 64-bit executable");
   const arch = cpu(data.readUInt32LE(4));
@@ -40,19 +75,14 @@ function verifySlice(data: Buffer) {
     offset += size;
   }
   requireFormat(offset === end && blob, "No embedded signature");
-  const signature = data.subarray(blob);
-  requireFormat(signature.readUInt32BE(0) === 0xfade0cc0 && signature.readUInt32BE(4) === length &&
-    signature.readUInt32BE(8) === 1 && signature.readUInt32BE(12) === 0, "Expected one primary CodeDirectory");
-  const start = signature.readUInt32BE(16);
-  requireFormat(start >= 20 && start + 88 <= length, "CodeDirectory out of bounds");
-  const cd = signature.subarray(start);
+  const cd = directory(data.subarray(blob), bundle);
   requireFormat(cd.readUInt32BE(0) === 0xfade0c02 && cd.readUInt32BE(4) === cd.length &&
-    cd.readUInt32BE(8) === 0x20400 && cd.readUInt32BE(12) === 0x20002, "Expected an LLD ad hoc CodeDirectory");
+    cd.readUInt32BE(8) === 0x20400 && cd.readUInt32BE(12) === (bundle ? 2 : 0x20002), "Expected an ad hoc CodeDirectory");
   const hashes = cd.readUInt32BE(16);
   const id = cd.readUInt32BE(20);
   const pages = cd.readUInt32BE(28);
   const pageSize = 4096;
-  requireFormat(cd.readUInt32BE(24) === 0 && cd.readUInt32BE(32) === blob &&
+  requireFormat(cd.readUInt32BE(24) === (bundle ? 3 : 0) && cd.readUInt32BE(32) === blob &&
     cd[36] === 32 && cd[37] === 2 && cd[39] === 12 && cd.readUInt32BE(44) === 0 &&
     cd.readUInt32BE(48) === 0 && cd.readBigUInt64BE(56) === 0n, "Unsupported hash layout");
   requireFormat(id === 88 && id < hashes && hashes + 32 * pages === cd.length &&
@@ -65,10 +95,10 @@ function verifySlice(data: Buffer) {
   return { arch, pages, pageSize, coveredBytes: blob, codeDirectorySha256: sha256(cd) };
 }
 
-export function verifyAdHoc(bytes: Buffer) {
+export function verifyAdHoc(bytes: Buffer, bundle?: BundleSeal) {
   requireFormat(bytes.length >= 8, "Truncated header");
   const universal = bytes.readUInt32BE(0) === 0xcafebabe;
-  if (!universal) return [verifySlice(bytes)];
+  if (!universal) return [verifySlice(bytes, bundle)];
   const count = bytes.readUInt32BE(4);
   const headerEnd = 8 + count * 20;
   requireFormat(count === 2 && bytes.length >= headerEnd, "Expected two slices");
@@ -83,7 +113,7 @@ export function verifyAdHoc(bytes: Buffer) {
     requireFormat(alignment <= 30 && offset % (2 ** alignment) === 0 && offset >= previousEnd &&
       offset + size <= bytes.length && !bytes.subarray(previousEnd, offset).some(byte => byte !== 0),
     "Invalid universal slice layout");
-    const slice = verifySlice(bytes.subarray(offset, offset + size));
+    const slice = verifySlice(bytes.subarray(offset, offset + size), bundle);
     requireFormat(arch === slice.arch && !slices.some(s => s.arch === arch) &&
       bytes.readUInt32BE(entry + 4) === bytes.readUInt32LE(offset + 8), "CPU mismatch in universal header");
     slices.push(slice);

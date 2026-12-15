@@ -4,15 +4,18 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { createBundle, metadata, type AppInfo } from "./app";
 import { installation, verifyDarling } from "./darling";
 import { runnerHome } from "./download";
-import type { Arch } from "./platform";
+import { hostArch, type Arch } from "./platform";
 import { capture } from "./process";
 import { sha256 } from "./runtime";
 import { verifyFile } from "./signature";
+import { verifiedSigner } from "./signing";
 
 type Package = {
   manifest_path: string;
+  version: string;
   targets: { kind: string[]; name: string }[];
   dependencies: unknown[];
 };
@@ -54,7 +57,9 @@ function crossFlags(system: string, paths: [string, string][]) {
   return flags.join("\x1f");
 }
 
-export function buildRust(project: string, archs: Arch[], bin?: string, output?: string) {
+type AppOptions = { identifier: string; resources?: string };
+
+export function buildRust(project: string, archs: Arch[], bin?: string, output?: string, app?: AppOptions) {
   const input = realpathSync(project);
   const manifest = statSync(input).isDirectory() ? join(input, "Cargo.toml") : input;
   if (!existsSync(manifest) || basename(manifest) !== "Cargo.toml") throw new Error("Expected a Cargo project or Cargo.toml");
@@ -75,12 +80,22 @@ export function buildRust(project: string, archs: Arch[], bin?: string, output?:
     "cargo", "+nightly", "metadata", "--format-version=1", "--offline", "--no-deps",
   ], cwd, env));
   const current = data.packages.filter(p => p.manifest_path === manifest);
-  const bins = (current.length ? current : data.packages).flatMap(p => p.targets)
+  const bins = (current.length ? current : data.packages).flatMap(p => p.targets.map(t => ({ ...t, version: p.version })))
     .filter(t => t.kind.includes("bin") && (bin === undefined || bin === t.name));
   if (bins.length !== 1) throw new Error("Choose a single Cargo binary with --bin <name>");
   const name = bins[0].name;
-  const destination = resolve(output ?? join("dist", name + "-macos"));
-  if (existsSync(destination)) {
+  const destination = resolve(output ?? join("dist", name + (app ? ".app" : "-macos")));
+  let info: AppInfo | undefined;
+  if (app) {
+    if (!destination.endsWith(".app")) throw new Error("Use --output with a new .app directory");
+    if (lstatSync(destination, { throwIfNoEntry: false })) throw new Error("Choose a new .app destination");
+    info = { name: basename(destination, ".app"), identifier: app.identifier, executable: name,
+      version: bins[0].version.split(/[-+]/)[0] };
+    metadata(info);
+    verifiedSigner(hostArch());
+  } else if (destination.endsWith(".app")) {
+    throw new Error("Provide --bundle-id to build an application");
+  } else if (existsSync(destination)) {
     if (!lstatSync(destination).isFile()) throw new Error("Expected a regular output file");
     // A rebuild may replace a previous runner build, never unrelated data.
     try { verifyFile(destination); } catch { throw new Error("Choose a new --output file. Existing file is not a runner build"); }
@@ -121,6 +136,15 @@ export function buildRust(project: string, archs: Arch[], bin?: string, output?:
     if (result.slices.length !== signatures.size ||
       result.slices.some(slice => signatures.get(slice.arch) !== slice.codeDirectorySha256)) {
       throw new Error("The linked slices differ from the individual builds");
+    }
+    if (app && info) {
+      const stage = join(scratch, basename(destination));
+      const signed = createBundle(hostArch(), stage, file, info, app.resources);
+      if (signed.slices.length !== signatures.size || signed.slices.some(slice => !signatures.has(slice.arch))) {
+        throw new Error("The signed app does not contain the requested CPUs");
+      }
+      renameSync(stage, destination);
+      return { output: destination, ...signed, runtime: runtime.build };
     }
     chmodSync(file, 0o755);
     renameSync(file, destination);

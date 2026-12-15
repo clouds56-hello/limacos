@@ -11,7 +11,7 @@ The developer runner owns app discovery, architecture selection, per-app setup, 
 | Developer workflow | Bun CLI, JSON recipes, pinned Darling setup, persistent app prefixes, prepared Linux runners, exit codes and saved test evidence | Repeat the two-launch DeepHUD test on another Linux system |
 | macOS API compatibility | Rust probe for reviewed inputs and a controlled GUI. Unmodified AAPT2 produced identical resources under the probe and Darling | Both DeepHUD builds with their compatibility libraries passed mouse, tray and session recovery checks. Test further Tauri bundles separately |
 | CPU | Native x86_64, [QEMU Linux user mode](https://www.qemu.org/docs/master/user/main.html) for the ARM64 probe, and full ARM64 Linux under QEMU for Darling | Native ARM64 Linux, then the reverse direction on that machine |
-| Application distribution | No dependency on Xcode for these tests | App linking, signing, notarization and target-device checks remain distinct |
+| Application distribution | Linked, packaged and ad hoc signed a universal Rust AppKit application without Xcode | Publisher identity, notarization and target-device checks remain distinct |
 
 ### What actually ran
 
@@ -122,15 +122,23 @@ The [sample](../experiments/rust-cli/src/main.rs) compiled for `aarch64-apple-da
 
 Both macOS CPUs ran the same universal executable in [five tests](../recipes/count-lines.json). The executable reported the selected CPU, spawned a Rust thread and read files with spaces and non-ASCII content. Empty input, missing input and missing arguments returned the expected results. An additional Intel build with an offline Cargo dependency passed a launch check. A separate negative test flipped one byte in each slice and confirmed that the verifier identified the damaged page.
 
+### Universal AppKit bundle
+
+The [Color Notes sample](../experiments/rust-app) uses Rust for resource parsing, drawing and page changes. A small [Objective-C bridge](../experiments/rust-app/src/view.m) implements a custom [NSView](https://developer.apple.com/documentation/appkit/nsview), loads the palette through NSBundle and forwards button events. The linked dependencies are AppKit, Foundation, libobjc and libSystem. The app needed no injected code. Rebuilding into another directory with the same name produced the same four files byte for byte.
+
+The [packager](../runner/app.ts) creates a fresh [application bundle](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle). It signs the executable and resource manifest using [rcodesign 0.29.0](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0) in ad hoc mode, with an empty config and no timestamp server. The tool's own experimental verifier reported a CMS error on a trial ad hoc bundle. Our separate verifier expects an empty CMS wrapper, the empty requirements set and the SHA-256 CodeDirectory used in this exact format. It checks the application identifier and hashes of Info.plist, requirements and CodeResources in slots 1–3 in each slice. It recomputes the SHA-1 and SHA-256 resource tables from the files and requires the pinned resource rules. Negative tests change individual slots, resource files, code bytes in either CPU, padding and the bundle contents.
+
+The same signed bundle rendered the initial palette, two further palettes and the previous palette after a Back click in both [translated ARM64](../experiments/rust-app/evidence/arm64) and [native Intel](../experiments/rust-app/evidence/x86_64) tests. The [recipe](../recipes/color-notes.json) checks five RGB samples per page, a CPU-specific window title, and a clean exit from a mouse click. Screenshots differ in label and font metrics. This result covers one simple application layout. It does not verify macOS distribution policy, nested frameworks or physical device behavior.
+
 ## Later stages
 
-Keep execution, building, signing and distribution as distinct tests. The first GUI result should guide any broader build work.
+Keep execution, building, signing and distribution as distinct tests.
 
 | Stage | Feasibility and next decision |
 | --- | --- |
 | Rust cross-compilation | The universal macOS CLI built and ran. A separate static library experiment also produced archives for arm64 iOS devices and both simulator CPUs. Final iOS app linking and execution need further work. See the [Rust iOS guide](https://doc.rust-lang.org/rustc/platform-support/apple-ios.html). |
 | SDK and build tools | Keep the base runtime independent of proprietary SDKs and simulator images. Apple's [Xcode and Apple SDKs Agreement](https://www.apple.com/legal/sla/docs/xcode.pdf) restricts hardware and separate SDK use under its standard terms. Review the applicable terms and component licenses before distributing tools or relying on SDK extraction. [xtool](https://github.com/xtool-org/xtool) is relevant to iOS build research, but its [Linux setup](https://github.com/xtool-org/xtool/blob/main/Documentation/xtool.docc/Installation-Linux.md) has SDK dependencies. |
-| macOS release signing | Evaluate Rust's [rcodesign](https://github.com/indygreg/apple-platform-rs/tree/main/apple-codesign) against a test bundle. Treat signature creation, Developer ID identity, [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and macOS launch policy as separate checks. No credentials or signing services were used here. |
+| macOS release signing | [rcodesign](https://github.com/indygreg/apple-platform-rs/tree/main/apple-codesign) produced local ad hoc signatures. Developer ID identity, [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and macOS launch policy remain separate checks. No credentials or signing services were used here. |
 | iOS | A simulator image and a device executable can both be arm64 while targeting different runtimes. A physical development test needs an appropriate [App ID, certificate, registered device and provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/). [App Store Connect requirements](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a) are an additional constraint. The Linux desktop tests establish no iOS compatibility. |
 
-The next application-level questions are packaging a locally built macOS GUI and broader plugin compatibility.
+The next application-level questions are building a Tauri application locally and testing more plugin behavior.
