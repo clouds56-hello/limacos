@@ -1,6 +1,7 @@
 // PID 1 for the disposable ARM64 Linux guest. The host supplies one verified
 // executable, a working tree and NUL-separated argument vectors in the initrd.
-// Only the guest console connects the two systems. No shell parses the cases.
+// Tests use only the guest console. Interactive runs add a separate display
+// port. No shell parses the cases.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -20,6 +21,7 @@
 #define HOME "/guest"
 #define APP "/input/program"
 #define WORKER "/input/worker/desktop-worker.ts"
+#define VIEWER "/usr/bin/mac-runner-display"
 #define MAX_DATA 65536
 #define MAX_ARGS 128
 
@@ -226,6 +228,13 @@ static int boot(void) {
     write_file("/etc/group", "root:x:0:\nguest:x:1000:\n");
     write_file("/etc/hosts", "127.0.0.1 localhost\n");
     if (access(WORKER, R_OK) == 0) {
+        if (!access(VIEWER, X_OK)) {
+            // Only grant the guest account access to this dedicated port.
+            const char *port = "/dev/vport0p1";
+            for (int i = 0; i < 100 && access(port, F_OK); ++i) usleep(50000);
+            if (chmod(port, 0600) || chown(port, 1000, 1000)) fail("display channel");
+            puts("MR-DISPLAY linux");
+        }
         if (mkdir("/tmp/.X11-unix", 01777) || chmod("/tmp/.X11-unix", 01777)) return 1;
         // D-Bus needs a machine ID. Generate one from the guest's boot UUID.
         unsigned char uuid[40];

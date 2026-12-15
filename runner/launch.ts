@@ -9,6 +9,7 @@ import { verifyBundle } from "./app";
 import { softwareMetal } from "./graphics";
 import { verifyButterfly } from "./butterfly";
 import { withFlutter } from "./flutter";
+import { ViewerClosed } from "./display";
 import { isRipgrep } from "./ripgrep";
 import { armGuest, runArmGuest } from "./arm-guest";
 import { packagedAapt, sha256 } from "./probe";
@@ -176,6 +177,26 @@ export function virtualMetal(plan: Plan) {
 export function execute(plan: Plan, runner: string[], args: string[]) {
   if (plan.metal && args.length) throw new Error("The Metal test takes no arguments");
   if (plan.vm) {
+    if (plan.viewer) {
+      if (args.length) throw new Error("An interactive ARM64 window takes no guest arguments");
+      const vm = checkedVm(plan);
+      const { viewer, file, sha256 } = plan;
+      if (!file || !sha256) throw new Error("Missing ARM64 application");
+      const app = { profile: plan.compatibility ?? "window", file, sha256 } as const;
+      console.error("Opening a temporary ARM64 window. Closing the viewer discards this VM and its files.");
+      try {
+        const result = temporary(work => runArmGuest(vm, app, work, [["live", viewer]], [], [0],
+          { viewer: viewer.replaceAll("{arch}", "arm64") }).cases[0]);
+        const code = result.stdout.toString();
+        if (result.status || !/^\d{1,3}$/.test(code) || Number(code) > 255) {
+          throw new Error("Missing ARM64 app exit status");
+        }
+        return Number(code);
+      } catch (error) {
+        if (error instanceof ViewerClosed) return 130;
+        throw error;
+      }
+    }
     if (plan.metal) {
       const result = virtualMetal(plan);
       process.stdout.write(result.stdout);

@@ -25,7 +25,7 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
     for (const relative of ["mac.ts", ...modules, "recipes", "experiments/darling/init.c", "experiments/darling/deephud.m",
       "experiments/darling/tauri.h", "experiments/darling/tauri.m", "experiments/darling/UIKit.m",
       "experiments/darling/metal.m", "experiments/darling/guest-vulkan.c", "experiments/darling/thread-check.c",
-      "experiments/darling/flutter",
+      "experiments/darling/flutter", "experiments/darling/display",
       "experiments/rust-cli/Cargo.toml", "experiments/rust-cli/Cargo.lock", "experiments/rust-cli/src",
       "experiments/rust-app/Cargo.toml", "experiments/rust-app/Cargo.lock", "experiments/rust-app/build.rs",
       "experiments/rust-app/resources", "experiments/rust-app/src",

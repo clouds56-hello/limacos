@@ -171,8 +171,11 @@ test("the whole-system Darling guest is independent of user-mode QEMU and the na
     main: { ...cli.inventory!.main, name: "Contents/MacOS/deephud", sha256 },
   } } as Target;
   const settings = { recipe: hud, vm: true };
-  expect(plan(desktop, "arm64", host, "test", settings).vm).toBe("linux-arm64");
-  expect(plan(desktop, "arm64", host, "run", settings).missing.join()).toContain("headless");
+  const testPlan = plan(desktop, "arm64", host, "test", settings);
+  expect(testPlan.vm).toBe("linux-arm64");
+  expect(testPlan.viewer).toBeUndefined();
+  expect(plan(desktop, "arm64", host, "run", settings)).toMatchObject({ viewer: "DeepHUD", vm: "linux-arm64" });
+  expect(plan(cli, "arm64", host, "run", { vm: true }).viewer).toBeUndefined();
   expect(plan(bundle, "arm64", host, "test", settings).vm).toBeUndefined();
   expect(plan({ ...target, sha256: "b".repeat(64) }, "arm64", host, "test", options).missing.join())
     .toContain("No verified Darling translator");

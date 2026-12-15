@@ -111,7 +111,26 @@ bun mac.ts test deephud --arch both --artifacts ./results
 bun mac.ts test butterfly --arch both --artifacts ./results
 ```
 
-For the translated test alone use `--arch arm64 --vm` at setup and `--vm` at test. Each guest starts a private Xvfb display and session bus. The worker sends compressed images of the app window over the serial console. Interactive `run` needs a matching Linux CPU. Plan for several minutes per ARM64 desktop test, up to 25 minutes per guest, about 2 GiB for both cached boot images and another 2 GiB of temporary storage per job.
+For the translated test alone use `--arch arm64 --vm` at setup and `--vm` at test. Each guest starts a private Xvfb display and session bus. The worker sends compressed images of the app window over the serial console. Plan for several minutes per ARM64 desktop test, up to 25 minutes per guest, about 2 GiB for both cached boot images and another 2 GiB of temporary storage per job.
+
+### Open a live ARM64 window
+
+On an Intel Linux desktop you can interact with the translated app. Complete its normal `--vm` setup first. For this mode also install a C++17 compiler (`c++`), `pkg-config`, Qt 6 Widgets development files and X11 and Xtst development headers. These additional dependencies apply only to interactive runs.
+
+```sh
+bun mac.ts run butterfly --vm
+bun mac.ts run deephud --vm
+bun mac.ts run "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json
+bun mac.ts run "./dist/Orbit Atlas.app" --vm --recipe recipes/orbit-atlas.json
+```
+
+The viewer shows one window at guest resolution. The recipe identifies the app and window. You control clicks, drags, scrolling and keyboard input. Only `test` performs the recipe's scripted actions. The viewer starts after local preparation and shows boot progress. Allow several minutes for the first window. Use one 8 GiB guest at a time on memory-constrained hosts.
+
+| Starting a Flutter app | Typing in DeepHUD |
+| --- | --- |
+| ![Orbit Atlas opening on ARM64](experiments/darling/evidence/arm64/viewer/loading.png) | ![Text typed into the guest's Save for later field](experiments/darling/evidence/arm64/viewer/typing.png) |
+
+Use the app's own Quit or Close button for a clean exit. **Closing the viewer discards the VM** and returns 130. Every session starts with a fresh prefix. The [display channel](experiments/darling/display) carries pixels and input events over private pipes. There is no shared clipboard, system tray, host filesystem, host display socket or network connection in the VM. Separate windows and popups outside the main window are unavailable. Keep using native `run` for a persistent session.
 
 For offline desktop setup, keep the [ARM64 package archives](runner/arm-packages.ts), [graphics dependencies](runner/graphics.ts) and [ARM64 Bun zip](runner/arm-graphics.ts) alongside the app, Debian and Darling downloads. Reuse the entire `downloads` directory with `--from`. The runner verifies the archives and extracts selected files into private storage without running package scripts.
 

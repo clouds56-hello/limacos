@@ -8,6 +8,7 @@ import { stageDesktop, type DesktopProgram } from "./arm-desktop";
 import { prepareArmWebKit, webLibraries } from "./arm-webkit";
 import { installation, verifyDarling, type ManagedDarling } from "./darling";
 import { cacheAsset, fileHash, runnerHome, verifyHash, type Asset } from "./download";
+import { buildDisplayClient, viewGuest } from "./display";
 import { capture } from "./process";
 import { root, sha256, verifyElf } from "./runtime";
 
@@ -164,7 +165,7 @@ function baseImage(runtime: ManagedDarling, initrd: string, webkit: boolean) {
 
 export function runArmGuest(
   guest: ArmGuest, program: Buffer | DesktopProgram, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
-  graphics?: "metal",
+  graphics?: "metal" | { viewer: string },
 ) {
   if (!guest.emulator || !guest.compiler || !guest.runtime || guest.missing.length) {
     throw new Error("ARM64 guest unavailable. " + guest.missing.join(", "));
@@ -196,6 +197,10 @@ export function runArmGuest(
     mkdirSync(input);
     cpSync(work, join(input, "work"), { recursive: true });
     const desktop = Buffer.isBuffer(program) ? undefined : program.profile;
+    const viewer = typeof graphics === "object" ? graphics.viewer : undefined;
+    if (viewer && (!desktop || cases.length !== 1 || cases[0][0] !== "live" || outputs.length)) {
+      throw new Error("An interactive VM needs a single desktop application");
+    }
     let launch: string[] = [];
     if (Buffer.isBuffer(program)) writeFileSync(join(input, "program"), program, { mode: 0o755 });
     else launch = stageDesktop(runtime, program, input, scratch);
@@ -215,6 +220,7 @@ export function runArmGuest(
       boot, constants.COPYFILE_FICLONE);
     chmodSync(boot, 0o600);
     if (graphics || desktop) addArmGraphics(scratch, guest.compiler, desktop);
+    if (viewer) buildDisplayClient(scratch, guest.compiler);
     addArchive(boot, scratch, ["entry", graphics || desktop ? "usr" : libs, ...(desktop ? ["etc"] : [])]);
     addArchive(boot, scratch, ["input"], "1000:1000");
 
@@ -222,11 +228,17 @@ export function runArmGuest(
     if (guest.emulator === join(privateQemu(), "bin/qemu-system-aarch64")) {
       emulatorEnv.LD_LIBRARY_PATH = join(privateQemu(), "lib");
     }
-    const result = capture([guest.emulator, "-M", "virt", "-accel", "tcg,thread=multi", "-cpu", "max",
+    const emulator = [guest.emulator, "-M", "virt", "-accel", "tcg,thread=multi", "-cpu", "max",
       "-m", desktop ? "8192" : "5120", "-smp", "4", "-nodefaults", "-display", "none", "-no-reboot",
-      "-serial", "stdio", "-nic", "none", "-kernel", guest.kernel, "-initrd", boot,
-      "-append", "rdinit=/entry console=ttyAMA0 panic=1 rootfstype=ramfs loglevel=4"],
-    scratch, emulatorEnv, undefined, desktop ? 1500_000 : 600_000);
+      "-serial", viewer ? "file:boot.log" : "stdio", "-nic", "none", "-kernel", guest.kernel, "-initrd", boot,
+      "-append", "rdinit=/entry console=ttyAMA0 panic=1 rootfstype=ramfs loglevel=4"];
+    if (viewer) {
+      emulator.push("-device", "virtio-serial-pci", "-chardev", "stdio,id=display,signal=off",
+        "-device", "virtserialport,chardev=display,name=display,nr=1");
+      viewGuest(viewer, emulator, scratch, emulatorEnv);
+      return decodeGuest(readFileSync(join(scratch, "boot.log"), "utf8"), cases.length, outputs.length);
+    }
+    const result = capture(emulator, scratch, emulatorEnv, undefined, desktop ? 1500_000 : 600_000);
     if (result.status !== 0) throw new Error("QEMU failed. " + result.stderr.toString().slice(-512));
     return decodeGuest(result.stdout.toString(), cases.length, outputs.length);
   } finally {

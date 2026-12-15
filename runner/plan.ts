@@ -9,6 +9,7 @@ import { runnerHome } from "./download";
 import { armGraphicsRequirements } from "./arm-graphics";
 import { graphicsHome } from "./graphics";
 import { desktopRequirements } from "./compat";
+import { viewerRequirements } from "./display";
 import { isDeepHud } from "./deephud";
 import { isButterfly } from "./butterfly";
 import { isRipgrep, ripgrepPath } from "./ripgrep";
@@ -77,6 +78,16 @@ export function plan(
       (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
+  const viewer = guest && mode === "run" && (matchesProfile || window)
+    ? window?.title ?? (profile === "deephud" ? "DeepHUD" : "Linwood Butterfly") : undefined;
+  if (viewer) {
+    missing.push(...viewerRequirements());
+    notes.push("Interactive ARM64 window. Closing the viewer discards the VM and its temporary files");
+  } else if (guest && mode === "plan" && (matchesProfile || window)) {
+    const required = viewerRequirements();
+    notes.push(required.length ? "For interactive run --vm also provide " + required.join(", ") :
+      "Interactive ARM64 viewer prerequisites found");
+  }
   if (target.metal) {
     if (recipe) missing.push("The Metal test has its own checks");
     if (!managed || !existsSync(graphicsHome(arch))) {
@@ -100,13 +111,11 @@ export function plan(
     }
     if (runtime !== "darling") missing.push("Desktop compatibility requires Darling");
     if (mode === "test" && options.prefix) missing.push("The desktop test always uses a fresh prefix");
-    if (guest && mode === "run") {
-      missing.push("Use test " + profile + " --vm for the headless ARM64 workflow");
-    } else if (guest) {
+    if (guest) {
       missing.push(...desktopRequirements(profile, managed, false), ...armGraphicsRequirements(profile));
       if (profile === "deephud" && !Bun.which("llvm-lipo")) missing.push("llvm-lipo");
       if (profile === "deephud" && !existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup deephud --vm");
-      notes.push("Headless desktop test in the ARM64 guest. Interactive windows need a matching host CPU");
+      if (!viewer) notes.push("Headless desktop test in the ARM64 guest. Use run --vm for a live window");
     } else if (arch === health.host) missing.push(...desktopRequirements(profile, health.managed, mode === "test"));
     if (mode === "test") notes.push("Uses a disposable prefix, virtual X display and private D-Bus session");
   }
@@ -120,7 +129,7 @@ export function plan(
       if (!flat || selected?.platform !== "iOS" || arch !== "arm64") {
         missing.push("The UIKit profile requires a flat ARM64 iOS device app");
       }
-      if (health.host === "x86_64" && !options.vm) missing.push("Use test --vm for ARM64 iOS apps on Intel Linux");
+      if (health.host === "x86_64" && !options.vm) missing.push("Use --vm for ARM64 iOS apps on Intel Linux");
       notes.push("Experimental UIKit subset using AppKit in Darling. No Apple device or simulator services");
     }
     if (profile === "tauri") {
@@ -136,7 +145,6 @@ export function plan(
       notes.push("Flutter development bundle with Skia on software Vulkan. MPS image scaling is unavailable");
     }
     if (guest) {
-      if (mode === "run") missing.push("Use test for headless ARM64 windows");
       missing.push(...desktopRequirements(desktop, managed, false), ...armGraphicsRequirements(desktop));
       if (!existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup desktop --vm");
     } else if (arch === health.host && (mode !== "run" || profile)) {
@@ -229,7 +237,7 @@ export function plan(
 
   return {
     name: target.name, host: health.host, arch, runtime, translator, prefix,
-    vm: guest ? "linux-arm64" : undefined,
+    vm: guest ? "linux-arm64" : undefined, viewer,
     standaloneVm: guest && standalone ? true : undefined,
     managedBuild: managed?.build,
     runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : managed?.sha256,

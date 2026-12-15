@@ -83,7 +83,8 @@ async function desktop(phase: string, cmd: string[]) {
   const butterfly = phase === "draw";
   const flutter = phase === "flutter";
   const steps = phase === "window" || flutter ? windowTest(JSON.parse(cmd.shift()!)) : undefined;
-  const name = steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
+  const live = translated && phase === "live";
+  const name = live ? cmd.shift()! : steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
   if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || cmd[1] !== "exec") {
     throw new Error("Run the desktop worker through the test command");
   }
@@ -115,6 +116,24 @@ async function desktop(phase: string, cmd: string[]) {
       const ids = command(["xdotool", "search", "--onlyvisible", "--name", pattern]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
     }, 60_000);
+    if (live) {
+      command(["xdotool", "windowfocus", id]);
+      const display = Bun.spawn({
+        cmd: ["mac-runner-display", id], stdin: "ignore", stdout: "ignore", stderr: "inherit",
+      });
+      try {
+        const first = await Promise.race([app.exited.then(() => "app"), display.exited.then(() => "display")]);
+        if (first === "display") {
+          assert.equal(display.exitCode, 0, "Display channel stopped");
+          const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), 30_000).unref());
+          assert.notEqual(await Promise.race([app.exited, deadline]), -1, "App remained open without its main window");
+        }
+        return await app.exited;
+      } finally {
+        if (display.exitCode === null) display.kill("SIGTERM");
+        await display.exited;
+      }
+    }
     const frame = (name: string, check: (image: Frame) => boolean, timeout?: number) => until(name, () => {
       const shot = screenshot(id);
       return check(shot) ? shot : undefined;
@@ -244,9 +263,10 @@ async function desktop(phase: string, cmd: string[]) {
 
 if (import.meta.main) {
   try {
-    await desktop(process.argv[2], process.argv.slice(3));
+    const status = await desktop(process.argv[2], process.argv.slice(3));
     if (translated) {
       command(["darling", "shutdown"]);
+      if (process.argv[2] === "live") process.stdout.write(String(status));
       if (["first", "reopen"].includes(process.argv[2])) process.stdout.write(String(savedTimer(process.env.DPREFIX!)));
     }
   } catch (error) {

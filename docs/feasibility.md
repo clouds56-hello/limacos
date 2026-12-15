@@ -59,6 +59,16 @@ The [guest](../runner/arm-guest.ts) stages the app, its compatibility libraries,
 
 The [frame reader](../runner/frame.ts) accepts 24-bit Xvfb TrueColor captures, strips the window title and converts the pixel bytes to RGB. Each translated capture is compressed and split into two bounded serial messages. The host uses the expected dimensions to limit decompression and writes PNGs without timestamps or X11 metadata. Only this disposable desktop uses the 8 GiB VM configuration.
 
+### Live ARM64 windows
+
+Interactive `run --vm` adds one [QEMU character device](https://www.qemu.org/docs/master/system/invocation.html) connected to a virtio serial port. A [Qt viewer](../experiments/darling/display/viewer.cpp) owns the emulator through [QProcess](https://doc.qt.io/qt-6/qprocess.html). Only the viewer connects to the Linux desktop. An unprivileged [guest client](../experiments/darling/display/client.c) reads the visible rectangle of the selected window from Xvfb. It uses [XTEST](https://www.x.org/releases/X11R7.7/doc/libXtst/xtestlib.html) for pointer, button and keyboard events. The independent serial console still reports the Darling CPU and exit status.
+
+The [display protocol](../experiments/darling/display/protocol.h) carries fixed-size input records and bounded raw pixels. The viewer requests one frame at a time, limits dimensions to 1280 × 800 and rejects malformed or unsolicited images. A blank startup frame can precede the first drawing. The host releases any held buttons and keys on focus loss. The guest uses its own XKB keymap. System tray integration, multiple windows, clipboard sharing, input methods and persistent guest data are outside this experiment.
+
+We ran the viewer itself on a second private X display on Intel Linux. All seven host images from the iOS checklist matched the corresponding in-guest screenshots byte for byte. Signal Desk passed its four Tauri states and Orbit Atlas passed six Flutter states through the viewer. With the released Butterfly build we selected Plain and the pen, dragged a [check mark](../experiments/darling/evidence/arm64/viewer/stroke.png), checked both strokes, pressed Undo and closed the app. The guest reported exit code 0. Software rendering and CPU translation can take several minutes to start a window.
+
+In DeepHUD the host started the timer, observed a tick, paused, typed [a note](../experiments/darling/evidence/arm64/viewer/typing.png) and switched to [compact mode](../experiments/darling/evidence/arm64/viewer/compact.png). The native viewer resized with the guest window. Closing it returned 130 as expected for a discarded session. Reading the visible rectangle from the Xvfb root keeps overlapping tooltips visible within the window bounds.
+
 ### Acceptance test for DeepHUD
 
 Both macOS archives matched the [v1.0.0 release checksums](https://github.com/hktjayaranga/deephud/releases/expanded_assets/v1.0.0). Static inspection found `com.deepworkhud.desktop` in both release plists. The [recipe](../recipes/deephud.json) uses this identifier because the [base Tauri configuration](https://github.com/hktjayaranga/deephud/blob/v1.0.0/src-tauri/tauri.conf.json) names a different bundle. Each archive contains one Mach-O executable with an `LC_MAIN` entry point and direct dependencies on AppKit and WebKit. The Intel and ARM64 releases passed the desktop test on x86_64 Linux.

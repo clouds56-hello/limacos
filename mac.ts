@@ -58,7 +58,7 @@ Options
   --arch      arm64 | x86_64 | native | auto | both (plan, test, setup, build or prepare)
   --platform  macos (default) | ios (ARM64 UIKit subset) | ios-simulator (build only)
   --from      install pinned archives offline from a local directory
-  --vm        include ARM64 guest assets at setup or use the VM for ARM64 checks
+  --vm        include ARM64 guest assets at setup or use the VM for ARM64 runs and tests
   --bin       select a Rust binary target for build
   --output    destination file or new app directory for build
   --bundle-id build and ad hoc sign an application with this identifier
@@ -73,6 +73,7 @@ Options
 
 Examples
   bun mac.ts run aapt2 --arch arm64 -- version
+  bun mac.ts run "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json
   bun mac.ts test --arch both --artifacts ./results
   bun mac.ts plan ./DeepHUD.app --recipe recipes/deephud.json`;
 
