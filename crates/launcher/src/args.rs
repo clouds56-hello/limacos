@@ -9,6 +9,7 @@ Launch a staged application on Linux
   ./mac [run] [--arch auto|native|arm64|x86_64] [--vm] [--prefix directory] [-- arguments...]
   ./mac [run] --input directory [--collect file ... --artifacts directory] [-- arguments...]
   ./mac --verify [--arch arm64|x86_64]
+  ./mac deps <Mach-O file> [--arch arm64|x86_64] [--root directory] [--system directory]
 
 The default CPU is native when present. --vm selects the ARM64 Linux guest.
 File transfer applies to guest CLI programs. It includes hidden input files.

@@ -2,6 +2,7 @@
 //! dependency installation or code generation occurs during launch.
 mod args;
 mod darling;
+mod deps;
 mod package;
 mod process;
 mod vm;
@@ -55,6 +56,9 @@ fn probe(dir: &Path, arch: Arch, window: bool, options: &Options) -> Result<i32>
 }
 
 fn run() -> Result<i32> {
+    if env::args_os().nth(1).is_some_and(|arg| arg == "deps") {
+        return deps::run(env::args_os().skip(2));
+    }
     let options = Options::parse(env::args_os().skip(1))?;
     if options.help {
         println!("{}", args::HELP);
