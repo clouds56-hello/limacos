@@ -1,6 +1,13 @@
 // Only the pinned DeepHUD release receives these document changes.
 #include "tauri.h"
 
+#if defined(__arm64__)
+#include "deephud-threads.h"
+
+__attribute__((used, section("__DATA,__interpose,interposing")))
+static const void *const threadList[2] = {(const void *)deepHudThreads, (const void *)task_threads};
+#endif
+
 // The release constructs Audio during startup even with sound turned off.
 // Report unsupported playback explicitly. Keep the app's own timer, event
 // handling and storage. Native checkbox painting and the decorative recovery
