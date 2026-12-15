@@ -52,6 +52,16 @@ macOS checks default to the Linux host CPU. On Intel Linux, add `--arch both` to
 
 For your own [recipe](recipes), add a `build` object with a `name` without a directory or `.app` suffix. Use `resources` for a real subdirectory of the project and `bin` to select a Rust binary target when needed. The `compatibility` field selects the Tauri, Flutter or UIKit builder. A plain window recipe uses Rust with AppKit. A CLI recipe uses a Cargo binary. The separate `test` and `run` commands never build a project from a recipe.
 
+### Verify a full installation
+
+Use the [integration suite](experiments/verify.ts) on x86_64 Linux after installing the dependencies for both CPUs, the five sample builds and the released apps below. The suite also works from a full prepared runner with the same prerequisites. Choose a new results directory.
+
+```sh
+bun experiments/verify.ts ./results/full-run
+```
+
+The suite runs 24 jobs sequentially, including each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow tens of minutes for the ARM64 guests. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
+
 ## Runtime selection
 
 The project plays the developer-facing role. The [Winetricks](https://github.com/Winetricks/winetricks) idea is repeatable per-app setup. The [Proton](https://github.com/ValveSoftware/Proton) idea is a tested combination of runtime components with a single launch command. [Darling](https://github.com/darlinghq/darling) is the candidate for general macOS APIs. The local Rust probe is a small reference implementation for known test inputs.

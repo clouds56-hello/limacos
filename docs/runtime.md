@@ -35,6 +35,8 @@ bun mac.ts run aapt2 --arch arm64 -- version
 
 After the corresponding setup above, use `bun mac.ts check experiments/rust-app --recipe recipes/color-notes.json --artifacts ./results` for a temporary build, signature verification and window test. Add `--arch both` on Intel Linux to test the same universal product on Intel and translated ARM64. The report retains the verification details and test results. Use `build` for a product you want to keep. The sample recipes also cover the Rust CLI, Tauri, Flutter and iOS projects. Only build source code you trust.
 
+To verify a full installation on Intel Linux, run `bun experiments/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 24 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow tens of minutes for the guests.
+
 ## ARM64 iOS development test
 
 On Intel Linux, use the Rust, Clang, LLVM, inspection and ARM64 VM prerequisites above. The included Trail Kit sample uses a Rust static library, an Objective-C delegate and one signed text asset. Its output name sets the window title.
