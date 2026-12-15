@@ -111,6 +111,23 @@ The first two commands target an Intel Linux host with the ARM64 VM prerequisite
 
 Each test checks the release version and compares single-threaded and parallel searches, hidden and ignored files, missing input, no matches and PCRE2 against Linux. The fixture includes UTF-8 text and a filename with spaces. Matching lines are sorted to account for thread scheduling. Duplicates, line numbers, diagnostic bytes and exit codes must match.
 
+## Build and test a Rust CLI
+
+This path worked on Intel Linux using Rust nightly, `rust-src`, Cargo's local dependency cache, LLVM `ld64.lld`, `llvm-lipo`, the inspection tools and the managed Darling runtime. The [sample](experiments/rust-cli) starts a worker thread and counts lines in a UTF-8 file. For both CPUs on an Intel host, first install the ARM64 VM prerequisites described above.
+
+```sh
+bun mac.ts setup darling --arch both --vm
+bun mac.ts build experiments/rust-cli --arch both --output ./dist/count-lines-macos
+bun mac.ts verify-signature ./dist/count-lines-macos
+bun mac.ts test ./dist/count-lines-macos --arch both --vm --recipe recipes/count-lines.json --artifacts ./results
+```
+
+The runner builds a single Cargo binary. Use `--bin` to choose one in a multi-binary project. The default build produces both CPU slices in `dist/<binary>-macos`. For native-only testing, use `setup darling`, pass `--arch native` to build and test, and omit `--vm`. Building uses Cargo offline. Trusted project build scripts and procedural macros still execute on the host. Cache dependencies in advance. Projects requiring Apple headers, Xcode tools, native dependencies or unavailable frameworks may fail.
+
+The [builder](runner/build.ts) compiles the standard library for macOS 11 using [Cargo build-std](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#build-std). It uses the universal libraries in Darling as the linker's system root. LLVM emits ad hoc signatures. The [local verifier](runner/signature.ts) checks the SHA-256 page hashes in each LLD CodeDirectory and the universal slice layout. An ad hoc signature carries no trusted publisher identity. No Developer ID certificate, provisioning service or notarization is involved. Passing a Darling test does not establish that macOS will accept or run the executable.
+
+For a trusted standalone macOS CLI, `--vm` explicitly enables an experimental ARM64 Linux guest on Intel hosts. With `--arch both`, Intel runs directly and ARM64 runs in the guest. Without `--vm` only the pinned AAPT2 and ripgrep releases can automatically select this route. The VM has no desktop, stdin or host directory mount. A recipe's `inputs` map provides relative UTF-8 files in a fresh working directory. The [count-lines recipe](recipes/count-lines.json) checks exact output, error streams and exit codes. Each stream is limited to 64 KiB in the VM.
+
 ## Test a released Tauri application
 
 ```sh
@@ -149,4 +166,4 @@ bun mac.ts test ./DeepHUD.app --recipe recipes/deephud.json
 
 Use a trusted bundle matching the Linux CPU. Omit `--recipe` on a local file to try a direct launch without compatibility changes. The adapter invokes [`darling exec`](https://github.com/darlinghq/darling/blob/master/src/startup/darling.c) on the main executable. This is a foreground launch, without Launch Services. [`DPREFIX`](https://docs.darlinghq.org/darling-prefix.html) is separate per recipe or executable, build and CPU. Use `--prefix ./app-state` for an explicit interactive location. Lookup order is an explicit `DARLING_BIN`, the managed installation, then `darling` on PATH. External launchers inherit the calling environment and manage their own server, with prefixes under `$XDG_STATE_HOME/mac-runner/prefixes` by default.
 
-[The AAPT2 recipe](recipes/aapt2.json) demonstrates automated checks. Each has an argument array, expected exit status, optional `stdoutContains` or `stderrContains`, and optional `timeoutMs` (15 seconds by default). Checks share a fresh working directory. The DeepHUD recipe selects a built-in workflow by name. Recipes cannot specify custom host commands or libraries. Manual checklists never count as automated passes.
+[The AAPT2 recipe](recipes/aapt2.json) demonstrates automated checks. Each has an argument array, expected exit status, optional `stdoutContains` or `stderrContains`, and optional `timeoutMs` (15 seconds by default). Use `stdoutEquals` or `stderrEquals` to check exact UTF-8 bytes, including trailing newlines. Checks share a fresh working directory. The DeepHUD recipe selects a built-in workflow by name. Recipes cannot specify custom host commands or libraries. Manual checklists never count as automated passes.

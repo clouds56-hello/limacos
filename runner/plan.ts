@@ -45,11 +45,11 @@ export type Mode = "plan" | "run" | "test";
 
 export function plan(
   target: Target, arch: Arch, health: Health, mode: Mode,
-  options: { runtime?: Runtime; recipe?: Recipe; prefix?: string } = {},
+  options: { runtime?: Runtime; recipe?: Recipe; prefix?: string; vm?: boolean } = {},
 ) {
   const { recipe } = options;
   const known = target.suite || (target.sha256 && probeInputs.has(target.sha256));
-  const runtime: Runtime = options.runtime ?? (known ? "probe" : "darling");
+  const runtime: Runtime = options.runtime ?? (known && !options.vm ? "probe" : "darling");
   const missing: string[] = [];
   const notes: string[] = [];
   const platform = health.platforms.find(p => p.arch === arch)!;
@@ -97,9 +97,14 @@ export function plan(
 
   let prefix: string | undefined;
   let translator: string | null = null;
+  const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
+    selected?.platform === "macOS" && selected.entry && !recipe?.compatibility);
   const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
-    && (ripgrep || (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
+    && (standalone || ripgrep || (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
+  if (options.vm && arch === "arm64" && !guest) {
+    missing.push("The VM needs a standalone macOS CLI and managed ARM64 Darling on Intel Linux");
+  }
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
   if (runtime === "probe") {
     if (options.prefix) missing.push("Prefixes apply to Darling only");
@@ -115,8 +120,9 @@ export function plan(
     translator = guest.emulator;
     missing.push(...guest.missing);
     if (options.prefix) missing.push("The ARM64 VM always uses a disposable prefix");
-    notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem",
-      "Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
+    notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem");
+    if (standalone) notes.push("Experimental CLI execution. No stdin, desktop or host directory. Streams limited to 64 KiB");
+    else notes.push("Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
     missing.push(...health.missing.darling);
@@ -137,6 +143,7 @@ export function plan(
   return {
     name: target.name, host: health.host, arch, runtime, translator, prefix,
     vm: guest ? "linux-arm64" : undefined,
+    standaloneVm: guest && standalone ? true : undefined,
     managedBuild: managed?.build,
     runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : managed?.sha256,
     file: target.file, sha256: target.sha256, recipe: recipe?.id, compatibility: recipe?.compatibility,

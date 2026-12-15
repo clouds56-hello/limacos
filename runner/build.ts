@@ -1,0 +1,131 @@
+import {
+  chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync,
+  renameSync, rmSync, statSync, symlinkSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { installation, verifyDarling } from "./darling";
+import { runnerHome } from "./download";
+import type { Arch } from "./platform";
+import { capture } from "./process";
+import { sha256 } from "./runtime";
+import { verifyFile } from "./signature";
+
+type Package = {
+  manifest_path: string;
+  targets: { kind: string[]; name: string }[];
+  dependencies: unknown[];
+};
+
+function command(cmd: string[], cwd: string, env: NodeJS.ProcessEnv) {
+  const result = capture(cmd, cwd, env, undefined, 900_000);
+  if (result.status !== 0) throw new Error(basename(cmd[0]) + " failed. " + result.stderr.toString().slice(-4096));
+  return result.stdout.toString();
+}
+
+// rust-src includes the standard library's dependency sources. If a project
+// has other offline dependencies, combine them without changing Cargo config.
+function buildStdArgs(library: string, dependencies: boolean, cwd: string, scratch: string, env: NodeJS.ProcessEnv) {
+  let vendor = join(library, "vendor");
+  const flags = ["-Zbuild-std=std,panic_abort"];
+  if (!existsSync(vendor)) return flags;
+  if (dependencies) {
+    const combined = join(scratch, "vendor");
+    mkdirSync(combined);
+    command(["cargo", "+nightly", "vendor", "--offline", "--versioned-dirs", combined], cwd, env);
+    for (const name of readdirSync(vendor)) {
+      const dest = join(combined, name);
+      if (!existsSync(dest)) symlinkSync(join(vendor, name), dest);
+    }
+    vendor = combined;
+  }
+  return [...flags, "--config", 'source.crates-io.replace-with="runner-vendor"',
+    "--config", "source.runner-vendor.directory=" + JSON.stringify(vendor)];
+}
+
+function crossFlags(system: string, paths: [string, string][]) {
+  // Use LLD directly. Each path is a distinct argument even with spaces.
+  const flags = [
+    "-Zunstable-options", "-Clinker=ld64.lld", "-Clinker-flavor=darwin-lld",
+    "-Clink-arg=-syslibroot", "-Clink-arg=" + system, "-Clink-arg=-no_fixup_chains",
+    "-Clink-arg=-adhoc_codesign", "-Cpanic=abort", "-Cstrip=symbols",
+    ...paths.map(([path, label]) => "--remap-path-prefix=" + path + "=" + label),
+  ];
+  return flags.join("\x1f");
+}
+
+export function buildRust(project: string, archs: Arch[], bin?: string, output?: string) {
+  const input = realpathSync(project);
+  const manifest = statSync(input).isDirectory() ? join(input, "Cargo.toml") : input;
+  if (!existsSync(manifest) || basename(manifest) !== "Cargo.toml") throw new Error("Expected a Cargo project or Cargo.toml");
+  const cwd = dirname(manifest);
+  const tools = ["cargo", "rustc", "ld64.lld", ...(archs.length > 1 ? ["llvm-lipo"] : [])];
+  const missing = tools.filter(tool => !Bun.which(tool));
+  if (missing.length) throw new Error("Rust build needs " + missing.join(", "));
+  // The Linux executables differ, but both archives use the same universal
+  // Mach-O libraries. Cross-linking needs only one verified installation.
+  const installed = (["x86_64", "arm64"] as const).find(arch => existsSync(installation(arch)));
+  if (!installed) throw new Error("Run setup darling for the target libraries");
+  const runtime = verifyDarling(installation(installed), installed);
+  const env = { ...process.env, RUSTUP_AUTO_INSTALL: "0", CARGO_NET_OFFLINE: "true" };
+  const sysroot = command(["rustc", "+nightly", "--print", "sysroot"], cwd, env).trim();
+  const library = join(sysroot, "lib/rustlib/src/rust/library");
+  if (!existsSync(join(library, "Cargo.toml"))) throw new Error("Install the nightly rust-src component");
+  const data: { packages: Package[]; workspace_root: string } = JSON.parse(command([
+    "cargo", "+nightly", "metadata", "--format-version=1", "--offline", "--no-deps",
+  ], cwd, env));
+  const current = data.packages.filter(p => p.manifest_path === manifest);
+  const bins = (current.length ? current : data.packages).flatMap(p => p.targets)
+    .filter(t => t.kind.includes("bin") && (bin === undefined || bin === t.name));
+  if (bins.length !== 1) throw new Error("Choose a single Cargo binary with --bin <name>");
+  const name = bins[0].name;
+  const destination = resolve(output ?? join("dist", name + "-macos"));
+  if (existsSync(destination)) {
+    if (!lstatSync(destination).isFile()) throw new Error("Expected a regular output file");
+    // A rebuild may replace a previous runner build, never unrelated data.
+    try { verifyFile(destination); } catch { throw new Error("Choose a new --output file. Existing file is not a runner build"); }
+  }
+  const cache = join(runnerHome(), "cargo", sha256(data.workspace_root).slice(0, 16));
+  mkdirSync(cache, { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(destination), { recursive: true });
+  const scratch = mkdtempSync(join(dirname(destination), ".rust-build-"));
+  try {
+    const std = buildStdArgs(library, data.packages.some(p => p.dependencies.length > 0), cwd, scratch, env);
+    const files: string[] = [];
+    const signatures = new Map<Arch, string>();
+    for (const arch of archs) {
+      const target = (arch === "arm64" ? "aarch64" : "x86_64") + "-apple-darwin";
+      const flags = crossFlags(runtime.system, [
+        [homedir(), "user"], [sysroot, "rust"], [process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "cargo"],
+        [data.workspace_root, "workspace"], [cwd, "project"], [cache, "build"],
+      ]);
+      const output = command(["cargo", "+nightly", "build", "--offline", "--release", "--target", target,
+        "--bin", name, "--message-format=json-render-diagnostics", ...std], cwd, {
+        ...env, CARGO_TARGET_DIR: cache, CARGO_ENCODED_RUSTFLAGS: flags,
+        SDKROOT: runtime.system, MACOSX_DEPLOYMENT_TARGET: "11.0",
+      });
+      const file = output.trim().split("\n").map(line => JSON.parse(line))
+        .find(item => item.reason === "compiler-artifact" && item.target.name === name && item.executable)?.executable;
+      if (!file) throw new Error("Cargo did not produce " + name);
+      const signed = verifyFile(file);
+      if (signed.slices.length !== 1 || signed.slices[0].arch !== arch) {
+        throw new Error("Unexpected Rust target CPU");
+      }
+      signatures.set(arch, signed.slices[0].codeDirectorySha256);
+      files.push(file);
+    }
+    const file = join(scratch, "linked");
+    if (files.length === 1) copyFileSync(files[0], file);
+    else command(["llvm-lipo", "-create", ...files, "-output", file], scratch, env);
+    const result = verifyFile(file);
+    if (result.slices.length !== signatures.size ||
+      result.slices.some(slice => signatures.get(slice.arch) !== slice.codeDirectorySha256)) {
+      throw new Error("The linked slices differ from the individual builds");
+    }
+    chmodSync(file, 0o755);
+    renameSync(file, destination);
+    return { output: destination, ...result, runtime: runtime.build };
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}

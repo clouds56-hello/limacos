@@ -51,6 +51,37 @@ test("a missing translator blocks the requested architecture without retrying an
   expect(plan(target, "x86_64", host, "test").missing).toEqual([]);
 });
 
+test("text fixtures and exact output checks use byte equality in native and batched recipes", () => {
+  temporary(dir => {
+    const file = join(dir, "test.json");
+    const input = "one\ntwo\n第三行";
+    const test = {
+      id: "text", inputs: { "sub/notes file.txt": input },
+      checks: [{ name: "text", args: ["-e", "require('node:fs').writeSync(1, await Bun.file(process.argv[1]).text())",
+        "sub/notes file.txt"], exit: 0, stdoutEquals: input, stderrEquals: "" }],
+    };
+    writeFileSync(file, JSON.stringify(test));
+    const recipe = readRecipe(file);
+    const native = evidence();
+    checkRecipe(recipe, { cmd: [process.execPath], env: {} }, native);
+    const batch = evidence();
+    checkRecipe(recipe, (cwd, cases, timeouts) => {
+      expect(cases).toEqual([test.checks[0].args]);
+      expect(timeouts).toEqual([15000]);
+      return [{ status: 0, stdout: readFileSync(join(cwd, "sub/notes file.txt")), stderr: Buffer.alloc(0) }];
+    }, batch);
+    expect(batch.outputs).toEqual(native.outputs);
+    expect(() => checkRecipe(recipe, () => [
+      { status: 0, stdout: Buffer.from(input + "\n"), stderr: Buffer.alloc(0) },
+    ], evidence())).toThrow("stdout mismatch");
+    expect(() => checkRecipe(recipe, () => [], evidence())).toThrow("Missing recipe results");
+    for (const name of ["", "..", "../escape", "a/../b", "a//b", "a/", "/input", "a\\b", "D:/input", "bad\0name"]) {
+      writeFileSync(file, JSON.stringify({ ...test, inputs: { [name]: input } }));
+      expect(() => readRecipe(file)).toThrow("relative input");
+    }
+  });
+});
+
 test("the legacy Intel suite is never routed to an arm64 runner", async () => {
   const target = await resolveTarget("hello");
   expect(plan(target, "arm64", mockHost("arm64"), "test").missing).toContain("No arm64 slice in hello");
@@ -88,6 +119,15 @@ test("the whole-system Darling guest is independent of user-mode QEMU and the na
   });
   expect(route.prefix).toBeUndefined();
   expect(plan(target, "arm64", host, "run", { ...options, prefix: "local" }).missing.join()).toContain("disposable");
+  const cli = {
+    name: "custom", file: "custom", archs: ["arm64"], sha256: "b".repeat(64),
+    inventory: { main: { slices: [{ arch: "arm64", platform: "macOS", entry: "LC_MAIN" }] }, embedded: [] },
+  } as Target;
+  expect(plan(cli, "arm64", host, "run").missing.join()).toContain("No verified Darling translator");
+  expect(plan(cli, "arm64", host, "run", { vm: true })).toMatchObject({ missing: [], standaloneVm: true });
+  expect(plan(cli, "arm64", host, "test", { vm: true }).missing.join()).toContain("automated checks");
+  const bundle = { ...cli, inventory: { ...cli.inventory!, bundleId: "example.test" } };
+  expect(plan(bundle, "arm64", host, "run", { vm: true }).missing.join()).toContain("standalone");
   expect(plan({ ...target, sha256: "b".repeat(64) }, "arm64", host, "test", options).missing.join())
     .toContain("No verified Darling translator");
   host.armGuest.missing.push("missing boot files");

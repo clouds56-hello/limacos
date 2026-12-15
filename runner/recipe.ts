@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { sha256 } from "./probe";
 import { capture, temporary, type Evidence } from "./process";
 import { diagnostic } from "./privacy";
@@ -11,6 +11,8 @@ type Check = {
   exit: number;
   stdoutContains?: string;
   stderrContains?: string;
+  stdoutEquals?: string;
+  stderrEquals?: string;
   timeoutMs?: number;
 };
 
@@ -20,6 +22,7 @@ export type Recipe = {
   version?: string;
   sha256?: string;
   compatibility?: "deephud";
+  inputs?: Record<string, string>;
   checks?: Check[];
   manual?: string[];
 };
@@ -33,10 +36,16 @@ function strings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(v => typeof v === "string" && !v.includes("\0"));
 }
 
+function checkInput(name: string, content: unknown) {
+  assert.ok(!name.includes("\0") && !name.includes("\\") && !/^[a-z]:/i.test(name) &&
+    name.split("/").every(segment => segment && segment !== "." && segment !== "..") &&
+    typeof content === "string", "Expected relative input names with text content");
+}
+
 // Ingredients are data only. No command strings or hooks run on the host.
 export function readRecipe(path: string): Recipe {
   const recipe: unknown = JSON.parse(readFileSync(path, "utf8"));
-  fields(recipe, ["id", "bundleId", "version", "sha256", "checks", "manual", "compatibility"]);
+  fields(recipe, ["id", "bundleId", "version", "sha256", "checks", "manual", "compatibility", "inputs"]);
   assert.ok(typeof recipe.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(recipe.id), "Invalid recipe ID");
   for (const key of ["bundleId", "version", "sha256"]) {
     if (key in recipe) assert.ok(typeof recipe[key] === "string" && recipe[key], "Expected " + key);
@@ -47,11 +56,16 @@ export function readRecipe(path: string): Recipe {
     assert.ok(recipe.compatibility === "deephud" && recipe.id === "deephud" && !("checks" in recipe),
       "Unknown compatibility profile or conflicting checks");
   }
+  if ("inputs" in recipe) {
+    assert.ok("checks" in recipe && recipe.inputs && typeof recipe.inputs === "object" && !Array.isArray(recipe.inputs),
+      "Expected recipe input files for automated checks");
+    for (const [name, content] of Object.entries(recipe.inputs)) checkInput(name, content);
+  }
   if ("checks" in recipe) {
     assert.ok(Array.isArray(recipe.checks) && recipe.checks.length, "Empty checks");
     const names = new Set();
     for (const check of recipe.checks) {
-      fields(check, ["name", "args", "exit", "stdoutContains", "stderrContains", "timeoutMs"]);
+      fields(check, ["name", "args", "exit", "stdoutContains", "stderrContains", "stdoutEquals", "stderrEquals", "timeoutMs"]);
       assert.ok(typeof check.name === "string" && check.name && !names.has(check.name), "Expected distinct check names");
       names.add(check.name);
       assert.ok(strings(check.args), "Each check needs an argument array");
@@ -59,6 +73,9 @@ export function readRecipe(path: string): Recipe {
         "Expected an exit code from 0 to 255");
       for (const key of ["stdoutContains", "stderrContains"]) {
         if (key in check) assert.ok(typeof check[key] === "string" && check[key], "Expected " + key);
+      }
+      for (const key of ["stdoutEquals", "stderrEquals"]) {
+        if (key in check) assert.ok(typeof check[key] === "string", "Expected " + key);
       }
       if ("timeoutMs" in check) {
         assert.ok(typeof check.timeoutMs === "number" && Number.isSafeInteger(check.timeoutMs)
@@ -76,6 +93,14 @@ export function checkRecipe(recipe: Recipe, launch: Launch | Batch, report: Evid
   assert.ok(recipe.checks?.length, "This recipe only describes a manual test");
   const checks = recipe.checks;
   temporary(cwd => {
+    // Materialize all inputs before running a guest. Only regular files can
+    // be created in this fresh directory, including for a VM batch.
+    for (const [name, content] of Object.entries(recipe.inputs ?? {})) {
+      checkInput(name, content);
+      const path = join(cwd, name);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, content, { flag: "wx", mode: 0o600 });
+    }
     const batch = typeof launch === "function"
       ? launch(cwd, checks.map(check => check.args), checks.map(check => check.timeoutMs ?? 15_000)) : undefined;
     if (batch) assert.equal(batch.length, checks.length, "Missing recipe results");
@@ -93,6 +118,8 @@ export function checkRecipe(recipe: Recipe, launch: Launch | Batch, report: Evid
         + "\n" + r.stderr.toString().slice(-1024));
       if (check.stdoutContains) assert.ok(r.stdout.includes(check.stdoutContains), check.name + " stdout mismatch");
       if (check.stderrContains) assert.ok(r.stderr.includes(check.stderrContains), check.name + " stderr mismatch");
+      if (check.stdoutEquals !== undefined) assert.ok(r.stdout.equals(Buffer.from(check.stdoutEquals)), check.name + " stdout mismatch");
+      if (check.stderrEquals !== undefined) assert.ok(r.stderr.equals(Buffer.from(check.stderrEquals)), check.name + " stderr mismatch");
       report.checks.push(check.name + " (exit " + r.status + ")");
     }
   });

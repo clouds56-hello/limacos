@@ -7,6 +7,8 @@ import { architectures, chooseArch, doctor, hostArch, type Health } from "./runn
 import { prepare } from "./runner/prepare";
 import { setupDarling } from "./runner/darling";
 import { setupArmGuest } from "./runner/arm-guest";
+import { buildRust } from "./runner/build";
+import { verifyFile } from "./runner/signature";
 import { deepHudPath, isDeepHud, setupDeepHud } from "./runner/deephud";
 import { isRipgrep, ripgrepPath, setupRipgrep } from "./runner/ripgrep";
 import { buildProbe } from "./runner/probe";
@@ -24,6 +26,8 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts setup deephud [--arch native|both] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
+  bun mac.ts build <Cargo project> [--bin name] [--arch both] [--output file]
+  bun mac.ts verify-signature <file> [--json]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
   bun mac.ts run <target> [options] [-- guest arguments...]
@@ -36,11 +40,13 @@ Targets
 Options
   --arch      arm64 | x86_64 | native | auto | both (plan, test, setup or prepare)
   --from      install pinned archives offline from a local directory
-  --vm        include pinned Linux boot files for the ARM64 CLI guest
+  --vm        include ARM64 boot files at setup or try a standalone CLI in the VM
+  --bin       select a Rust binary target for build
+  --output    destination executable for build (default dist/<binary>-macos)
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
   --prefix    Darling prefix directory (default per app and CPU)
-  --json      machine-readable output for doctor, setup, plan, test or prepare
+  --json      machine-readable output for commands other than run
   --artifacts save reports and test outputs in a fresh subdirectory
 
 Examples
@@ -99,6 +105,7 @@ export async function main(argv: string[]): Promise<number> {
       arch: { type: "string" }, runtime: { type: "string" }, recipe: { type: "string" },
       prefix: { type: "string" }, artifacts: { type: "string" },
       from: { type: "string" }, vm: { type: "boolean" },
+      bin: { type: "string" }, output: { type: "string" },
       "cli-only": { type: "boolean" },
     },
   });
@@ -108,6 +115,26 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error("Only run accepts extra guest arguments after --");
   }
   if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
+  if (mode !== "build" && (values.bin !== undefined || values.output !== undefined)) {
+    throw new Error("--output and --bin are for build");
+  }
+  if (mode === "build" || mode === "verify-signature") {
+    if (!input || values.from !== undefined || values.vm || values.prefix || values.recipe || values.runtime ||
+      values["cli-only"] || (mode === "verify-signature" && values.arch)) {
+      throw new Error("Expected " + mode + (mode === "build" ? " <Cargo project> [--arch both]" : " <file>"));
+    }
+    const report = forDisplay(mode === "build" ? buildRust(input, chooseArch(values.arch ?? "both", [...architectures]),
+      values.bin, values.output) : verifyFile(input));
+    if (values.json) print(report);
+    else {
+      if ("output" in report) console.log("Built " + report.output);
+      console.log("SHA-256 " + report.sha256);
+      for (const slice of report.slices) {
+        console.log("Verified " + slice.arch + " ad hoc signature  " + slice.pages + " pages");
+      }
+    }
+    return 0;
+  }
   if (mode === "setup") {
     if (!["darling", "deephud", "ripgrep"].includes(input) || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
       throw new Error("Expected setup darling, setup ripgrep or setup deephud");
@@ -130,7 +157,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     return 0;
   }
-  if (values.from !== undefined || values.vm) throw new Error("--from and --vm are for setup");
+  if (values.from !== undefined) throw new Error("--from is for setup");
+  if (values.vm && !["run", "test", "plan"].includes(mode)) throw new Error("--vm is for setup, plan, run or test");
   if (mode === "prepare") {
     if (!input || values.recipe || values.prefix || values.runtime) {
       throw new Error("Expected prepare <new-directory> [--arch both] [--cli-only]");
@@ -156,7 +184,7 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (mode !== "run" && mode !== "plan" && mode !== "test") throw new Error("Unknown command. Run bun mac.ts --help");
   if (mode === "run" && values.json) throw new Error("run forwards guest output. Use plan --json or test --json");
-  const runtime = values.runtime;
+  const runtime = values.runtime ?? (values.vm ? "darling" : undefined);
   if (runtime !== undefined && runtime !== "darling" && runtime !== "probe") throw new Error("Expected --runtime probe or darling");
   // Prepared runtimes can deliberately contain one CPU or just the CLI.
   // Derive defaults from the locked inventory, never from whichever binaries
@@ -170,18 +198,23 @@ export async function main(argv: string[]): Promise<number> {
   const recipe = values.recipe ? readRecipe(values.recipe)
     : name === "deephud" ? readRecipe(join(root, "recipes/deephud.json")) : undefined;
   const health = doctor();
+  if (values.vm && (runtime !== "darling" || health.host !== "x86_64" ||
+      (values.arch && !["arm64", "both"].includes(values.arch)))) {
+    throw new Error("--vm needs Darling on Intel Linux and --arch arm64 or both");
+  }
+  const requested = values.arch ?? (values.vm ? "arm64" : undefined);
   const suites = group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
   const jobs: Job[] = [];
   for (const suite of suites) {
     if (suite === "deephud" || suite === "ripgrep") {
-      for (const arch of chooseArch(values.arch ?? "native", [...architectures], health.host)) {
+      for (const arch of chooseArch(requested ?? "native", [...architectures], health.host)) {
         const path = suite === "deephud" ? deepHudPath(arch) : ripgrepPath("macos", arch);
         if (!existsSync(path)) throw new Error("Run bun mac.ts setup " + suite + " --arch " + arch);
         const target = await resolveTarget(path);
         if (suite === "deephud" ? !isDeepHud(target.inventory, arch) : !isRipgrep(target.sha256, arch)) {
           throw new Error("Unexpected installed " + suite + " executable for " + arch);
         }
-        const selected = plan(target, arch, health, mode, { runtime, recipe, prefix: values.prefix });
+        const selected = plan(target, arch, health, mode, { runtime, recipe, prefix: values.prefix, vm: values.vm });
         jobs.push({ target, plan: selected, recipe });
       }
       continue;
@@ -190,12 +223,12 @@ export async function main(argv: string[]): Promise<number> {
     const matrix = mode === "test" && !target.file && target.suite && target.suite !== "hello" && !recipe && runtime !== "darling";
     const built = architectures.filter(arch => bundle?.builds[arch]);
     const soleBuild = built.length === 1 ? built[0] : undefined;
-    const choice = values.arch ?? (soleBuild && target.suite && !target.file && runtime !== "darling"
+    const choice = requested ?? (soleBuild && target.suite && !target.file && runtime !== "darling"
       ? soleBuild : (matrix ? "both" : "auto"));
     for (const arch of chooseArch(choice, target.archs, health.host)) {
       // Only x86_64 versions of the two legacy Go samples exist.
       if (group && suite === "hello" && arch !== "x86_64") continue;
-      const selected = plan(target, arch, health, mode, { runtime, recipe, prefix: values.prefix });
+      const selected = plan(target, arch, health, mode, { runtime, recipe, prefix: values.prefix, vm: values.vm });
       jobs.push({ target, plan: selected, recipe });
     }
   }

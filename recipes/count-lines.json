@@ -1,0 +1,14 @@
+{
+  "id": "count-lines",
+  "inputs": {
+    "notes file.txt": "one\ntwo\n第三行",
+    "empty.txt": ""
+  },
+  "checks": [
+    { "name": "macOS build", "args": ["--version"], "exit": 0, "stdoutContains": "count-lines 0.1.0 macos " },
+    { "name": "UTF-8 and spaces", "args": ["notes file.txt"], "exit": 0, "stdoutEquals": "3 lines\n", "stderrEquals": "" },
+    { "name": "empty input", "args": ["empty.txt"], "exit": 0, "stdoutEquals": "0 lines\n" },
+    { "name": "missing input", "args": ["missing.txt"], "exit": 1, "stdoutEquals": "", "stderrEquals": "could not read the input\n" },
+    { "name": "usage", "args": [], "exit": 2, "stderrEquals": "expected an input file\n" }
+  ]
+}

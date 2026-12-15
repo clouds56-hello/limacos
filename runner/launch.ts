@@ -133,7 +133,7 @@ export function virtualCli(plan: Plan, cwd: string, cases: string[][], outputs: 
 export function execute(plan: Plan, runner: string[], args: string[]) {
   if (plan.vm) {
     const version = isRipgrep(plan.sha256, plan.arch) ? "--version" : "version";
-    if (args.length !== 1 || ![version, "--help"].includes(args[0])) {
+    if (!plan.standaloneVm && (args.length !== 1 || ![version, "--help"].includes(args[0]))) {
       throw new Error("The ARM64 VM supports " + version + " and --help. Use test for the complete workload");
     }
     return temporary(cwd => {

@@ -125,6 +125,9 @@ static void run_case(unsigned index, const char *file) {
 
 static int workload(void) {
     if (setgroups(0, NULL) || setgid(1000) || setuid(1000) || chdir(HOME)) fail("guest identity");
+    int input = open("/dev/null", O_RDONLY);
+    if (input < 0 || dup2(input, STDIN_FILENO) < 0) fail("guest input");
+    close(input);
     if (clearenv() ||
         setenv("PATH", "/arm64/bin:/bin:/sbin:/usr/bin:/usr/sbin", 1) ||
         setenv("HOME", HOME, 1) || setenv("USER", "guest", 1) ||
