@@ -5,6 +5,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { addArmGraphics } from "./arm-graphics";
 import { stageDesktop, type DesktopProgram } from "./arm-desktop";
+import { stageRuntimeSlices } from "./arm-slices";
 import { prepareArmWebKit, webLibraries } from "./arm-webkit";
 import { installation, verifyDarling, type ManagedDarling } from "./darling";
 import { cacheAsset, fileHash, runnerHome, verifyHash, type Asset } from "./download";
@@ -114,20 +115,29 @@ export function decodeGuest(consoleText: string, steps: number, outputs: number)
 const common = String.raw`Python\.framework|Ruby\.framework|SwiftUI\.framework|Perl|Applications|usr/share/man|usr/share/doc|usr/share/perl|usr/share/locale|usr/share/i18n`;
 const web = String.raw`WebKit\.framework|JavaScriptCore\.framework|`;
 
-function addArchive(destination: string, cwd: string, paths: string[], owner = "0:0") {
+function pathsForArchive(cwd: string, paths: string[]) {
   const list = capture(["find", ...paths, "-print0"], cwd, { PATH: process.env.PATH }, undefined, 60_000);
   if (list.status !== 0) throw new Error("Cannot enumerate guest files. " + list.stderr.toString().slice(-512));
+  return list.stdout;
+}
+
+function appendArchive(destination: string, cwd: string, paths: Buffer, owner = "0:0") {
+  if (!paths.length) return;
   const fd = openSync(destination, "a");
   try {
     const result = Bun.spawnSync({
       cmd: ["cpio", "--null", "-o", "--quiet", "--format=newc", "--owner=" + owner,
         "--reproducible", "--io-size=65536"],
-      cwd, stdin: list.stdout, stdout: fd, stderr: "pipe", timeout: 480_000,
+      cwd, stdin: paths, stdout: fd, stderr: "pipe", timeout: 480_000,
     });
     if (result.exitCode !== 0) throw new Error("Could not prepare ARM64 initrd. " + result.stderr.toString().slice(-512));
   } finally {
     closeSync(fd);
   }
+}
+
+function addArchive(destination: string, cwd: string, paths: string[], owner = "0:0") {
+  appendArchive(destination, cwd, pathsForArchive(cwd, paths), owner);
 }
 
 // The expensive part is walking the whole runtime tree. Keep just the
@@ -136,7 +146,7 @@ function baseImage(runtime: ManagedDarling, initrd: string, webkit: boolean) {
   const prune = ".*/(" + (webkit ? "" : web) + common + ")";
   const images = join(runnerHome(), "images");
   const libraries = webkit ? webLibraries : [];
-  const key = sha256([runtime.build, runtime.sha256, bootFiles[1].sha256, prune, "newc-v1",
+  const key = sha256([runtime.build, runtime.sha256, bootFiles[1].sha256, prune, "newc-arm64-v2",
     ...libraries.map(lib => lib.result)].join("\n"));
   const destination = join(images, key);
   const file = join(destination, "base.img");
@@ -147,13 +157,17 @@ function baseImage(runtime: ManagedDarling, initrd: string, webkit: boolean) {
       const image = join(scratch, "base.img");
       copyFileSync(initrd, image);
       appendFileSync(image, Buffer.alloc((-statSync(image).size) & 3));
-      addArchive(image, dirname(installation("arm64")), ["arm64", "-regextype", "posix-extended",
+      const source = dirname(installation("arm64"));
+      const paths = pathsForArchive(source, ["arm64", "-regextype", "posix-extended",
         "-regex", prune, "-prune", "-o", ...libraries.flatMap(lib => ["!", "-path", lib.path])]);
+      const staged = stageRuntimeSlices(source, scratch, paths);
+      appendArchive(image, source, staged.originals);
+      appendArchive(image, scratch, staged.copies);
       if (webkit) {
         prepareArmWebKit(runtime, scratch);
         addArchive(image, scratch, libraries.map(lib => lib.path));
-        rmSync(join(scratch, "arm64"), { recursive: true });
       }
+      rmSync(join(scratch, "arm64"), { recursive: true, force: true });
       writeFileSync(join(scratch, "sha256"), fileHash(image));
       try {
         renameSync(scratch, destination);

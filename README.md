@@ -114,7 +114,7 @@ bun mac.ts test aapt2 --runtime darling --arch both --artifacts ./results
 bun mac.ts run aapt2 --runtime darling --arch arm64 -- version
 ```
 
-Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with static libc, and an ARM64 sysroot with libgcc and libstdc++. Use `QEMU_SYSTEM_AARCH64` and `AARCH64_SYSROOT` for custom locations. Allow about 1 GiB for a locally checksummed boot image under `images` and another 1 GiB temporary space per run. For offline setup add [the pinned Debian kernel and initramfs](runner/arm-guest.ts) as `debian-linux` and `debian-initrd.gz` to the directory passed to `--from`. Only the boot files are used. No operating system is installed on disk.
+Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with static libc, and an ARM64 sysroot with libgcc and libstdc++. Use `QEMU_SYSTEM_AARCH64` and `AARCH64_SYSROOT` for custom locations. The [guest image builder](runner/arm-slices.ts) copies just the ARM64 slices of eligible Darling libraries. The checksummed CLI image uses about 470 MiB under `images`. Allow another 1 GiB temporary space per run. For offline setup add [the pinned Debian kernel and initramfs](runner/arm-guest.ts) as `debian-linux` and `debian-initrd.gz` to the directory passed to `--from`. Only the boot files are used. No operating system is installed on disk.
 
 The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. All cases in a job share a working directory. The VM accepts no persistent `--prefix`. Leave `DARLING_BIN` unset for the managed VM.
 
@@ -142,7 +142,7 @@ bun mac.ts test deephud --arch both --artifacts ./results
 bun mac.ts test butterfly --arch both --artifacts ./results
 ```
 
-For the translated test alone use `--arch arm64 --vm` at setup and `--vm` at test. Each guest starts a private Xvfb display and session bus. The worker sends compressed images of the app window over the serial console. Plan for several minutes per ARM64 desktop test, up to 25 minutes per guest, about 2 GiB for both cached boot images and another 2 GiB of temporary storage per job.
+For the translated test alone use `--arch arm64 --vm` at setup and `--vm` at test. Each guest starts a private Xvfb display and session bus. The worker sends compressed images of the app window over the serial console. Plan for several minutes per ARM64 desktop test, up to 25 minutes per guest, about 1.1 GiB for both cached boot images and another 2 GiB of temporary storage per job.
 
 ### Open a live ARM64 window
 
