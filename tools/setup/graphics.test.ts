@@ -76,6 +76,30 @@ test("ARM64 graphics dependencies have unique names and offline setup rejects a 
   });
 });
 
+test("only automated desktop checks require the ARM64 Bun archive", () => {
+  temporary(scratch => {
+    const saved = process.env.MAC_RUNNER_HOME;
+    try {
+      process.env.MAC_RUNNER_HOME = scratch;
+      const downloads = join(scratch, "downloads");
+      mkdirSync(downloads);
+      // Preflight checks availability. Extraction verifies the actual bytes.
+      for (const { name } of armGraphicsAssets("window")) writeFileSync(join(downloads, name), "");
+      const host = armGraphicsRequirements();
+      const profiles = ["window", "tauri", "flutter", "uikit", "deephud", "butterfly"] as const;
+      for (const profile of profiles) {
+        expect(armGraphicsRequirements(profile, true)).toEqual(host);
+        expect(armGraphicsRequirements(profile).join()).toContain("setup ");
+      }
+      writeFileSync(join(downloads, guestBun.name), "");
+      for (const profile of profiles) expect(armGraphicsRequirements(profile)).toEqual(host);
+    } finally {
+      if (saved === undefined) delete process.env.MAC_RUNNER_HOME;
+      else process.env.MAC_RUNNER_HOME = saved;
+    }
+  });
+});
+
 test("the graphics packages pin separate CPU archives and individual files", () => {
   const assets = [...graphicsAssets("arm64"), ...graphicsAssets("x86_64")];
   expect(new Set(assets.map(a => a.hash)).size).toBe(8);
