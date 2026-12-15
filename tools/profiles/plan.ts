@@ -14,7 +14,8 @@ import { isDeepHud } from "./deephud";
 import { isButterfly } from "./butterfly";
 import { isRipgrep, ripgrepPath } from "./ripgrep";
 import type { Recipe } from "./recipe";
-import type { Suite } from "../testing/probe";
+
+export type Suite = "hello" | "aapt2" | "counter";
 
 type Inventory = Awaited<ReturnType<typeof inspect>>;
 
@@ -49,7 +50,7 @@ export async function resolveTarget(name: string): Promise<Target> {
 }
 
 export type Runtime = "probe" | "darling";
-export type Mode = "plan" | "run" | "test";
+export type Mode = "plan" | "stage" | "run" | "test";
 
 export function plan(
   target: Target, arch: Arch, health: Health, mode: Mode,
@@ -78,10 +79,11 @@ export function plan(
       (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
-  const viewer = guest && mode === "run" && (matchesProfile || window)
+  const interactive = mode === "run" || mode === "stage";
+  const viewer = guest && interactive && (matchesProfile || window)
     ? window?.title ?? (profile === "deephud" ? "DeepHUD" : "Linwood Butterfly") : undefined;
   if (viewer) {
-    missing.push(...viewerRequirements());
+    missing.push(...viewerRequirements(mode !== "stage"));
     notes.push("Interactive ARM64 window. Closing the viewer discards the VM and its temporary files");
   } else if (guest && mode === "plan" && (matchesProfile || window)) {
     const required = viewerRequirements();
@@ -147,8 +149,8 @@ export function plan(
     if (guest) {
       missing.push(...desktopRequirements(desktop, managed, false), ...armGraphicsRequirements(desktop, Boolean(viewer)));
       if (!existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup desktop --vm");
-    } else if (arch === health.host && (mode !== "run" || profile)) {
-      missing.push(...desktopRequirements(desktop, managed, mode !== "run"));
+    } else if (arch === health.host && (!interactive || profile)) {
+      missing.push(...desktopRequirements(desktop, managed, !interactive));
     }
     if (guest || profile) {
       try {
@@ -163,7 +165,7 @@ export function plan(
           "The ARM64 window test needs a verified app from build --bundle-id");
       }
     }
-    if (mode !== "run") notes.push("Checks " + window.steps.length + " window states on a private display");
+    if (!interactive) notes.push("Checks " + window.steps.length + " window states on a private display");
   }
   if (!target.archs.includes(arch)) missing.push("No " + arch + " slice in " + target.name);
   if (selected?.platform === "iOS Simulator") {
@@ -191,7 +193,7 @@ export function plan(
     missing.push("Specify --recipe with automated checks");
   }
   if (target.suite === "aapt2" && !target.file) missing.push(...health.missing.aapt2);
-  if (target.suite === "hello" && (recipe || mode === "run")) missing.push("Use test hello for the Intel fixtures");
+  if (target.suite === "hello" && (recipe || interactive)) missing.push("Use test hello for the Intel fixtures");
   if (target.suite === "counter" && recipe?.checks) missing.push("Use test counter for mouse input and snapshots");
 
   let prefix: string | undefined;
@@ -219,7 +221,7 @@ export function plan(
     }
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
-    missing.push(...health.missing.darling);
+    if (!interactive) missing.push(...health.missing.darling);
     if (!health.tools.darling) missing.push(health.darlingError ?? "Darling launcher with exec support. Run bun mac.ts setup darling");
     if (arch !== health.host) {
       missing.push("No verified Darling translator for " + arch + " on " + health.host);
@@ -246,3 +248,4 @@ export function plan(
 }
 
 export type Plan = ReturnType<typeof plan>;
+export type Job = { plan: Plan; target: Target; recipe?: Recipe };

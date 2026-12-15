@@ -5,7 +5,7 @@ import {
 import { join } from "node:path";
 import { darlingArchive, discoverDarling, installation, stripPrivilegedModes } from "./darling";
 import { cacheAsset, obtain } from "./download";
-import { managedEnvironment, withPrefix } from "../packaging/launch";
+import { managedEnvironment, withPrefix } from "../testing/session";
 import { temporary } from "../core/process";
 import { sha256 } from "../core/runtime";
 

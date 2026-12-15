@@ -6,6 +6,7 @@ import {
 import { cargoOutput, linuxFlags } from "./linux";
 import { join, resolve } from "node:path";
 import { jar, probeDir, type Platform } from "../core/platform";
+import type { Plan } from "../profiles/plan";
 import { sha256 } from "../core/runtime";
 
 export { sha256 };
@@ -27,6 +28,12 @@ export function packagedAapt(platform: "macosx" | "linux") {
   const expected = platform === "linux" ? pins.get("aapt2-linux") : macAaptHash;
   if (sha256(result.stdout) !== expected) throw new Error("Unexpected " + platform + " AAPT2 build in " + jar);
   return result.stdout;
+}
+
+export function verifiedProgram(plan: Plan) {
+  const bytes = plan.file ? readFileSync(plan.file) : packagedAapt("macosx");
+  if (sha256(bytes) !== plan.sha256) throw new Error("Guest changed after inspection");
+  return bytes;
 }
 
 // Older offline installations may have rust-src but no target libstd. Merge

@@ -1,0 +1,101 @@
+#!/usr/bin/env bun
+// End-to-end check for the Rust CLI, from either the checkout or the
+// prepared developer package. Only the test driver and staging use Bun.
+import { strict as assert } from "node:assert";
+import { mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { architectures, hostArch, probeDir } from "../tools/core/platform";
+import { diagnostic } from "../tools/core/privacy";
+import { temporary } from "../tools/core/process";
+import { root, sha256 } from "../tools/core/runtime";
+import { fileHash, runnerHome } from "../tools/setup/download";
+
+function verify(work: string, vm: boolean) {
+  const path = join(work, "bin");
+  mkdirSync(path);
+  // Only the two possible QEMU commands may be looked up by name. The
+  // managed Darling launcher and all other helpers use verified paths.
+  const translator = hostArch() === "x86_64" ? "qemu-aarch64" : "qemu-x86_64";
+  const tools = [translator, ...(vm ? ["qemu-system-aarch64"] : [])];
+  for (const tool of tools) {
+    const file = Bun.which(tool);
+    if (file) symlinkSync(file, join(path, tool));
+  }
+  const { AARCH64_SYSROOT, X86_64_SYSROOT, QEMU_SYSTEM_AARCH64 } = process.env;
+  const env = {
+    HOME: work, XDG_RUNTIME_DIR: work, PATH: path, LC_ALL: "C.UTF-8", TZ: "UTC",
+    MAC_RUNNER_HOME: runnerHome(), AARCH64_SYSROOT, X86_64_SYSROOT,
+    QEMU_SYSTEM_AARCH64: QEMU_SYSTEM_AARCH64 ? Bun.which(QEMU_SYSTEM_AARCH64) ?? QEMU_SYSTEM_AARCH64 : undefined,
+  };
+
+  function stage(target: string, name: string, options = ["--arch", "both"]) {
+    const source = join(work, "staging");
+    const result = Bun.spawnSync([process.execPath, join(root, "mac.ts"), "stage", target, ...options,
+      "--output", source], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+    const moved = join(work, "moved " + name);
+    renameSync(source, moved);
+    const mac = join(moved, "mac");
+    const run = (args: string[], status = 0, extra: NodeJS.ProcessEnv = {}) => {
+      const r = Bun.spawnSync([mac, ...args], {
+        env: { ...env, ...extra }, cwd: join(root, "recipes"), stdin: "ignore", stdout: "pipe", stderr: "pipe",
+      });
+      assert.equal(r.exitCode, status, name + " returned " + r.exitCode + ". " + r.stderr);
+      return r;
+    };
+    run(["--verify"]);
+    return { moved, run };
+  }
+
+  const reference = JSON.parse(readFileSync(join(probeDir, "aapt2-reference.json"), "utf8"));
+  const probe = stage("aapt2", "probe");
+  const counter = stage("counter", "counter");
+  for (const cpu of architectures) {
+    const version = probe.run(["run", "--arch", cpu, "--", "version"]);
+    assert.equal(sha256(version.stderr), reference.steps[0].stderrSha256);
+    const images = join(work, cpu);
+    mkdirSync(images);
+    const gui = counter.run(["--arch", cpu], 0, {
+      MACHO_TRACE: "1", MACHO_WINDOW_TEST: "1", MACHO_SNAPSHOTS: images,
+      QT_QPA_PLATFORM: "offscreen", QT_SCALE_FACTOR: "1",
+    });
+    assert.ok(gui.stderr.toString().startsWith(cpu + ", "));
+    assert.equal(gui.stdout.toString(), "00\n01\n02\n01\n00\n");
+    assert.notEqual(fileHash(join(images, "start.png")), fileHash(join(images, "two.png")));
+    console.log("Passed " + cpu + " probe and counter");
+  }
+  writeFileSync(join(probe.moved, hostArch(), "program"), "changed");
+  probe.run(["--verify"], 2);
+  probe.run(["--", "version"], 2);
+  console.log("Rejected changed payload at verification and launch");
+  if (!vm) return;
+
+  const rg = stage("ripgrep", "search", ["--arch", "both", "--vm"]);
+  const search = ["--", "--sort", "path", "-n", "bundleId", "."];
+  const native = rg.run(["--arch", "native", ...search]);
+  const guest = rg.run(["--vm", "--input", join(root, "recipes"), ...search]);
+  assert.ok(native.stdout.includes("bundleId"));
+  assert.ok(native.stdout.equals(guest.stdout), "Guest and native search results differ");
+  console.log("Matched native and ARM64 macOS ripgrep results");
+
+  const aapt = stage("aapt2", "compiler", ["--vm"]);
+  const out = join(work, "collected");
+  aapt.run(["--input", join(probeDir, "inputs"), "--collect", "res.zip", "--artifacts", out,
+    "--", "compile", "--dir", "res", "-o", "res.zip"]);
+  const entries = readdirSync(out);
+  assert.equal(entries.length, 1);
+  assert.equal(fileHash(join(out, entries[0], "res.zip")), reference.outputs["res.zip"]);
+  console.log("Matched the ARM64 resource archive SHA-256");
+}
+
+if (import.meta.main) {
+  try {
+    const args = process.argv.slice(2);
+    if (args.length > 1 || (args.length && args[0] !== "--vm")) throw new Error("Expected bun tests/verify-launch.ts [--vm]");
+    if (args.length && hostArch() !== "x86_64") throw new Error("--vm requires Intel Linux");
+    temporary(work => verify(work, args.length === 1));
+  } catch (error) {
+    console.error(diagnostic(error instanceof Error ? error.message : String(error)));
+    process.exitCode = 1;
+  }
+}

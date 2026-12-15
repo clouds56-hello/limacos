@@ -6,7 +6,7 @@ import { appFramework, metadata, verifyBundle } from "./app";
 import { compileGuest } from "../packaging/compat";
 import { flutterProject, writeFlutterAssets } from "./flutter-project";
 import { flutterVersion, stageFlutter } from "../setup/flutter-sdk";
-import { withLaunch } from "../packaging/launch";
+import { withNative } from "../packaging/stage";
 import { plan, resolveTarget } from "../profiles/plan";
 import { doctor, type Arch, type Health } from "../core/platform";
 import { capture } from "../core/process";
@@ -23,14 +23,15 @@ function tool(args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
 // selects the target CPU. The Linux frontend emits a common optimized kernel.
 async function snapshot(dir: string, arch: Arch, host: Health) {
   const generator = join(dir, "gen_snapshot_" + (arch === "arm64" ? "arm64" : "x64"));
-  const item = plan(await resolveTarget(generator), host.host, host, "run", { prefix: join(dir, "prefix") });
+  const target = await resolveTarget(generator);
+  const item = plan(target, host.host, host, "run", { prefix: join(dir, "prefix") });
   if (!item.managedBuild || !host.managed) throw new Error("Flutter AOT compilation needs managed Darling on the host");
   const name = "App-" + arch;
-  withLaunch(item, [host.managed.launcher], launch => tool([...launch.cmd, "--deterministic",
+  withNative({ plan: item, target }, host, ["--deterministic",
     "--snapshot_kind=app-aot-macho-dylib", "--macho=" + name, "--macho-object=" + name + ".o",
     "--macho-min-os-version=12.0", "--macho-rpath=@executable_path/Frameworks,@loader_path/Frameworks",
     "--macho-install-name=@rpath/App.framework/Versions/A/App", "--strip", "input.dill",
-  ], dir, launch.env));
+  ], {}, (cmd, env) => tool(cmd, dir, env));
   if (!existsSync(join(dir, name))) throw new Error("No macOS " + arch + " snapshot was generated");
   return name;
 }

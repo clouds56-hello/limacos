@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runArmGuest } from "../arm64/guest";
+import { checkedVm, runArmGuest } from "../arm64/guest";
 import { drawn, editor, pen, templates } from "./canvas";
 import { runnerHome } from "../setup/download";
 import { toPng, unpackFrame } from "./frame";
-import { checkedVm, withLaunch } from "../packaging/launch";
+import { withLaunch } from "./session";
 import type { Plan } from "../profiles/plan";
 import { capture, temporary, type Evidence } from "../core/process";
 import { sha256 } from "../core/runtime";

@@ -1,18 +1,18 @@
+// Automated checks can share a prefix across multiple commands, capture
+// frames and compare a whole batch in one VM. Interactive runs use crates/launcher.
 import {
   closeSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { installation, verifyDarling, type ManagedDarling } from "../setup/darling";
-import { compileGuest, prepareTauri, withUIKit } from "./compat";
+import { buildMetal, prepareTauri, withUIKit } from "../packaging/compat";
 import { verifyBundle } from "../build/app";
 import { softwareMetal } from "../setup/graphics";
 import { verifyButterfly } from "../profiles/butterfly";
-import { withFlutter } from "./flutter";
-import { ViewerClosed } from "../arm64/display";
-import { checkCollectedNames, copyGuestInputs, saveGuestFiles } from "../arm64/files";
-import { armGuest, runArmGuest } from "../arm64/guest";
-import { packagedAapt, sha256 } from "../build/probe";
+import { withFlutter } from "../packaging/flutter";
+import { checkedVm, runArmGuest } from "../arm64/guest";
+import { sha256, verifiedProgram } from "../build/probe";
 import { capture, temporary } from "../core/process";
 import type { Launch } from "../profiles/recipe";
 import type { Plan } from "../profiles/plan";
@@ -105,9 +105,7 @@ export function withLaunch<T>(
   if (plan.runtime === "probe") {
     const env = { ...process.env };
     if (!plan.file && plan.name === "counter") return fn({ cmd: [...runner, "--window"], env });
-    const input = plan.file ? readFileSync(plan.file) : packagedAapt("macosx");
-    if (sha256(input) !== plan.sha256) throw new Error("Guest changed after inspection");
-    return fn({ cmd: runner, env, input });
+    return fn({ cmd: runner, env, input: verifiedProgram(plan) });
   }
 
   return withDarling(plan, runner, (env, runtime) => {
@@ -137,31 +135,15 @@ export function withLaunch<T>(
     }
     return temporary(dir => {
       const path = join(dir, "aapt2");
-      writeFileSync(path, packagedAapt("macosx"), { mode: 0o700 });
+      writeFileSync(path, verifiedProgram(plan), { mode: 0o700 });
       return launch(path);
     });
   });
 }
 
-function buildMetal(runtime: ManagedDarling, directory: string) {
-  compileGuest(runtime, directory, "metal/metal.m", "metal", ["-framework", "Foundation", "-framework", "Metal"]);
-  return join(directory, "metal");
-}
-
-export function checkedVm(plan: Plan) {
-  const vm = armGuest();
-  if (plan.vm !== "linux-arm64" || plan.missing.length || vm.emulator !== plan.translator ||
-      !vm.runtime || vm.runtime.sha256 !== plan.runnerSha256) {
-    throw new Error("ARM64 guest configuration changed after planning");
-  }
-  return { ...vm, runtime: vm.runtime };
-}
-
 export function virtualCli(plan: Plan, cwd: string, cases: string[][], outputs: string[], timeouts?: number[]) {
   const vm = checkedVm(plan);
-  const input = plan.file ? readFileSync(plan.file) : packagedAapt("macosx");
-  if (sha256(input) !== plan.sha256) throw new Error("Guest changed after inspection");
-  return runArmGuest(vm, input, cwd, cases, outputs, timeouts);
+  return runArmGuest(vm, verifiedProgram(plan), cwd, cases, outputs, timeouts);
 }
 
 export function virtualMetal(plan: Plan) {
@@ -171,75 +153,5 @@ export function virtualMetal(plan: Plan) {
     const work = join(dir, "work");
     mkdirSync(work);
     return runArmGuest(vm, readFileSync(buildMetal(vm.runtime, dir)), work, [[]], [], [240_000], "metal").cases[0];
-  });
-}
-
-type RunFiles = { input?: string; collect?: string[]; artifacts?: string };
-
-// VM streams are already bounded and buffered. Finish both writes before
-// returning the guest's status, including when a caller captures a pipe.
-function forwardGuest(result: { stdout: Buffer; stderr: Buffer }) {
-  if (result.stdout.length) writeFileSync(1, result.stdout);
-  if (result.stderr.length) writeFileSync(2, result.stderr);
-}
-
-export function execute(plan: Plan, runner: string[], args: string[], files: RunFiles = {}) {
-  const { input, collect = [], artifacts } = files;
-  if (input !== undefined || collect.length || artifacts !== undefined) {
-    if (!plan.vm || plan.viewer || plan.metal) throw new Error("File transfer requires an ARM64 CLI run in the VM");
-    if ((artifacts !== undefined || collect.length) && (!artifacts || !collect.length)) {
-      throw new Error("Use --collect with --artifacts to save files from the guest");
-    }
-    checkCollectedNames(collect);
-  }
-  if (plan.metal && args.length) throw new Error("The Metal test takes no arguments");
-  if (plan.vm) {
-    if (plan.viewer) {
-      if (args.length) throw new Error("An interactive ARM64 window takes no guest arguments");
-      const vm = checkedVm(plan);
-      const { viewer, file, sha256 } = plan;
-      if (!file || !sha256) throw new Error("Missing ARM64 application");
-      const app = { profile: plan.compatibility ?? "window", file, sha256 } as const;
-      console.error("Opening a temporary ARM64 window. Closing the viewer discards this VM and its files.");
-      try {
-        const result = temporary(work => runArmGuest(vm, app, work, [["live", viewer]], [], [0],
-          { viewer: viewer.replaceAll("{arch}", "arm64") }).cases[0]);
-        const code = result.stdout.toString();
-        if (result.status || !/^\d{1,3}$/.test(code) || Number(code) > 255) {
-          throw new Error("Missing ARM64 app exit status");
-        }
-        return Number(code);
-      } catch (error) {
-        if (error instanceof ViewerClosed) return 130;
-        throw error;
-      }
-    }
-    if (plan.metal) {
-      const result = virtualMetal(plan);
-      forwardGuest(result);
-      return result.status;
-    }
-    return temporary(cwd => {
-      if (input !== undefined) copyGuestInputs(input, cwd);
-      const { cases: [result], files } = virtualCli(plan, cwd, [args], collect);
-      forwardGuest(result);
-      if (result.status === 0 && artifacts) {
-        const saved = saveGuestFiles(artifacts, collect, files);
-        console.error("Saved " + files.length + (files.length === 1 ? " guest file in " : " guest files in ") + saved);
-      }
-      return result.status;
-    });
-  }
-  if (plan.runtime === "probe") {
-    if (plan.name === "counter" && args.length) throw new Error("The counter takes no arguments");
-    if (args[0] === "--window") throw new Error("Use run counter for the window");
-  }
-  return withLaunch(plan, runner, launch => {
-    const result = Bun.spawnSync({
-      cmd: [...launch.cmd, ...args], env: launch.env, stdin: launch.input ?? "inherit",
-      stdout: "inherit", stderr: "inherit",
-    });
-    if (result.signalCode) throw new Error("Guest stopped with " + result.signalCode);
-    return result.exitCode ?? 1;
   });
 }

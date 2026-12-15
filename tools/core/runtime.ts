@@ -12,6 +12,7 @@ export type Bundle = {
   host: Arch;
   rust: string;
   guestSession?: string;
+  launcher?: string;
   builds: Partial<Record<Arch, { runner: string; renderer?: string }>>;
 };
 

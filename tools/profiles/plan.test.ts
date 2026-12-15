@@ -5,7 +5,7 @@ import { architectures, chooseArch, type Arch, type Health } from "../core/platf
 import { plan, resolveTarget, type Target } from "./plan";
 import { macAaptHash } from "../build/probe";
 import { checkRecipe, readRecipe } from "./recipe";
-import { withLaunch } from "../packaging/launch";
+import { withLaunch } from "../testing/session";
 import { capture, evidence, temporary } from "../core/process";
 import { runTests } from "../testing/test";
 

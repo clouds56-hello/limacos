@@ -3,18 +3,17 @@ import { join } from "node:path";
 import { architectures, chooseArch, doctor } from "../core/platform";
 import { diagnostic, forDisplay } from "../core/privacy";
 import { packaged, readBundle, root } from "../core/runtime";
-import { buildProbe } from "../build/probe";
-import { execute } from "../packaging/launch";
+import { runNative, stage } from "../packaging/stage";
 import { deepHudPath, isDeepHud } from "../profiles/deephud";
 import { isRipgrep, ripgrepPath } from "../profiles/ripgrep";
 import { butterflyPath, isButterfly } from "../profiles/butterfly";
-import { plan, resolveTarget } from "../profiles/plan";
+import { plan, resolveTarget, type Job, type Mode } from "../profiles/plan";
 import { readRecipe } from "../profiles/recipe";
-import { runTests, type Job } from "../testing/test";
+import { runTests } from "../testing/test";
 import type { Options } from "./arguments";
 import { print, showReport, showPlan } from "./output";
 
-export async function targets(mode: "run" | "test" | "plan", input: string, values: Options, trailing: string[]) {
+export async function targets(mode: Mode, input: string, values: Options, trailing: string[]) {
   if (mode === "run" && values.json) throw new Error("run forwards guest output. Use plan --json or test --json");
   const runtime = values.runtime ?? (values.vm ? "darling" : undefined);
   if (runtime !== undefined && runtime !== "darling" && runtime !== "probe") throw new Error("Expected --runtime probe or darling");
@@ -77,6 +76,14 @@ export async function targets(mode: "run" | "test" | "plan", input: string, valu
     values.json ? print(report) : showReport(report);
     return report.passed ? 0 : 1;
   }
+  if (mode === "stage") {
+    const missing = [...new Set(jobs.flatMap(job => job.plan.missing))];
+    if (missing.length) throw new Error(missing.join("\n"));
+    const result = forDisplay(stage(values.output!, jobs, health));
+    if (values.json) print(result);
+    else console.log("Staged " + result.architectures.join(" and ") + " in " + result.destination + ". Run ./mac there.");
+    return 0;
+  }
   if (jobs.length !== 1) throw new Error("run needs one architecture. Use test for a matrix");
   const selected = jobs[0].plan;
   if (selected.missing.length) throw new Error(selected.missing.join("\n"));
@@ -86,8 +93,5 @@ export async function targets(mode: "run" | "test" | "plan", input: string, valu
   if (selected.compatibility === "butterfly") console.error("Butterfly uses Skia on software Vulkan. MPS image scaling is unavailable.");
   if (selected.compatibility === "flutter") console.error("Flutter uses Skia on software Vulkan. MPS image scaling is unavailable.");
   for (const step of selected.manual ?? []) console.error("[ ] " + diagnostic(step));
-  const runner = selected.runtime === "probe"
-    ? buildProbe(health.platforms.find(p => p.arch === selected.arch)!, jobs[0].target.suite === "counter")
-    : [health.tools.darling!];
-  return execute(selected, runner, trailing, values);
+  return runNative(jobs[0], health, trailing, values);
 }

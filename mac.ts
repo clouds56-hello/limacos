@@ -24,9 +24,13 @@ export async function main(argv: string[]): Promise<number> {
   if (values.artifacts !== undefined && !["run", "test", "check"].includes(mode)) {
     throw new Error("--artifacts is for check, test or run with --collect");
   }
-  const buildFlags = [values.bin, values.output, values["bundle-id"], values.resources, values.tauri, values.flutter, values.platform];
+  if (mode === "stage" && (!input || !values.output || values.prefix !== undefined)) {
+    throw new Error("Expected stage <target> --output <new-directory> [--arch both] [--vm] [--recipe file]. Set --prefix at launch");
+  }
+  if (values.output !== undefined && mode !== "build" && mode !== "stage") throw new Error("--output is for build or stage");
+  const buildFlags = [values.bin, values["bundle-id"], values.resources, values.tauri, values.flutter, values.platform];
   if (mode !== "build" && buildFlags.some(v => v !== undefined)) {
-    throw new Error("--output, --bin, --bundle-id, --tauri, --flutter, --platform and --resources are for build");
+    throw new Error("--bin, --bundle-id, --tauri, --flutter, --platform and --resources are for build");
   }
   if (mode === "check") {
     if (!input || !values.recipe || values.from !== undefined || values.runtime !== undefined ||
@@ -40,7 +44,7 @@ export async function main(argv: string[]): Promise<number> {
   if (mode === "build" || mode === "verify-signature") return build(mode, input, values);
   if (mode === "setup") return setup(input, values);
   if (values.from !== undefined) throw new Error("--from is for setup");
-  if (values.vm && !["run", "test", "plan"].includes(mode)) throw new Error("--vm is for setup, plan, run or test");
+  if (values.vm && !["run", "test", "plan", "stage"].includes(mode)) throw new Error("--vm is for setup, plan, stage, run or test");
   if (mode === "prepare") {
     if (!input || values.recipe || values.prefix || values.runtime) {
       throw new Error("Expected prepare <new-directory> [--arch both] [--cli-only]");
@@ -64,7 +68,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     return 0;
   }
-  if (mode !== "run" && mode !== "plan" && mode !== "test") throw new Error("Unknown command. Run bun mac.ts --help");
+  if (mode !== "run" && mode !== "plan" && mode !== "test" && mode !== "stage") throw new Error("Unknown command. Run bun mac.ts --help");
   return targets(mode, input, values, trailing);
 }
 

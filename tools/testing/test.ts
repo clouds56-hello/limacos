@@ -2,19 +2,18 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { verify, verifyDarlingAapt } from "./probe";
-import { virtualCli, virtualMetal, withLaunch } from "../packaging/launch";
+import { virtualCli, virtualMetal, withLaunch } from "./session";
 import { verifyDesktop } from "./desktop";
 import { buildProbe } from "../build/probe";
 import { capture, evidence, type Evidence } from "../core/process";
 import { isRipgrep, verifyRipgrep } from "../profiles/ripgrep";
 import type { Health } from "../core/platform";
-import type { Plan, Target } from "../profiles/plan";
+import type { Plan, Job } from "../profiles/plan";
 import type { verifyFile } from "../build/signature";
 import type { verifyBundle } from "../build/app";
-import { checkRecipe, type Recipe } from "../profiles/recipe";
+import { checkRecipe } from "../profiles/recipe";
 import { forDisplay } from "../core/privacy";
 
-export type Job = { plan: Plan; target: Target; recipe?: Recipe };
 type Result = Plan & Evidence & {
   status: "passed" | "failed" | "blocked";
   elapsedMs: number;

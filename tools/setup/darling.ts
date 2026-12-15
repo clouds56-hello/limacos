@@ -27,6 +27,11 @@ const pins = {
 const macho = "5bbe739e580e0bb8f679a36d0d639d82e6e1564b7be4962879f21c792fec80e5";
 const dyld = "5e92ea035b049181225a875c2e0e26ee092edd5e70d8575839dad01a9bc17d08";
 
+export function runtimePins(arch: Arch) {
+  const { launcher, server, loader } = pins[arch];
+  return { build, launcher, server, loader, dyld };
+}
+
 export function darlingArchive(part: Arch | "macho"): Asset {
   const name = "darling-" + build + "-" + (part === "macho" ? part : "host-" + part) + ".tar.xz";
   return { name, url: base + name, sha256: part === "macho" ? macho : pins[part].archive };

@@ -3,13 +3,13 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { compileProbe } from "../build/probe";
-import { guestSession } from "../build/linux";
+import { guestSession, launcher } from "../build/linux";
 import { checkBundle, packaged, root, verifyElf, type Bundle } from "../core/runtime";
 import type { Arch, Health } from "../core/platform";
 
 // Stage beside the destination so partially built runtimes never appear there.
-// Ship the small Bun entry point, local fixtures and Linux executables together.
-// There are no guest downloads and no Cargo dependencies at execution time.
+// The developer package includes Bun tools, fixtures and precompiled Rust
+// executables. The stage command produces a separate, app-specific package.
 export function prepare(path: string, archs: Arch[], health: Health, window: boolean) {
   if (packaged) throw new Error("Prepare a runtime from the source checkout");
   if (window && health.missing.counter.length) throw new Error("Missing " + health.missing.counter.join(", "));
@@ -21,9 +21,9 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
   try {
     const modules = [...new Bun.Glob("tools/**/*.ts").scanSync({ cwd: root, onlyFiles: true })]
       .filter(file => !file.endsWith(".test.ts")).sort();
+    const sources = [...new Bun.Glob("{native,compat}/**/*.{c,cpp,h,m}").scanSync({ cwd: root, onlyFiles: true })].sort();
     copyFileSync(join(root, "docs", "runtime.md"), join(staging, "README.md"));
-    for (const relative of ["mac.ts", ...modules, "recipes", "tests/verify.ts",
-      "native", "compat",
+    for (const relative of ["mac.ts", ...modules, ...sources, "recipes", "tests/verify.ts", "tests/verify-launch.ts",
       "examples/rust-cli/Cargo.toml", "examples/rust-cli/Cargo.lock", "examples/rust-cli/src",
       "examples/rust-app/Cargo.toml", "examples/rust-app/Cargo.lock", "examples/rust-app/build.rs",
       "examples/rust-app/resources", "examples/rust-app/src",
@@ -60,6 +60,9 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
       }
       bundle.builds[arch] = build;
     }
+    const mac = join(staging, "libexec/mac");
+    copyFileSync(launcher(), mac);
+    bundle.launcher = verifyElf(mac, health.host);
     if (window && archs.includes("arm64") && health.host === "x86_64") {
       const session = join(staging, "libexec/arm64/mac-runner-session");
       copyFileSync(guestSession(), session);

@@ -1,9 +1,8 @@
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { capture } from "../core/process";
 import { root, verifyElf } from "../core/runtime";
 
-export function viewerRequirements() {
+export function viewerRequirements(requireDisplay = true) {
   const missing = ["c++", "pkg-config"].filter(tool => !Bun.which(tool));
   if (!missing.includes("pkg-config")) {
     for (const lib of ["Qt6Widgets", "x11", "xtst"]) {
@@ -11,7 +10,7 @@ export function viewerRequirements() {
       if (result.exitCode !== 0) missing.push(lib + " development files");
     }
   }
-  if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) missing.push("a Linux desktop display (use test for headless checks)");
+  if (requireDisplay && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) missing.push("a Linux desktop display (use test for headless checks)");
   return missing;
 }
 
@@ -43,27 +42,4 @@ export function buildDisplayClient(stage: string, compiler: string) {
     join(source, "client.c"), "-o", file, "-L" + libs, "-Xlinker", "-rpath-link", "-Xlinker", libs,
     "-l:libXtst.so.6", "-l:libX11.so.6"]);
   verifyElf(file, "arm64");
-}
-
-export class ViewerClosed extends Error {}
-
-// Qt owns both QEMU pipes and the native window. Pass the private emulator
-// library path only to QEMU. Qt and guest code never share a display socket.
-export function viewGuest(title: string, emulator: string[], stage: string, env: NodeJS.ProcessEnv) {
-  const viewer = buildViewer(stage);
-  const desktop: NodeJS.ProcessEnv = { PATH: env.PATH, HOME: stage, LC_ALL: "C.UTF-8", TZ: "UTC" };
-  if (env.LD_LIBRARY_PATH) desktop.MAC_RUNNER_QEMU_LIBS = env.LD_LIBRARY_PATH;
-  for (const key of ["DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY", "QT_QPA_PLATFORM"]) {
-    if (process.env[key]) desktop[key] = process.env[key];
-  }
-  if (desktop.DISPLAY && !desktop.XAUTHORITY) desktop.XAUTHORITY = join(homedir(), ".Xauthority");
-  const result = Bun.spawnSync({
-    cmd: [viewer, title, ...emulator], cwd: stage, env: desktop, stdin: "ignore", stdout: "ignore", stderr: "pipe",
-    maxBuffer: 1024 * 1024,
-  });
-  if (result.exitCode === 130) throw new ViewerClosed("Discarded the temporary ARM64 session");
-  if (result.exitCode !== 0) {
-    const reason = result.signalCode ?? "exit " + result.exitCode;
-    throw new Error("ARM64 viewer stopped (" + reason + "). " + result.stderr.toString().slice(-1024));
-  }
 }

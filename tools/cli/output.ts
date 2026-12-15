@@ -23,6 +23,9 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts verify-signature <file|bundle.app> [--json]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
+  bun mac.ts stage <target> --output <new-directory> [options]
+  ./mac [run] [--arch native|arm64|x86_64] [--vm] [-- guest arguments...]  (in a staged directory)
+  ./mac --verify
   bun mac.ts run <target> [options] [-- guest arguments...]
   bun mac.ts test [target] [options] [--artifacts directory]
 
@@ -31,12 +34,12 @@ Targets
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
-  --arch      arm64 | x86_64 | native | auto | both (plan, test, setup, check, build or prepare)
+  --arch      arm64 | x86_64 | native | auto | both (plan, stage, test, setup, check, build or prepare)
   --platform  macos (default) | ios (ARM64 UIKit subset) | ios-simulator (build only)
   --from      install pinned archives offline from a local directory
   --vm        include ARM64 guest assets at setup or use the VM for ARM64 runs and tests
   --bin       select a Rust binary target for build
-  --output    destination file or new app directory for build
+  --output    output for build or new directory for stage
   --bundle-id build and ad hoc sign an application with this identifier
   --tauri     build a windowed Tauri app with its local frontend and tauri.conf.json
   --flutter   build a release Flutter widget app from pubspec.yaml and lib/main.dart
@@ -50,6 +53,8 @@ Options
   --artifacts save test results or collected guest files in a fresh subdirectory
 
 Examples
+  bun mac.ts stage ripgrep --vm --output dist/rg
+  ./dist/rg/mac --input recipes -- -n bundleId .
   bun mac.ts run aapt2 --arch arm64 -- version
   bun mac.ts run ripgrep --vm --input ./recipes -- -n bundleId .
   bun mac.ts check examples/ios-app --recipe recipes/trail-kit.json

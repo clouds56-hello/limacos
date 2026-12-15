@@ -9,9 +9,10 @@ import { stageRuntimeSlices } from "./slices";
 import { prepareArmWebKit, webLibraries } from "./webkit";
 import { installation, verifyDarling, type ManagedDarling } from "../setup/darling";
 import { cacheAsset, fileHash, runnerHome, verifyHash, type Asset } from "../setup/download";
-import { buildDisplayClient, viewGuest } from "./display";
+import { buildDisplayClient, buildViewer } from "./display";
 import { checkCollectedNames } from "./files";
 import { capture } from "../core/process";
+import type { Plan } from "../profiles/plan";
 import { root, sha256, verifyElf } from "../core/runtime";
 
 // Boot just the Debian installer kernel and its in-memory userspace. The
@@ -58,6 +59,15 @@ export function armGuest() {
     }
   }
   return { emulator, compiler, kernel, initrd, runtime, libraries, missing };
+}
+
+export function checkedVm(plan: Plan) {
+  const vm = armGuest();
+  if (plan.vm !== "linux-arm64" || plan.missing.length || vm.emulator !== plan.translator ||
+      !vm.runtime || vm.runtime.sha256 !== plan.runnerSha256) {
+    throw new Error("ARM64 guest configuration changed after planning");
+  }
+  return { ...vm, runtime: vm.runtime };
 }
 
 export type ArmGuest = ReturnType<typeof armGuest>;
@@ -183,9 +193,13 @@ function baseImage(runtime: ManagedDarling, initrd: string, webkit: boolean) {
   return file;
 }
 
-export function runArmGuest(
-  guest: ArmGuest, program: Buffer | DesktopProgram, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
-  graphics?: "metal" | { viewer: string },
+// Only automated tests embed their cases, scripts and input data at build time.
+// An interactive package carries the native session and the fixed window title.
+// For CLI launches the Rust host supplies a separate per-run newc archive.
+function withImage<T>(
+  guest: ArmGuest, program: Buffer | DesktopProgram, work: string | undefined, cases: string[][],
+  outputs: string[], timeouts: number[], graphics: "metal" | { viewer: string } | undefined,
+  finish: (scratch: string, boot: string, emulator: string) => T,
 ) {
   checkCollectedNames(outputs);
   if (!guest.emulator || !guest.compiler || !guest.runtime || guest.missing.length) {
@@ -202,6 +216,7 @@ export function runArmGuest(
     const env = { PATH: process.env.PATH, HOME: scratch, LC_ALL: "C", TZ: "UTC" };
     const entry = join(scratch, "entry");
     const compiled = capture([guest.compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-static",
+      ...(work && !Buffer.isBuffer(program) ? ["-DAUTOMATED_DESKTOP"] : []),
       "-o", entry, join(root, "native/guest/init.c")], scratch, env, undefined, 60_000);
     if (compiled.status !== 0) throw new Error("Cannot build guest init. " + compiled.stderr.toString().slice(-512));
     verifyElf(entry, "arm64");
@@ -216,16 +231,17 @@ export function runArmGuest(
 
     const input = join(scratch, "input");
     mkdirSync(input);
-    cpSync(work, join(input, "work"), { recursive: true });
     const desktop = Buffer.isBuffer(program) ? undefined : program.profile;
     const viewer = typeof graphics === "object" ? graphics.viewer : undefined;
+    if (work) cpSync(work, join(input, "work"), { recursive: true });
+    else if (viewer) mkdirSync(join(input, "work"));
     if (viewer && (!desktop || cases.length !== 1 || cases[0][0] !== "live" || outputs.length)) {
       throw new Error("An interactive VM needs a single desktop application");
     }
     let launch: string[] = [];
     if (Buffer.isBuffer(program)) writeFileSync(join(input, "program"), program, { mode: 0o755 });
     else launch = stageDesktop(runtime, program, input, scratch, Boolean(viewer));
-    writeFileSync(join(input, "outputs"), outputs.map(name => name + "\n").join(""));
+    if (work || viewer) writeFileSync(join(input, "outputs"), outputs.map(name => name + "\n").join(""));
     for (const [index, values] of cases.entries()) {
       const args = [...values, ...launch];
       const vector = args.map(arg => arg + "\0").join("");
@@ -245,24 +261,41 @@ export function runArmGuest(
     addArchive(boot, scratch, ["entry", graphics || desktop ? "usr" : libs, ...(desktop ? ["etc"] : [])]);
     addArchive(boot, scratch, ["input"], "1000:1000");
 
-    const emulatorEnv: NodeJS.ProcessEnv = { ...env };
-    if (guest.emulator === join(privateQemu(), "bin/qemu-system-aarch64")) {
-      emulatorEnv.LD_LIBRARY_PATH = join(privateQemu(), "lib");
-    }
-    const emulator = [guest.emulator, "-M", "virt", "-accel", "tcg,thread=multi", "-cpu", "max",
-      "-m", desktop ? "8192" : "5120", "-smp", "4", "-nodefaults", "-display", "none", "-no-reboot",
-      "-serial", viewer ? "file:boot.log" : "stdio", "-nic", "none", "-kernel", guest.kernel, "-initrd", boot,
-      "-append", "rdinit=/entry console=ttyAMA0 panic=1 rootfstype=ramfs loglevel=4"];
-    if (viewer) {
-      emulator.push("-device", "virtio-serial-pci", "-chardev", "stdio,id=display,signal=off",
-        "-device", "virtserialport,chardev=display,name=display,nr=1");
-      viewGuest(viewer, emulator, scratch, emulatorEnv);
-      return decodeGuest(readFileSync(join(scratch, "boot.log"), "utf8"), cases.length, outputs.length);
-    }
-    const result = capture(emulator, scratch, emulatorEnv, undefined, desktop ? 1500_000 : 600_000);
-    if (result.status !== 0) throw new Error("QEMU failed. " + result.stderr.toString().slice(-512));
-    return decodeGuest(result.stdout.toString(), cases.length, outputs.length);
+    return finish(scratch, boot, guest.emulator);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+export function stageArmGuest(
+  directory: string, guest: ArmGuest, program: Buffer | DesktopProgram, graphics?: "metal" | { viewer: string },
+) {
+  const cases = typeof graphics === "object" ? [["live", graphics.viewer]] : [];
+  withImage(guest, program, undefined, cases, [], [0], graphics, (scratch, boot) => {
+    const kernel = join(directory, "kernel");
+    copyFileSync(guest.kernel, kernel);
+    verifyHash(kernel, bootFiles[0].sha256);
+    copyFileSync(boot, join(directory, "boot.img"), constants.COPYFILE_FICLONE);
+    if (typeof graphics === "object") copyFileSync(buildViewer(scratch), join(directory, "viewer"));
+  });
+}
+
+export function runArmGuest(
+  guest: ArmGuest, program: Buffer | DesktopProgram, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
+  graphics?: "metal",
+) {
+  return withImage(guest, program, work, cases, outputs, timeouts, graphics, (scratch, boot, qemu) => {
+    const desktop = !Buffer.isBuffer(program);
+    const emulatorEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: scratch, LC_ALL: "C", TZ: "UTC" };
+    if (qemu === join(privateQemu(), "bin/qemu-system-aarch64")) {
+      emulatorEnv.LD_LIBRARY_PATH = join(privateQemu(), "lib");
+    }
+    const emulator = [qemu, "-M", "virt", "-accel", "tcg,thread=multi", "-cpu", "max",
+      "-m", desktop ? "8192" : "5120", "-smp", "4", "-nodefaults", "-display", "none", "-no-reboot",
+      "-serial", "stdio", "-nic", "none", "-kernel", guest.kernel, "-initrd", boot,
+      "-append", "rdinit=/entry console=ttyAMA0 panic=1 rootfstype=ramfs loglevel=4"];
+    const result = capture(emulator, scratch, emulatorEnv, undefined, desktop ? 1500_000 : 600_000);
+    if (result.status !== 0) throw new Error("QEMU failed. " + result.stderr.toString().slice(-512));
+    return decodeGuest(result.stdout.toString(), cases.length, outputs.length);
+  });
 }

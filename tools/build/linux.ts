@@ -61,3 +61,14 @@ export function guestSession() {
   if (verifyElf(file, "arm64") !== bundle.guestSession) throw new Error("Guest session checksum mismatch");
   return file;
 }
+
+export function launcher() {
+  const arch = hostArch();
+  if (!packaged) return compile("launcher", "mac", arch);
+  const bundle = readBundle(root);
+  const file = join(root, "libexec/mac");
+  if (bundle.host !== arch || !bundle.launcher || verifyElf(file, arch) !== bundle.launcher) {
+    throw new Error("Native launcher checksum mismatch. Prepare a new runtime");
+  }
+  return file;
+}

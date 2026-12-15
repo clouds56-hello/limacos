@@ -132,7 +132,11 @@ static int output_count(void) {
 // Tests supply the automation worker. Interactive images contain the native
 // session supervisor. Xvfb and the session bus both live inside the VM.
 static int has_desktop(void) {
-    return access(SESSION, X_OK) == 0 || access(WORKER, R_OK) == 0;
+#ifdef AUTOMATED_DESKTOP
+    return access(WORKER, R_OK) == 0;
+#else
+    return access(SESSION, X_OK) == 0;
+#endif
 }
 
 static void start_display(void) {
@@ -162,13 +166,13 @@ static int run_case(unsigned index, const char *file, int desktop) {
     if (desktop) {
         argv[0] = "dbus-run-session";
         argv[1] = "--";
-        if (access(SESSION, X_OK) == 0) {
-            argv[2] = SESSION;
-        } else {
-            argv[2] = "bun";
-            argv[3] = WORKER;
-            first = 4;
-        }
+#ifdef AUTOMATED_DESKTOP
+        argv[2] = "bun";
+        argv[3] = WORKER;
+        first = 4;
+#else
+        argv[2] = SESSION;
+#endif
     }
     unsigned count = first;
     // Four little-endian bytes followed by the argument vector.

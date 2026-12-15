@@ -87,3 +87,8 @@ export function prepareTauri(runtime: ManagedDarling, prefix: string, profile: "
     rmSync(stage, { recursive: true, force: true });
   }
 }
+
+export function buildMetal(runtime: ManagedDarling, directory: string) {
+  compileGuest(runtime, directory, "metal/metal.m", "metal", ["-framework", "Foundation", "-framework", "Metal"]);
+  return join(directory, "metal");
+}
