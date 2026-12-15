@@ -87,7 +87,7 @@ export function plan(
   if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
     missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
   }
-  if (profile) {
+  if (profile && profile !== "tauri") {
     if (profile === "deephud") {
       if (!matchesProfile) missing.push("DeepHUD compatibility requires the pinned 1.0.0 macOS executable and bundle");
       notes.push("DeepHUD compatibility enabled. Audio playback is unavailable");
@@ -109,20 +109,30 @@ export function plan(
     if (mode === "test") notes.push("Uses a disposable prefix, virtual X display and private D-Bus session");
   }
   if (window) {
+    const desktop = profile === "tauri" ? "tauri" : "window";
     if (runtime !== "darling" || !target.file || !bundleId) missing.push("Window tests need a macOS .app and Darling");
     if (mode === "test" && options.prefix) missing.push("The window test always uses a fresh prefix");
+    if (profile === "tauri") {
+      const imports = selected?.dylibs.map(d => basename(d.name)) ?? [];
+      if (!imports.includes("WebKit") || !imports.includes("AppKit")) missing.push("Expected WebKit and AppKit imports");
+      if (guest && !Bun.which("llvm-lipo")) missing.push("llvm-lipo");
+      notes.push("Windowed Tauri compatibility enabled. Exclusive fullscreen display restoration is unsupported");
+    }
     if (guest) {
       if (mode === "run") missing.push("Use test for headless ARM64 windows");
-      missing.push(...desktopRequirements("window", managed, false), ...armGraphicsRequirements("window"));
+      missing.push(...desktopRequirements(desktop, managed, false), ...armGraphicsRequirements(desktop));
       if (!existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup desktop --vm");
+    } else if (arch === health.host && (mode !== "run" || profile === "tauri")) {
+      missing.push(...desktopRequirements(desktop, managed, mode !== "run"));
+    }
+    if (guest || profile === "tauri") {
       try {
         const app = verifyBundle(dirname(dirname(dirname(target.file!))));
         if (app.sha256 !== target.sha256 || app.identifier !== bundleId) throw new Error("Bundle mismatch");
       } catch {
-        missing.push("The ARM64 window test needs a verified app from build --bundle-id");
+        missing.push(profile === "tauri" ? "The Tauri profile needs a verified app from build --tauri" :
+          "The ARM64 window test needs a verified app from build --bundle-id");
       }
-    } else if (arch === health.host && mode !== "run") {
-      missing.push(...desktopRequirements("window", managed, true));
     }
     if (mode !== "run") notes.push("Checks " + window.steps.length + " window states on a private display");
   }

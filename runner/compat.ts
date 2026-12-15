@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ManagedDarling } from "./darling";
 import { capture } from "./process";
@@ -9,10 +9,10 @@ export function desktopRequirements(profile: Desktop,
   runtime: ManagedDarling | undefined, automated: boolean) {
   const missing: string[] = [];
   const tools = profile === "window" ? [] : ["clang", "ld64.lld"];
-  const frameworks = profile === "deephud" ? ["AppKit", "WebKit"] : profile === "window" ? ["AppKit"]
-    : ["AppKit", "Metal", "MetalPerformanceShaders"];
+  const frameworks = profile === "butterfly" ? ["AppKit", "Metal", "MetalPerformanceShaders"]
+    : profile === "window" ? ["AppKit"] : ["AppKit", "WebKit"];
   if (!runtime) missing.push("Desktop compatibility needs managed Darling. Unset DARLING_BIN and run setup " +
-    (profile === "window" ? "desktop" : profile));
+    (profile === "window" || profile === "tauri" ? "desktop" : profile));
   else missing.push(...frameworks.filter(name => !runtime.frameworks.includes(name)));
   if (profile === "butterfly") tools.push("llvm-lipo");
   if (automated) {
@@ -35,10 +35,10 @@ export function libraryDirectory(prefix: string) {
 }
 
 export function compileGuest(runtime: ManagedDarling, stage: string, source: string, name: string,
-  extra: string[], minimum = "12.0") {
+  extra: string[], minimum = "12.0", flags: string[] = []) {
   const commands = [
     ["clang", "-target", runtime.arch + "-apple-macos" + minimum, "-fblocks", "-nostdinc", "-O2", "-Wall", "-Wextra",
-      "-c", join(root, "experiments/darling", source), "-o", "compat.o"],
+      ...flags, "-c", join(root, "experiments/darling", source), "-o", "compat.o"],
     ["ld64.lld", "-arch", runtime.arch, "-platform_version", "macos", minimum, "15.5", "-no_fixup_chains",
       "-syslibroot", runtime.system, "-L" + join(runtime.system, "usr/lib"), "-lSystem.B", "-lobjc.A",
       ...extra, "-o", name, "compat.o"],
@@ -46,5 +46,24 @@ export function compileGuest(runtime: ManagedDarling, stage: string, source: str
   for (const cmd of commands) {
     const result = capture(cmd, stage, { PATH: process.env.PATH, HOME: stage }, undefined, 60_000);
     if (result.status !== 0) throw new Error("Could not build " + source + ". " + result.stderr.toString().slice(-1024));
+  }
+}
+
+// Only the process named by the verified bundle may install the methods.
+// The general Tauri profile does not inject scripts into the document.
+export function prepareTauri(runtime: ManagedDarling, prefix: string, profile: "deephud" | "tauri", executable: string) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(executable) || (profile === "deephud" && executable !== "deephud")) {
+    throw new Error("Unexpected Tauri executable name");
+  }
+  const directory = libraryDirectory(prefix);
+  const stage = mkdtempSync(join(directory, ".compat-"));
+  const name = "mac-runner-" + profile + ".dylib";
+  try {
+    compileGuest(runtime, stage, profile + ".m", name, ["-dylib", "-install_name", "@rpath/" + name], "11.0",
+      profile === "tauri" ? ['-DTAURI_EXECUTABLE="' + executable + '"'] : []);
+    renameSync(join(stage, name), join(directory, name));
+    return "/usr/local/lib/" + name;
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
   }
 }

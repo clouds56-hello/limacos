@@ -49,7 +49,7 @@ function nativePhase(plan: Plan, runner: string[], scratch: string, phase: Phase
 }
 
 function virtualPhases(plan: Plan, scratch: string, phases: Phase[], test?: WindowTest) {
-  const profile = test ? "window" : plan.compatibility;
+  const profile = plan.compatibility ?? (test ? "window" : undefined);
   assert.ok(profile && plan.file && plan.sha256);
   const program = { profile, file: plan.file, sha256: plan.sha256 } as const;
   const outputs = phases.flatMap(phase => names(phase, test).flatMap(name => [name + ".0", name + ".1"]));

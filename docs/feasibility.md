@@ -130,6 +130,16 @@ The [packager](../runner/app.ts) creates a fresh [application bundle](https://de
 
 The same signed bundle rendered the initial palette, two further palettes and the previous palette after a Back click in both [translated ARM64](../experiments/rust-app/evidence/arm64) and [native Intel](../experiments/rust-app/evidence/x86_64) tests. The [recipe](../recipes/color-notes.json) checks five RGB samples per page, a CPU-specific window title, and a clean exit from a mouse click. Screenshots differ in label and font metrics. This result covers one simple application layout. It does not verify macOS distribution policy, nested frameworks or physical device behavior.
 
+### Windowed Tauri build
+
+The [Signal Desk sample](../experiments/tauri-app) uses Tauri 2.12.2, Wry and Tao. The build takes a prepared local `frontendDist` from [Tauri's configuration](https://v2.tauri.app/reference/config/) and enables the custom protocol. Cargo runs offline after an initial fetch. The builder combines the project's and standard library's dependencies under the cache using both lockfile hashes. It selects Clang and LLVM's archiver for macOS objects while leaving Linux build scripts on the native compiler. This fixed the Objective-C exception helper build. The two builds in different output directories produced identical files.
+
+Tao's exclusive fullscreen code references [CGRestorePermanentDisplayConfiguration](https://developer.apple.com/documentation/coregraphics/cgrestorepermanentdisplayconfiguration%28%29?language=objc). The pinned CoreGraphics lacks that export and the corresponding SkyLight function is a stub. Only `--tauri` permits deferred resolution for this one import. Invoking it could terminate the app. No display-mode change is part of the test.
+
+The first window stayed black. Applying the [shared Tauri methods](../experiments/darling/tauri.h) restored drawing without DeepHUD's document script. The [recipe](../recipes/signal-desk.json) opts into this behavior for a matching bundle ID and version. The runner checks the ad hoc bundle, AppKit and WebKit imports and CPU, then builds a library restricted to the executable name. The ARM64 guest also uses the private WebKit copies described above.
+
+The app issues an initial [Rust command](https://v2.tauri.app/develop/calling-rust/) and renders a color only after the response. Clicks change Rust state from Standby to On air, then On hold, then back to Standby. On both [Intel](../experiments/tauri-app/evidence/x86_64) and [ARM64](../experiments/tauri-app/evidence/arm64), the test checked the title, dimensions, five RGB samples per state and exit status after Quit. The HTML and JavaScript are embedded in the signed executable. This sample has no external web content, plugins or additional resources.
+
 ## Later stages
 
 Keep execution, building, signing and distribution as distinct tests.
@@ -141,4 +151,4 @@ Keep execution, building, signing and distribution as distinct tests.
 | macOS release signing | [rcodesign](https://github.com/indygreg/apple-platform-rs/tree/main/apple-codesign) produced local ad hoc signatures. Developer ID identity, [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and macOS launch policy remain separate checks. No credentials or signing services were used here. |
 | iOS | A simulator image and a device executable can both be arm64 while targeting different runtimes. A physical development test needs an appropriate [App ID, certificate, registered device and provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/). [App Store Connect requirements](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a) are an additional constraint. The Linux desktop tests establish no iOS compatibility. |
 
-The next application-level questions are building a Tauri application locally and testing more plugin behavior.
+The next application-level questions are building a Flutter application locally and testing more plugin behavior.

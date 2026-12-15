@@ -22,7 +22,7 @@ export type Recipe = {
   bundleId?: string;
   version?: string;
   sha256?: string;
-  compatibility?: "deephud" | "butterfly";
+  compatibility?: "deephud" | "butterfly" | "tauri";
   window?: WindowTest;
   inputs?: Record<string, string>;
   checks?: Check[];
@@ -55,13 +55,14 @@ export function readRecipe(path: string): Recipe {
   if ("sha256" in recipe) assert.match(recipe.sha256 as string, /^[a-f0-9]{64}$/);
   if ("manual" in recipe) assert.ok(strings(recipe.manual) && recipe.manual.length, "Invalid manual checklist");
   if ("window" in recipe) {
-    assert.ok(recipe.bundleId && !("compatibility" in recipe) && !("checks" in recipe),
+    assert.ok(recipe.bundleId && (!("compatibility" in recipe) || recipe.compatibility === "tauri") && !("checks" in recipe),
       "A window recipe needs a bundle ID and its own window steps");
     windowTest(recipe.window);
   }
   if ("compatibility" in recipe) {
-    assert.ok((recipe.compatibility === "deephud" || recipe.compatibility === "butterfly") &&
-      recipe.id === recipe.compatibility && !("checks" in recipe),
+    assert.ok((recipe.compatibility === "tauri" && "window" in recipe) ||
+      ((recipe.compatibility === "deephud" || recipe.compatibility === "butterfly") &&
+        recipe.id === recipe.compatibility && !("checks" in recipe)),
       "Unknown compatibility profile or conflicting checks");
   }
   if ("inputs" in recipe) {

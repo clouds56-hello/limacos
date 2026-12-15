@@ -211,7 +211,8 @@ export function runArmGuest(
       writeFileSync(join(input, "case-" + index), Buffer.concat([header, Buffer.from(vector)]));
     }
 
-    copyFileSync(baseImage(runtime, guest.initrd, desktop === "deephud"), boot, constants.COPYFILE_FICLONE);
+    copyFileSync(baseImage(runtime, guest.initrd, desktop === "deephud" || desktop === "tauri"),
+      boot, constants.COPYFILE_FICLONE);
     chmodSync(boot, 0o600);
     if (graphics || desktop) addArmGraphics(scratch, guest.compiler, desktop);
     addArchive(boot, scratch, ["entry", graphics || desktop ? "usr" : libs, ...(desktop ? ["etc"] : [])]);

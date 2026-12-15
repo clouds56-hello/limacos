@@ -23,11 +23,15 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
       .map(file => join("runner", file));
     copyFileSync(join(root, "docs", "runtime.md"), join(staging, "README.md"));
     for (const relative of ["mac.ts", ...modules, "recipes", "experiments/darling/init.c", "experiments/darling/deephud.m",
+      "experiments/darling/tauri.h", "experiments/darling/tauri.m",
       "experiments/darling/metal.m", "experiments/darling/guest-vulkan.c", "experiments/darling/thread-check.c",
       "experiments/darling/flutter",
       "experiments/rust-cli/Cargo.toml", "experiments/rust-cli/Cargo.lock", "experiments/rust-cli/src",
       "experiments/rust-app/Cargo.toml", "experiments/rust-app/Cargo.lock", "experiments/rust-app/build.rs",
       "experiments/rust-app/resources", "experiments/rust-app/src",
+      "experiments/tauri-app/Cargo.toml", "experiments/tauri-app/Cargo.lock", "experiments/tauri-app/build.rs",
+      "experiments/tauri-app/tauri.conf.json", "experiments/tauri-app/src", "experiments/tauri-app/ui",
+      "experiments/tauri-app/icons",
       "experiments/macho/fixtures.sha256",
       "experiments/macho/inputs", "experiments/macho/aapt2-reference.json",
       "experiments/macho/checks.ts", "experiments/macho/inspect.ts"]) {

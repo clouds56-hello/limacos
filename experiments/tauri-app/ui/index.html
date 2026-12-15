@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Signal Desk</title>
+  <link rel="stylesheet" href="desk.css">
+  <script defer src="desk.js"></script>
+</head>
+<body>
+  <header>
+    <div class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+    <h1>Signal Desk</h1>
+    <button id="quit">Quit</button>
+  </header>
+  <main>
+    <section aria-live="polite">
+      <p><span></span> STUDIO 01</p>
+      <h2 id="status">Connecting</h2>
+      <div id="wave" aria-hidden="true"></div>
+    </section>
+    <footer>
+      <button id="next" disabled>Next cue</button>
+      <button id="reset" disabled>Reset</button>
+      <small>Tauri &nbsp; / &nbsp; macOS</small>
+    </footer>
+  </main>
+</body>
+</html>

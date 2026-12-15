@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also [built, signed and tested a universal Rust app](#build-sign-and-test-a-rust-application) on Linux. Physical ARM64 hardware remains untested.
+**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested two universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application) and [Tauri](#build-a-windowed-tauri-application). Physical ARM64 hardware remains untested.
 
 [Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](experiments/macho/README.md) · [Test recipes](recipes)
 
@@ -166,6 +166,29 @@ The [window recipe](recipes/color-notes.json) checks the CPU in the window title
 `--bundle-id` packages a single Cargo executable and optional plain resources in a new `.app`. Use simple ASCII names. The resource tree can contain subdirectories, with no symlinks, executable files, localized bundles or nested code. Without `--output`, the destination is `dist/<binary>.app`. The runner signs its own temporary build with [rcodesign 0.29.0](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0), checks the result and only then publishes the directory. Offline setup uses `setup signing --from ./archives` with the [pinned host archive](runner/signing.ts).
 
 **This is ad hoc development signing.** The [local checks](runner/app.ts) cover the binary pages, bundle identifier, Info.plist, requirements, resource manifest and every resource file for this exact layout. The reported SHA-256 identifies the executable. Anyone who can replace the app can regenerate those hashes. No signing key, trusted publisher, timestamp, notarization or Apple launch-policy check is involved.
+
+## Build a windowed Tauri application
+
+[Signal Desk](experiments/tauri-app) is a Tauri 2 app with a local webview and Rust command handlers. Every cue change crosses the JavaScript-to-Rust bridge. After the Rust and desktop prerequisites above, install `llvm-ar` and fetch the locked crates once. Compilation and tests then work offline.
+
+```sh
+bun mac.ts setup desktop --arch both --vm
+bun mac.ts setup signing
+cargo +nightly fetch --locked --manifest-path experiments/tauri-app/Cargo.toml
+bun mac.ts build experiments/tauri-app --tauri --arch both --output "./dist/Signal Desk.app"
+bun mac.ts verify-signature "./dist/Signal Desk.app"
+bun mac.ts test "./dist/Signal Desk.app" --arch both --vm \
+  --recipe recipes/signal-desk.json --artifacts ./results
+bun mac.ts run "./dist/Signal Desk.app" --recipe recipes/signal-desk.json
+```
+
+| ARM64 after Go live | Intel after Hold |
+| --- | --- |
+| ![The ARM64 webview shows On air](experiments/tauri-app/evidence/arm64/live.png) | ![The Intel webview shows On hold](experiments/tauri-app/evidence/x86_64/hold.png) |
+
+Point `--tauri` at the Rust package containing `Cargo.toml` and `tauri.conf.json`. Prepare the local `build.frontendDist` directory with an `index.html` first. The builder reads the identifier, enables Tauri's custom protocol and uses the same ad hoc bundle checks as Color Notes. The first build needs room for the dependency sources and both CPU builds. The local cache for this sample used about 1.4 GiB.
+
+Keep `--recipe` on both `test` and `run`. The [recipe](recipes/signal-desk.json) selects a [shared Tauri adapter](experiments/darling/tauri.h) for the verified executable. Without it the test window stayed black. No JavaScript or CSS is injected by this profile. **Exclusive fullscreen is unsupported.** The linker defers one missing display-restoration import used by Tao on exit from exclusive fullscreen. This path covers windowed apps with local content. Plugins, sidecars, nested frameworks, a frontend build pipeline and the Tauri distribution bundler are outside this example.
 
 ## Test a released Tauri application
 

@@ -1,0 +1,20 @@
+{
+  "productName": "Signal Desk",
+  "version": "0.1.0",
+  "identifier": "org.example.signal-desk",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "title": "Signal Desk",
+      "width": 520,
+      "height": 340,
+      "resizable": false,
+      "center": true
+    }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self'; style-src 'self'; script-src 'self'"
+    }
+  },
+  "bundle": { "active": false, "macOS": { "minimumSystemVersion": "11.0" } }
+}

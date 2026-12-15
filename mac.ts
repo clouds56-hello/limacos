@@ -37,6 +37,7 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts build <Cargo project> [--bin name] [--arch both] [--output file]
   bun mac.ts build <Cargo project> --bundle-id <id> [--resources dir] [--output name.app] [--arch both]
+  bun mac.ts build <Tauri project> --tauri [--output name.app] [--arch both]
   bun mac.ts verify-signature <file|bundle.app> [--json]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
@@ -54,6 +55,7 @@ Options
   --bin       select a Rust binary target for build
   --output    destination file or new app directory for build
   --bundle-id build and ad hoc sign a macOS application with this identifier
+  --tauri     build a windowed Tauri app with its local frontend and tauri.conf.json
   --resources copy plain files into the signed application's Resources directory
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
@@ -118,7 +120,7 @@ export async function main(argv: string[]): Promise<number> {
       prefix: { type: "string" }, artifacts: { type: "string" },
       from: { type: "string" }, vm: { type: "boolean" },
       bin: { type: "string" }, output: { type: "string" },
-      "bundle-id": { type: "string" }, resources: { type: "string" },
+      "bundle-id": { type: "string" }, resources: { type: "string" }, tauri: { type: "boolean" },
       "cli-only": { type: "boolean" },
     },
   });
@@ -128,8 +130,8 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error("Only run accepts extra guest arguments after --");
   }
   if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
-  if (mode !== "build" && [values.bin, values.output, values["bundle-id"], values.resources].some(v => v !== undefined)) {
-    throw new Error("--output, --bin, --bundle-id and --resources are for build");
+  if (mode !== "build" && [values.bin, values.output, values["bundle-id"], values.resources, values.tauri].some(v => v !== undefined)) {
+    throw new Error("--output, --bin, --bundle-id, --tauri and --resources are for build");
   }
   if (mode === "build" || mode === "verify-signature") {
     if (!input || values.from !== undefined || values.vm || values.prefix || values.recipe || values.runtime ||
@@ -137,11 +139,12 @@ export async function main(argv: string[]): Promise<number> {
       throw new Error("Expected " + mode + (mode === "build" ? " <Cargo project> [--arch both]" : " <file>"));
     }
     const identifier = values["bundle-id"];
-    if (values.resources !== undefined && (!identifier || !values.resources)) {
-      throw new Error("--resources needs a directory and --bundle-id");
+    if (values.resources !== undefined && ((!identifier && !values.tauri) || !values.resources)) {
+      throw new Error("--resources needs a directory and --bundle-id or --tauri");
     }
     const report = forDisplay(mode === "build" ? buildRust(input, chooseArch(values.arch ?? "both", [...architectures]),
-      values.bin, values.output, identifier !== undefined ? { identifier, resources: values.resources } : undefined)
+      values.bin, values.output, identifier !== undefined || values.tauri
+        ? { identifier, resources: values.resources, tauri: values.tauri } : undefined)
       : lstatSync(input).isDirectory() ? verifyBundle(input) : verifyFile(input));
     if (values.json) print(report);
     else {
@@ -285,6 +288,7 @@ export async function main(argv: string[]): Promise<number> {
   const selected = jobs[0].plan;
   if (selected.missing.length) throw new Error(selected.missing.join("\n"));
   if (selected.compatibility === "deephud") console.error("DeepHUD compatibility enabled. Audio playback is unavailable.");
+  if (selected.compatibility === "tauri") console.error("Tauri compatibility enabled. Exclusive fullscreen is unsupported.");
   if (selected.compatibility === "butterfly") console.error("Butterfly uses Skia on software Vulkan. MPS image scaling is unavailable.");
   for (const step of selected.manual ?? []) console.error("[ ] " + diagnostic(step));
   const runner = selected.runtime === "probe"

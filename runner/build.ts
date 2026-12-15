@@ -1,12 +1,12 @@
 import {
   chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync,
-  renameSync, rmSync, statSync, symlinkSync,
+  readFileSync, renameSync, rmSync, statSync, symlinkSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createBundle, metadata, type AppInfo } from "./app";
 import { installation, verifyDarling } from "./darling";
-import { runnerHome } from "./download";
+import { fileHash, runnerHome } from "./download";
 import { hostArch, type Arch } from "./platform";
 import { capture } from "./process";
 import { sha256 } from "./runtime";
@@ -17,7 +17,7 @@ type Package = {
   manifest_path: string;
   version: string;
   targets: { kind: string[]; name: string }[];
-  dependencies: unknown[];
+  dependencies: { name: string }[];
 };
 
 function command(cmd: string[], cwd: string, env: NodeJS.ProcessEnv) {
@@ -28,17 +28,29 @@ function command(cmd: string[], cwd: string, env: NodeJS.ProcessEnv) {
 
 // rust-src includes the standard library's dependency sources. If a project
 // has other offline dependencies, combine them without changing Cargo config.
-function buildStdArgs(library: string, dependencies: boolean, cwd: string, scratch: string, env: NodeJS.ProcessEnv) {
+function buildStdArgs(library: string, dependencies: boolean, workspace: string, cache: string, env: NodeJS.ProcessEnv) {
   let vendor = join(library, "vendor");
   const flags = ["-Zbuild-std=std,panic_abort"];
   if (!existsSync(vendor)) return flags;
   if (dependencies) {
-    const combined = join(scratch, "vendor");
-    mkdirSync(combined);
-    command(["cargo", "+nightly", "vendor", "--offline", "--versioned-dirs", combined], cwd, env);
-    for (const name of readdirSync(vendor)) {
-      const dest = join(combined, name);
-      if (!existsSync(dest)) symlinkSync(join(vendor, name), dest);
+    // Resolve the lockfile offline before choosing a stable source directory.
+    // A temporary vendor path can escape into panic locations in the binary.
+    command(["cargo", "+nightly", "tree", "--offline", "--depth", "0"], workspace, env);
+    const key = sha256(fileHash(join(workspace, "Cargo.lock")) + fileHash(join(library, "Cargo.lock")));
+    const combined = join(cache, "sources-" + key.slice(0, 20));
+    if (!existsSync(combined)) {
+      const stage = mkdtempSync(join(cache, ".sources-"));
+      try {
+        command(["cargo", "+nightly", "vendor", "--locked", "--offline", "--versioned-dirs", stage], workspace, env);
+        for (const name of readdirSync(vendor)) {
+          const dest = join(stage, name);
+          if (!existsSync(dest)) symlinkSync(join(vendor, name), dest);
+        }
+        try { renameSync(stage, combined); }
+        catch (e) { if (!existsSync(combined)) throw e; }
+      } finally {
+        rmSync(stage, { recursive: true, force: true });
+      }
     }
     vendor = combined;
   }
@@ -46,25 +58,53 @@ function buildStdArgs(library: string, dependencies: boolean, cwd: string, scrat
     "--config", "source.runner-vendor.directory=" + JSON.stringify(vendor)];
 }
 
-function crossFlags(system: string, paths: [string, string][]) {
+function crossFlags(system: string, paths: [string, string][], tauri: boolean) {
   // Use LLD directly. Each path is a distinct argument even with spaces.
   const flags = [
     "-Zunstable-options", "-Clinker=ld64.lld", "-Clinker-flavor=darwin-lld",
     "-Clink-arg=-syslibroot", "-Clink-arg=" + system, "-Clink-arg=-no_fixup_chains",
     "-Clink-arg=-adhoc_codesign", "-Cpanic=abort", "-Cstrip=symbols",
+    // Tao references this on return from exclusive fullscreen. The pinned
+    // Darling lacks it. Leave just this one import for lazy binding.
+    ...(tauri ? ["-Clink-arg=-U", "-Clink-arg=_CGRestorePermanentDisplayConfiguration"] : []),
     ...paths.map(([path, label]) => "--remap-path-prefix=" + path + "=" + label),
   ];
   return flags.join("\x1f");
 }
 
-type AppOptions = { identifier: string; resources?: string };
+// cc-rs builds both native helpers and target objects. Restrict the LLVM
+// defaults to the macOS target. Preserve explicit cross-toolchain settings.
+export function targetTools(target: string, env: NodeJS.ProcessEnv) {
+  const tools: NodeJS.ProcessEnv = {};
+  for (const [key, value] of [["CC", "clang"], ["CXX", "clang++"], ["AR", "llvm-ar"]]) {
+    const suffix = key + "_" + target.replaceAll("-", "_");
+    if (!env[key + "_" + target] && !env[suffix] && !env["TARGET_" + key]) tools[suffix] = value;
+  }
+  return tools;
+}
+
+type AppOptions = { identifier?: string; resources?: string; tauri?: boolean };
+
+export function tauriId(dir: string, expected?: string) {
+  const config = JSON.parse(readFileSync(join(dir, "tauri.conf.json"), "utf8"));
+  if (typeof config.identifier !== "string" || !config.identifier ||
+      (expected !== undefined && config.identifier !== expected)) {
+    throw new Error("Expected a matching identifier in tauri.conf.json");
+  }
+  if (typeof config.build?.frontendDist !== "string" ||
+      !existsSync(join(dir, config.build.frontendDist, "index.html"))) {
+    throw new Error("Prepare the local frontendDist with an index.html before using --tauri");
+  }
+  return config.identifier as string;
+}
 
 export function buildRust(project: string, archs: Arch[], bin?: string, output?: string, app?: AppOptions) {
   const input = realpathSync(project);
   const manifest = statSync(input).isDirectory() ? join(input, "Cargo.toml") : input;
   if (!existsSync(manifest) || basename(manifest) !== "Cargo.toml") throw new Error("Expected a Cargo project or Cargo.toml");
   const cwd = dirname(manifest);
-  const tools = ["cargo", "rustc", "ld64.lld", ...(archs.length > 1 ? ["llvm-lipo"] : [])];
+  const tools = ["cargo", "rustc", "ld64.lld", ...(archs.length > 1 ? ["llvm-lipo"] : []),
+    ...(app?.tauri ? ["clang", "llvm-ar"] : [])];
   const missing = tools.filter(tool => !Bun.which(tool));
   if (missing.length) throw new Error("Rust build needs " + missing.join(", "));
   // The Linux executables differ, but both archives use the same universal
@@ -89,7 +129,11 @@ export function buildRust(project: string, archs: Arch[], bin?: string, output?:
   if (app) {
     if (!destination.endsWith(".app")) throw new Error("Use --output with a new .app directory");
     if (lstatSync(destination, { throwIfNoEntry: false })) throw new Error("Choose a new .app destination");
-    info = { name: basename(destination, ".app"), identifier: app.identifier, executable: name,
+    if (app.tauri && !current.some(p => p.dependencies.some(d => d.name === "tauri"))) {
+      throw new Error("Use --tauri with a Cargo package that depends on tauri");
+    }
+    const identifier = app.tauri ? tauriId(cwd, app.identifier) : app.identifier ?? "";
+    info = { name: basename(destination, ".app"), identifier, executable: name,
       version: bins[0].version.split(/[-+]/)[0] };
     metadata(info);
     verifiedSigner(hostArch());
@@ -105,7 +149,7 @@ export function buildRust(project: string, archs: Arch[], bin?: string, output?:
   mkdirSync(dirname(destination), { recursive: true });
   const scratch = mkdtempSync(join(dirname(destination), ".rust-build-"));
   try {
-    const std = buildStdArgs(library, data.packages.some(p => p.dependencies.length > 0), cwd, scratch, env);
+    const std = buildStdArgs(library, data.packages.some(p => p.dependencies.length > 0), data.workspace_root, cache, env);
     const files: string[] = [];
     const signatures = new Map<Arch, string>();
     for (const arch of archs) {
@@ -113,10 +157,11 @@ export function buildRust(project: string, archs: Arch[], bin?: string, output?:
       const flags = crossFlags(runtime.system, [
         [homedir(), "user"], [sysroot, "rust"], [process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "cargo"],
         [data.workspace_root, "workspace"], [cwd, "project"], [cache, "build"],
-      ]);
+      ], !!app?.tauri);
       const output = command(["cargo", "+nightly", "build", "--offline", "--release", "--target", target,
-        "--bin", name, "--message-format=json-render-diagnostics", ...std], cwd, {
-        ...env, CARGO_TARGET_DIR: cache, CARGO_ENCODED_RUSTFLAGS: flags,
+        "--bin", name, "--message-format=json-render-diagnostics", ...std,
+        ...(app?.tauri ? ["--features", "tauri/custom-protocol"] : [])], cwd, {
+        ...env, ...targetTools(target, env), CARGO_TARGET_DIR: cache, CARGO_ENCODED_RUSTFLAGS: flags,
         SDKROOT: runtime.system, MACOSX_DEPLOYMENT_TARGET: "11.0",
       });
       const file = output.trim().split("\n").map(line => JSON.parse(line))

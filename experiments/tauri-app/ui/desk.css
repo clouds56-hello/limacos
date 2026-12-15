@@ -1,0 +1,57 @@
+:root {
+  font-family: -apple-system, "Helvetica Neue", sans-serif;
+  color: #172d33;
+  background: #f6f4ed;
+  --cue: #adafad;
+  --levels: #bec9c6;
+}
+body[data-mode="standby"] { --cue: #61d6b4; --levels: #338d7b; }
+body[data-mode="live"] { --cue: #ff7960; --levels: #d04c40; }
+body[data-mode="hold"] { --cue: #ffd27c; --levels: #be813c; }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 0 26px; user-select: none; -webkit-user-select: none; }
+header, footer, .mark, #wave { display: flex; align-items: center; }
+header { height: 76px; }
+.mark { width: 32px; height: 32px; background: #172d33; border-radius: 9px; justify-content: center; }
+.mark i { width: 2px; height: 6px; margin: 0 1px; background: var(--cue); border-radius: 2px; }
+.mark i:nth-child(even) { height: 12px; }
+.mark i:nth-child(3) { height: 18px; }
+h1 { font-size: 20px; letter-spacing: -0.6px; margin: 0 0 0 12px; }
+button {
+  border: 1px solid #bfc8c4;
+  padding: 0;
+  background: #fff;
+  color: inherit;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+button:focus-visible { outline: 2px solid #398470; outline-offset: 3px; }
+#quit { margin-left: auto; width: 68px; height: 32px; background: transparent; }
+section {
+  background: #172d33;
+  border-radius: 18px;
+  color: #fff;
+  height: 170px;
+  padding: 29px 26px;
+  position: relative;
+}
+p { color: var(--cue); font-size: 12px; font-weight: 700; letter-spacing: 2px; margin: 0; }
+p span { display: inline-block; width: 10px; height: 10px; border-radius: 5px; background: var(--cue); margin-right: 6px; }
+h2 { margin: 12px 0 0 -2px; font-size: 46px; letter-spacing: -2px; }
+#wave { height: 110px; position: absolute; top: 30px; right: 26px; }
+#wave i { background: var(--cue); height: 32px; width: 4px; margin: 0 2px; border-radius: 3px; }
+#wave i:nth-child(3n) { height: 58px; }
+#wave i:nth-child(4n) { height: 76px; }
+#wave i:nth-child(7n) { height: 94px; }
+#wave i:nth-child(5n+1) { height: 20px; background: var(--levels); }
+#wave i:nth-child(8n+1) { height: 44px; }
+#wave i:last-child { height: 14px; }
+footer { height: 94px; }
+footer button { width: 96px; height: 44px; }
+#next { width: 142px; background: var(--cue); border: none; margin-right: 12px; }
+button:active { opacity: 0.8; }
+button:disabled { cursor: wait; }
+small { margin-left: auto; color: #596c70; font-size: 13px; }

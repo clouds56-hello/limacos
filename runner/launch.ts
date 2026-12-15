@@ -2,13 +2,12 @@ import {
   closeSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { installation, verifyDarling, type ManagedDarling } from "./darling";
-import { compileGuest } from "./compat";
+import { compileGuest, prepareTauri } from "./compat";
 import { softwareMetal } from "./graphics";
 import { verifyButterfly } from "./butterfly";
 import { withFlutter } from "./flutter";
-import { prepareDeepHud } from "./deephud";
 import { isRipgrep } from "./ripgrep";
 import { armGuest, runArmGuest } from "./arm-guest";
 import { packagedAapt, sha256 } from "./probe";
@@ -82,8 +81,8 @@ function withDarling<T>(plan: Plan, runner: string[], fn: (env: NodeJS.ProcessEn
     }
     let completed = false;
     try {
-      const launchEnv = plan.compatibility === "deephud"
-        ? { ...env, DYLD_INSERT_LIBRARIES: prepareDeepHud(runtime, prefix) } : env;
+      const launchEnv = plan.compatibility === "deephud" || plan.compatibility === "tauri"
+        ? { ...env, DYLD_INSERT_LIBRARIES: prepareTauri(runtime, prefix, plan.compatibility, basename(plan.file!)) } : env;
       const result = fn(launchEnv, runtime);
       completed = true;
       return result;

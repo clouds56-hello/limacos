@@ -3,10 +3,8 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "../experiments/macho/inspect";
-import { type ManagedDarling } from "./darling";
 import { obtain, runnerHome, type Asset } from "./download";
 import { capture } from "./process";
-import { compileGuest, libraryDirectory } from "./compat";
 import type { Arch } from "./platform";
 
 const release = "1.0.0";
@@ -64,19 +62,4 @@ export async function setupDeepHud(archs: Arch[], from?: string) {
     apps.push({ name: "DeepHUD", system: "macos", arch, reused, release, bundleId, sha256: pin.executable });
   }
   return apps;
-}
-
-// Only the managed prefix receives this library. Never install into a
-// symlinked host directory, the shared runtime or the application itself.
-export function prepareDeepHud(runtime: ManagedDarling, prefix: string) {
-  const directory = libraryDirectory(prefix);
-  const stage = mkdtempSync(join(directory, ".compat-"));
-  const name = "mac-runner-deephud.dylib";
-  try {
-    compileGuest(runtime, stage, "deephud.m", name, ["-dylib", "-install_name", "@rpath/" + name], "11.0");
-    renameSync(join(stage, name), join(directory, name));
-    return "/usr/local/lib/" + name;
-  } finally {
-    rmSync(stage, { recursive: true, force: true });
-  }
 }

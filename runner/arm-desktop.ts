@@ -4,8 +4,7 @@ import { verifyBundle } from "./app";
 import type { Desktop } from "./arm-graphics";
 import type { ManagedDarling } from "./darling";
 import { verifyButterfly } from "./butterfly";
-import { compileGuest } from "./compat";
-import { prepareDeepHud } from "./deephud";
+import { compileGuest, prepareTauri } from "./compat";
 import { verifyHash } from "./download";
 import { withFlutter } from "./flutter";
 
@@ -16,9 +15,10 @@ export type DesktopProgram = { profile: Desktop; file: string; sha256: string };
 // Neither a native display socket nor the host application's path is forwarded.
 export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input: string, scratch: string) {
   const base = dirname(dirname(dirname(app.file)));
-  const bundle = app.profile === "window" ? basename(base) : app.profile === "deephud" ? "DeepHUD.app" : "butterfly.app";
+  const built = app.profile === "window" || app.profile === "tauri";
+  const bundle = built ? basename(base) : app.profile === "deephud" ? "DeepHUD.app" : "butterfly.app";
   const executable = relative(base, app.file);
-  const name = app.profile === "window" ? verifyBundle(base).executable : app.profile;
+  const name = built ? verifyBundle(base).executable : app.profile;
   if (executable !== "Contents/MacOS/" + name) throw new Error("Unexpected desktop executable");
   const dir = join(input, bundle);
   cpSync(base, dir, { recursive: true, verbatimSymlinks: true });
@@ -28,10 +28,8 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
   for (const name of ["desktop-worker.ts", "process.ts", "runtime.ts", "frame.ts", "canvas.ts", "timer.ts", "window.ts"]) {
     copyFileSync(join(import.meta.dir, name), join(worker, name));
   }
-  if (app.profile === "window") {
-    verifyBundle(dir);
-    return ["darling", "exec", join("/input", bundle, executable)];
-  }
+  if (built) verifyBundle(dir);
+  if (app.profile === "window") return ["darling", "exec", join("/input", bundle, executable)];
   const prefix = join(scratch, "build");
   mkdirSync(prefix);
   const finish = (settings: string[]) => {
@@ -46,5 +44,5 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
   }
   compileGuest(runtime, scratch, "thread-check.c", "input/thread-check",
     [join(runtime.system, "usr/lib/system/libsystem_kernel.dylib")]);
-  return finish(["DYLD_INSERT_LIBRARIES=" + prepareDeepHud(runtime, prefix)]);
+  return finish(["DYLD_INSERT_LIBRARIES=" + prepareTauri(runtime, prefix, app.profile, name)]);
 }
