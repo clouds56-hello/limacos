@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** The original ARM64 and Intel builds of [AAPT2](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/tools/aapt2/) produced six resource files and one ZIP identical to the Linux reference under both the Rust probe and Darling. A controlled Objective-C counter passed on both CPUs. The released Intel macOS build of [DeepHUD](https://github.com/hktjayaranga/deephud/releases/tag/v1.0.0), a Tauri application, passed a two-launch desktop test with an app-specific compatibility library. Physical ARM64 hardware and the ARM64 GUI remain untested.
+**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. Intel macOS releases of [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries. Physical ARM64 hardware and the ARM64 GUI remain untested.
 
 [Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](experiments/macho/README.md) · [Test recipes](recipes)
 
@@ -165,6 +165,25 @@ This builds a [macOS Objective-C program](experiments/darling/metal.m) with Clan
 The pinned [Darling Metal](https://github.com/darlinghq/darling-metal) build uses [Indium](https://github.com/darlinghq/indium) and expects the LLVM 21 shared library. The runner selects Mesa's CPU Vulkan driver explicitly. This test needs no display or physical GPU. The hardware driver here completed the copy and then exited with status 138. Hardware acceleration remains unverified.
 
 Setup needs `bsdtar` and extracts a [pinned set of libraries](runner/graphics.ts) from Ubuntu 26.04 packages into private storage. It runs no package scripts. Use a recent glibc Linux desktop with compatible libstdc++, libxml2.so.16, libffi, libbsd, libtinfo, libdrm, libdisplay-info.so.3, XCB and Wayland client libraries. When available, `ldd` checks for missing dependencies at launch. Allow roughly 50 MB in downloads and 160 MB unpacked per CPU, in addition to Darling. Use `--arch both` at setup to stage both sets. Execution currently needs a matching Linux CPU.
+
+## Test a released Flutter application
+
+```sh
+bun mac.ts setup butterfly
+bun mac.ts plan butterfly
+bun mac.ts test butterfly --artifacts ./results
+bun mac.ts run butterfly
+```
+
+Setup installs the [Butterfly 2.6.4 macOS release](https://github.com/LinwoodDev/Butterfly/releases/tag/v2.6.4), Darling and the private software Vulkan libraries. It checks the universal bundle's executable and eight embedded frameworks. For offline setup supply `linwood-butterfly-macos.zip`, the [graphics packages](runner/graphics.ts) and the Darling archives using `--from`. Use the Metal prerequisites above, the inspection tools and the same desktop test tools as DeepHUD, except `busctl`.
+
+| Templates | Pen selected | Mouse stroke | Undo |
+| --- | --- | --- | --- |
+| ![Quickstart screen](experiments/darling/evidence/butterfly/templates.png) | ![Plain canvas](experiments/darling/evidence/butterfly/canvas.png) | ![A check mark on the canvas](experiments/darling/evidence/butterfly/stroke.png) | ![Canvas after Undo](experiments/darling/evidence/butterfly/undo.png) |
+
+The test starts with an empty profile and a private display. It checks the rendered template choices, clicks Plain, selects the pen, draws with mouse events, locates ink along both arms of the check mark and verifies that Undo clears it. It closes the test document, discards any pending changes in this disposable profile and requires exit status 0. Interactive `run` uses a persistent prefix and leaves document handling to the user.
+
+The [compatibility library](experiments/darling/flutter) selects Flutter's Skia Metal renderer, adapts generated shaders and supplies release-specific fixes for Dart and AppKit. The original application and shared Darling files remain unchanged. The test covers the Intel slice. Impeller, MPS image scaling, hardware acceleration, file interoperability and general plugin compatibility remain outside this result. See the [experiment notes](docs/feasibility.md#flutter-desktop-experiment).
 
 ## Bring an application
 

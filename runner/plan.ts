@@ -6,7 +6,9 @@ import { architectures, type Arch, type Health } from "./platform";
 import { macAaptHash, probeInputs } from "./probe";
 import { runnerHome } from "./download";
 import { graphicsHome } from "./graphics";
-import { deepHudRequirements, isDeepHud } from "./deephud";
+import { desktopRequirements } from "./compat";
+import { isDeepHud } from "./deephud";
+import { isButterfly } from "./butterfly";
 import { isRipgrep, ripgrepPath } from "./ripgrep";
 import type { Recipe } from "./recipe";
 import type { Suite } from "../experiments/macho/checks";
@@ -60,7 +62,8 @@ export function plan(
   const selected = info?.main.slices.find(s => s.arch === arch);
   const bundleId = info && "bundleId" in info ? info.bundleId : undefined;
   const version = info && "version" in info ? info.version : undefined;
-  const deepHud = recipe?.compatibility === "deephud" && isDeepHud(info, arch);
+  const profile = recipe?.compatibility;
+  const matchesProfile = profile === "deephud" ? isDeepHud(info, arch) : profile === "butterfly" && isButterfly(info, arch);
   if (target.metal) {
     if (recipe) missing.push("The Metal test has its own checks");
     if (runtime !== "darling" || !health.managed || !existsSync(graphicsHome(arch))) {
@@ -73,12 +76,18 @@ export function plan(
   if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
     missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
   }
-  if (recipe?.compatibility === "deephud") {
-    if (!deepHud) missing.push("DeepHUD compatibility requires the pinned 1.0.0 macOS executable and bundle");
-    if (runtime !== "darling") missing.push("DeepHUD requires Darling");
-    if (mode === "test" && options.prefix) missing.push("The DeepHUD desktop test always uses a fresh prefix");
-    if (arch === health.host) missing.push(...deepHudRequirements(health.managed, mode === "test"));
-    notes.push("DeepHUD compatibility enabled. Audio playback is unavailable");
+  if (profile) {
+    if (profile === "deephud") {
+      if (!matchesProfile) missing.push("DeepHUD compatibility requires the pinned 1.0.0 macOS executable and bundle");
+      notes.push("DeepHUD compatibility enabled. Audio playback is unavailable");
+    } else {
+      if (!matchesProfile) missing.push("Butterfly compatibility requires the pinned 2.6.4 executable and frameworks");
+      if (!existsSync(graphicsHome(arch))) missing.push("Missing software Vulkan. Run bun mac.ts setup butterfly");
+      notes.push("Butterfly compatibility uses Skia on software Vulkan. MPS image scaling is unavailable");
+    }
+    if (runtime !== "darling") missing.push("Desktop compatibility requires Darling");
+    if (mode === "test" && options.prefix) missing.push("The desktop test always uses a fresh prefix");
+    if (arch === health.host) missing.push(...desktopRequirements(profile, health.managed, mode === "test"));
     if (mode === "test") notes.push("Uses a disposable prefix, virtual X display and private D-Bus session");
   }
   if (!target.archs.includes(arch)) missing.push("No " + arch + " slice in " + target.name);
@@ -98,7 +107,7 @@ export function plan(
   if (recipe?.bundleId && recipe.bundleId !== bundleId) missing.push("Expected bundle " + recipe.bundleId);
   if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
   if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
-  if (mode === "test" && recipe && !recipe.checks && !deepHud) missing.push("Manual recipe. Use run and follow the checklist");
+  if (mode === "test" && recipe && !recipe.checks && !matchesProfile) missing.push("Manual recipe. Use run and follow the checklist");
   if (mode === "test" && !recipe && !ripgrep && !target.metal && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }
@@ -145,7 +154,7 @@ export function plan(
     const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? (target.metal ? "metal" : "app");
     const base = managed ? join(runnerHome(), "prefixes", managed.build) : join(state, "mac-runner", "prefixes");
     prefix = resolve(options.prefix ?? join(base, key, arch));
-    if (deepHud && mode === "test") prefix = undefined;
+    if (profile && mode === "test") prefix = undefined;
     if (managed) notes.push("Managed Darling " + managed.build + ", unprivileged mode");
     notes.push("Darling selects the slice for a direct launch on this host");
     if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");

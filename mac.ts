@@ -7,6 +7,7 @@ import { architectures, chooseArch, doctor, hostArch, type Health } from "./runn
 import { prepare } from "./runner/prepare";
 import { setupDarling } from "./runner/darling";
 import { setupGraphics } from "./runner/graphics";
+import { butterflyPath, isButterfly, setupButterfly } from "./runner/butterfly";
 import { setupArmGuest } from "./runner/arm-guest";
 import { buildRust } from "./runner/build";
 import { verifyFile } from "./runner/signature";
@@ -25,6 +26,7 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup metal [--arch native|both] [--from directory] [--json]
+  bun mac.ts setup butterfly [--arch native|both] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
@@ -36,7 +38,7 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts test [target] [options] [--artifacts directory]
 
 Targets
-  aapt2, counter, metal, ripgrep, deephud, a local Mach-O executable or a macOS .app directory
+  aapt2, counter, metal, ripgrep, deephud, butterfly, a local Mach-O executable or a macOS .app directory
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
@@ -138,16 +140,18 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (mode === "setup") {
-    if (!["darling", "metal", "deephud", "ripgrep"].includes(input) || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
-      throw new Error("Expected setup darling, metal, ripgrep or deephud");
+    if (!["darling", "metal", "deephud", "butterfly", "ripgrep"].includes(input) ||
+        values.recipe || values.prefix || values.runtime || values["cli-only"]) {
+      throw new Error("Expected setup darling, metal, ripgrep, deephud or butterfly");
     }
-    if (["deephud", "metal"].includes(input) && values.vm) throw new Error("--vm supports CLI apps only");
+    if (["deephud", "metal", "butterfly"].includes(input) && values.vm) throw new Error("--vm supports CLI apps only");
     const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
     if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
     const result = forDisplay({
       ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
-      graphics: input === "metal" ? archs.map(arch => setupGraphics(arch, values.from)) : undefined,
+      graphics: ["metal", "butterfly"].includes(input) ? archs.map(arch => setupGraphics(arch, values.from)) : undefined,
       apps: input === "deephud" ? await setupDeepHud(archs, values.from)
+        : input === "butterfly" ? await setupButterfly(archs, values.from)
         : input === "ripgrep" ? setupRipgrep(hostArch(), archs, values.from) : undefined,
     });
     if (values.json) print(result);
@@ -200,7 +204,7 @@ export async function main(argv: string[]): Promise<number> {
   const group = mode === "test" && (name === "all" || name === "cli");
   if (group && values.recipe) throw new Error("A recipe needs one test target");
   const recipe = values.recipe ? readRecipe(values.recipe)
-    : name === "deephud" ? readRecipe(join(root, "recipes/deephud.json")) : undefined;
+    : ["deephud", "butterfly"].includes(name) ? readRecipe(join(root, "recipes", name + ".json")) : undefined;
   const health = doctor();
   if (values.vm && (runtime !== "darling" || health.host !== "x86_64" ||
       (values.arch && !["arm64", "both"].includes(values.arch)))) {
@@ -210,12 +214,15 @@ export async function main(argv: string[]): Promise<number> {
   const suites = group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
   const jobs: Job[] = [];
   for (const suite of suites) {
-    if (suite === "deephud" || suite === "ripgrep") {
+    if (suite === "deephud" || suite === "ripgrep" || suite === "butterfly") {
       for (const arch of chooseArch(requested ?? "native", [...architectures], health.host)) {
-        const path = suite === "deephud" ? deepHudPath(arch) : ripgrepPath("macos", arch);
+        const path = suite === "deephud" ? deepHudPath(arch) :
+          suite === "butterfly" ? butterflyPath() : ripgrepPath("macos", arch);
         if (!existsSync(path)) throw new Error("Run bun mac.ts setup " + suite + " --arch " + arch);
         const target = await resolveTarget(path);
-        if (suite === "deephud" ? !isDeepHud(target.inventory, arch) : !isRipgrep(target.sha256, arch)) {
+        const valid = suite === "deephud" ? isDeepHud(target.inventory, arch) :
+          suite === "butterfly" ? isButterfly(target.inventory, arch) : isRipgrep(target.sha256, arch);
+        if (!valid) {
           throw new Error("Unexpected installed " + suite + " executable for " + arch);
         }
         const selected = plan(target, arch, health, mode, { runtime, recipe, prefix: values.prefix, vm: values.vm });
@@ -249,7 +256,8 @@ export async function main(argv: string[]): Promise<number> {
   if (jobs.length !== 1) throw new Error("run needs one architecture. Use test for a matrix");
   const selected = jobs[0].plan;
   if (selected.missing.length) throw new Error(selected.missing.join("\n"));
-  if (selected.compatibility) console.error("DeepHUD compatibility enabled. Audio playback is unavailable.");
+  if (selected.compatibility === "deephud") console.error("DeepHUD compatibility enabled. Audio playback is unavailable.");
+  if (selected.compatibility === "butterfly") console.error("Butterfly uses Skia on software Vulkan. MPS image scaling is unavailable.");
   for (const step of selected.manual ?? []) console.error("[ ] " + diagnostic(step));
   const runner = selected.runtime === "probe"
     ? buildProbe(health.platforms.find(p => p.arch === selected.arch)!, jobs[0].target.suite === "counter")

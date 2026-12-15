@@ -6,6 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { installation, verifyDarling, type ManagedDarling } from "./darling";
 import { compileGuest } from "./compat";
 import { softwareMetal } from "./graphics";
+import { verifyButterfly } from "./butterfly";
+import { withFlutter } from "./flutter";
 import { prepareDeepHud } from "./deephud";
 import { isRipgrep } from "./ripgrep";
 import { armGuest, runArmGuest } from "./arm-guest";
@@ -117,6 +119,12 @@ export function withLaunch<T>(
     }
     if (plan.file) {
       if (plan.sha256 && sha256(readFileSync(plan.file)) !== plan.sha256) throw new Error("Guest changed after inspection");
+      if (plan.compatibility === "butterfly" && runtime) {
+        const file = plan.file;
+        verifyButterfly(file);
+        return withFlutter(runtime, plan.prefix!, settings =>
+          launch(...softwareMetal(plan.arch, plan.prefix!, file, settings)));
+      }
       return launch(plan.file);
     }
     return temporary(dir => {

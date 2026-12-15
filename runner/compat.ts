@@ -3,6 +3,22 @@ import { join } from "node:path";
 import type { ManagedDarling } from "./darling";
 import { capture } from "./process";
 import { root } from "./runtime";
+import type { Recipe } from "./recipe";
+
+export function desktopRequirements(profile: NonNullable<Recipe["compatibility"]>,
+  runtime: ManagedDarling | undefined, automated: boolean) {
+  const missing: string[] = [];
+  const tools = ["clang", "ld64.lld"];
+  const frameworks = profile === "deephud" ? ["AppKit", "WebKit"] : ["AppKit", "Metal", "MetalPerformanceShaders"];
+  if (!runtime) missing.push("Desktop compatibility needs managed Darling. Unset DARLING_BIN and run setup " + profile);
+  else missing.push(...frameworks.filter(name => !runtime.frameworks.includes(name)));
+  if (profile === "butterfly") tools.push("llvm-lipo");
+  if (automated) {
+    tools.push("xvfb-run", "Xvfb", "xauth", "xdotool", "xwd", "dbus-run-session", "magick");
+    if (profile === "deephud") tools.push("busctl");
+  }
+  return missing.concat(tools.filter(tool => !Bun.which(tool)));
+}
 
 // Do not follow links into the shared runtime or out to the host when
 // creating compatibility libraries in an app's persistent prefix.

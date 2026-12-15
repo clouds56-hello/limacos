@@ -5,6 +5,7 @@ import { closeSync, fstatSync, openSync, readSync, writeFileSync } from "node:fs
 import { capture } from "./process";
 import { sha256 } from "./runtime";
 import { savedTimer } from "./desktop";
+import { discardPrompt, drawn, editor, pen, stroke, templates } from "./canvas";
 
 type Frame = { width: number; height: number; pixels: Buffer; image: Buffer };
 const cwd = process.cwd();
@@ -103,7 +104,10 @@ function tray() {
   };
 }
 
-async function desktop(reopen: boolean, cmd: string[]) {
+async function desktop(phase: string, cmd: string[]) {
+  const reopen = phase === "reopen";
+  const butterfly = phase === "draw";
+  const name = butterfly ? "Linwood Butterfly" : "DeepHUD";
   if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || cmd[1] !== "exec") {
     throw new Error("Run the desktop worker through the test command");
   }
@@ -115,7 +119,7 @@ async function desktop(reopen: boolean, cmd: string[]) {
     const deadline = performance.now() + timeout;
     let last = "";
     do {
-      if (app.exitCode !== null || app.signalCode) throw new Error("DeepHUD exited before " + message);
+      if (app.exitCode !== null || app.signalCode) throw new Error(name + " exited before " + message);
       try {
         const result = sample();
         if (result !== undefined) return result;
@@ -129,17 +133,55 @@ async function desktop(reopen: boolean, cmd: string[]) {
 
   try {
     const id = await until("a visible window", () => {
-      const ids = command(["xdotool", "search", "--onlyvisible", "--name", "^DeepHUD$"]);
+      const ids = command(["xdotool", "search", "--onlyvisible", "--name", "^" + name + "$"]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
     }, 60_000);
-    const event = await until("the tray menu", tray, 30_000);
     const frame = (name: string, check: (image: Frame) => boolean, timeout?: number) => until(name, () => {
       const shot = screenshot(id);
       return check(shot) ? shot : undefined;
     }, timeout);
     const click = (x: number, y: number) => command(["xdotool", "mousemove", "--window", id, String(x), String(y),
-      "sleep", "0.08", "click", "1", "sleep", "0.2", "mousemove", "100", "400"]);
+      "sleep", butterfly ? "0.23" : "0.08", "click", "1", "sleep", "0.2", "mousemove",
+      ...(butterfly ? ["--window", id, "660", "160"] : ["100", "400"])]);
 
+    const waitForQuit = async () => {
+      const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), 15_000).unref());
+      const status = await Promise.race([app.exited, deadline]);
+      assert.equal(status, 0, name + " did not quit cleanly");
+    };
+    if (butterfly) {
+      command(["xdotool", "windowfocus", id]);
+      save(await frame("Quickstart templates", templates, 45_000), "templates");
+      click(137, 505);
+      await frame("a new Plain document", editor, 30_000);
+      click(482, 42);
+      const blank = (shot: Frame) => editor(shot) && pen(shot);
+      save(await frame("the pen palette", blank), "canvas");
+      const move = ([x, y]: [number, number]) => ["mousemove", "--window", id, String(x), String(y), "sleep", "0.10"];
+      command(["xdotool", ...move(stroke[0]), "mousedown", "1", ...stroke.slice(1).flatMap(move),
+        "mouseup", "1", "mousemove", "--window", id, "650", "270"]);
+      save(await frame("a check mark on the canvas", drawn, 25_000), "stroke");
+      click(610, 29);
+      save(await frame("Undo to restore the blank canvas", blank), "undo");
+      command(["xdotool", "mousemove", "--window", id, "780", "20", "sleep", "0.23", "click", "1"]);
+      // This worker runs in a fresh disposable profile. A delayed autosave
+      // sometimes prompts about this test's untitled document after Undo.
+      const end = performance.now() + 10_000;
+      while (app.exitCode === null && !app.signalCode && performance.now() < end) {
+        await Bun.sleep(250);
+        let dialog = false;
+        try { dialog = discardPrompt(screenshot(id)); }
+        catch { break; } // X11 removes the window before process exit.
+        if (dialog) {
+          command(["xdotool", "mousemove", "--window", id, "563", "346", "sleep", "0.2", "click", "1"]);
+          break;
+        }
+      }
+      await waitForQuit();
+      return;
+    }
+
+    const event = await until("the tray menu", tray, 30_000);
     if (reopen) {
       const recovery = await frame("the recovery dialog",
         f => f.width === 420 && f.height === 420 && green(f, 70, 272), 40_000);
@@ -183,9 +225,7 @@ async function desktop(reopen: boolean, cmd: string[]) {
     // predate that write. Quitting immediately would race the settings save.
     await until("a persisted compact, paused timer", () => savedTimer(process.env.DPREFIX!));
     event("quit");
-    const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), 10_000).unref());
-    const status = await Promise.race([app.exited, deadline]);
-    assert.equal(status, 0, "DeepHUD did not quit cleanly");
+    await waitForQuit();
   } catch (error) {
     const detail = guestDiagnostic();
     throw new Error((error instanceof Error ? error.message : String(error)) + "\n" + detail);
@@ -196,7 +236,7 @@ async function desktop(reopen: boolean, cmd: string[]) {
 
 if (import.meta.main) {
   try {
-    await desktop(process.argv[2] === "reopen", process.argv.slice(3));
+    await desktop(process.argv[2], process.argv.slice(3));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

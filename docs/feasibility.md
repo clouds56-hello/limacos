@@ -83,6 +83,19 @@ The runner checks the exact release and executable hash, builds the library into
 
 Only the app window and redacted report are retained. This test uses fixed release dimensions and the default light theme in a disposable user profile. It exercises the tray through its menu service, without testing how a particular Linux desktop draws tray icons. Interactive Darling launches can [access host files](https://docs.darlinghq.org/darling-shell.html). Keep credentials outside this environment.
 
+### Flutter desktop experiment
+
+The unmodified universal [Butterfly 2.6.4 release](https://github.com/LinwoodDev/Butterfly/releases/tag/v2.6.4) contains a Swift executable, FlutterMacOS, the Dart snapshot, a Rust library, PDFium and other plugins. On x86_64 Linux we opened a new Plain canvas, selected the pen, drew a check mark, verified its shape, undid the stroke and closed the window successfully. The [four captures](../experiments/darling/evidence/butterfly) come from the app window on Xvfb. The test also checks that Flutter selected Skia and reported no shader compilation failures.
+
+The stock runtime stopped at a missing Metal import. The [Butterfly profile](../runner/butterfly.ts) limits the following changes to one reviewed bundle and the pinned Darling release.
+
+1. Small frameworks re-export private copies of Darling's Metal, MetalPerformanceShaders and Network libraries. They supply the absent error key and the desktop network property. Flutter links the image scaling class even when unused. Constructing it reports an unsupported operation and fails the test. Using a flat namespace instead caused Darling to resolve FreeType symbols from the app's PDF library.
+2. A standalone test reproduced a Dart lookup failure. Both symbols are in the exports trie, but Darling resolved only the data export. The [adapter](../experiments/darling/flutter/butterfly.m) recovers the code section of this exact image after checking that the data and code sections match the expected layout.
+3. Darling's [Metal implementation](https://github.com/darlinghq/darling-metal) uses [Indium](https://github.com/darlinghq/indium). Its Iridium shader translator needs a matching LLVM major version before Vulkan device discovery. LLVM 21 and Mesa software Vulkan passed the buffer copy and the GUI test. The Impeller library still failed to translate. Flutter's bundled [Skia path](https://github.com/flutter/flutter/blob/3.50.3/engine/src/flutter/shell/platform/darwin/macos/framework/Source/FlutterEngine.mm) works with a narrow [shader adaptation](../experiments/darling/flutter/skia.h) for [mslc](https://github.com/darlinghq/mslc). All 22 distinct shaders from startup compiled and passed SPIR-V validation after removing unsupported resource wrappers and one empty stage input.
+4. The window plugin expects the hidden title-bar controls to have parent views. The adapter supplies a view hierarchy for unattached controls. It also makes the vertical coordinate from FlutterView agree with the [macOS engine's pointer conversion](https://github.com/flutter/flutter/blob/3.50.3/engine/src/flutter/shell/platform/darwin/macos/framework/Source/FlutterViewController.mm).
+
+The runner builds these libraries locally without an Apple SDK and removes them after launch. All eight embedded binaries and the executable are hash checked. The trial did not exercise PDF import, connectivity changes, MPS scaling or equivalence with rendering on Apple hardware.
+
 ### Why these workloads differ
 
 | Workload | Main dependencies to test | Evidence of success |
@@ -110,4 +123,4 @@ Keep execution, building, signing and distribution as distinct tests. The first 
 | macOS release signing | Evaluate Rust's [rcodesign](https://github.com/indygreg/apple-platform-rs/tree/main/apple-codesign) against a test bundle. Treat signature creation, Developer ID identity, [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and macOS launch policy as separate checks. No credentials or signing services were used here. |
 | iOS | A simulator image and a device executable can both be arm64 while targeting different runtimes. A physical development test needs an appropriate [App ID, certificate, registered device and provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/). [App Store Connect requirements](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a) are an additional constraint. The Linux desktop tests establish no iOS compatibility. |
 
-The next application-level questions are Flutter engine startup, broader Tauri compatibility and packaging a locally built macOS GUI.
+The next application-level questions are ARM64 desktop execution, broader plugin compatibility and packaging a locally built macOS GUI.

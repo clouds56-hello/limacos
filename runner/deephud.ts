@@ -66,17 +66,6 @@ export async function setupDeepHud(archs: Arch[], from?: string) {
   return apps;
 }
 
-export function deepHudRequirements(runtime: ManagedDarling | undefined, automated: boolean) {
-  const missing: string[] = [];
-  if (!runtime) missing.push("DeepHUD compatibility needs managed Darling. Unset DARLING_BIN and run setup deephud");
-  else for (const framework of ["AppKit", "WebKit"]) {
-    if (!runtime.frameworks.includes(framework)) missing.push(framework);
-  }
-  const tools = ["clang", "ld64.lld"];
-  if (automated) tools.push("xvfb-run", "Xvfb", "xauth", "xdotool", "xwd", "dbus-run-session", "busctl", "magick");
-  return missing.concat(tools.filter(tool => !Bun.which(tool)));
-}
-
 // Only the managed prefix receives this library. Never install into a
 // symlinked host directory, the shared runtime or the application itself.
 export function prepareDeepHud(runtime: ManagedDarling, prefix: string) {

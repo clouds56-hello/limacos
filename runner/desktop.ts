@@ -34,13 +34,14 @@ export function savedTimer(prefix: string) {
   }
 }
 
-export function verifyDeepHud(plan: Plan, runner: string[], report: Evidence, artifacts?: string) {
-  assert.ok(plan.managedBuild && plan.compatibility === "deephud" && !plan.prefix && !plan.missing.length);
+export function verifyDesktop(plan: Plan, runner: string[], report: Evidence, artifacts?: string) {
+  assert.ok(plan.managedBuild && plan.compatibility && !plan.prefix && !plan.missing.length);
   const scratch = mkdtempSync(join(runnerHome(), ".desktop-"));
   const prefix = join(scratch, "prefix");
   try {
     let elapsed = 0;
-    for (const phase of ["first", "reopen"]) {
+    const phases = plan.compatibility === "butterfly" ? ["draw"] : ["first", "reopen"];
+    for (const phase of phases) {
       const cwd = join(scratch, phase);
       mkdirSync(cwd);
       withLaunch({ ...plan, prefix }, runner, launch => temporary(runtime => {
@@ -54,12 +55,23 @@ export function verifyDeepHud(plan: Plan, runner: string[], report: Evidence, ar
         ], cwd, env, undefined, 180_000);
         if (result.status !== 0) throw new Error("Desktop test failed. " + result.stderr.toString().slice(-1536));
       }));
-      const names = phase === "first" ? ["ready", "running", "paused", "resumed", "compact"] : ["recovery", "recovered"];
+      const names = phase === "draw" ? ["templates", "canvas", "stroke", "undo"] :
+        phase === "first" ? ["ready", "running", "paused", "resumed", "compact"] : ["recovery", "recovered"];
       for (const name of names) {
         const file = name + ".png";
         const bytes = readFileSync(join(cwd, file));
         report.outputs[file] = sha256(bytes);
         if (artifacts) writeFileSync(join(artifacts, file), bytes);
+      }
+      if (phase === "draw") {
+        const log = readFileSync(join(cwd, "guest.log"), "utf8");
+        assert.ok(log.includes("Using the Skia rendering backend (Metal)"), "Expected Flutter's Skia renderer");
+        assert.doesNotMatch(log, /Shader compilation error|MPSImageBilinearScale is unavailable/,
+          "Butterfly encountered an unsupported graphics operation");
+        report.checks.push("Opened the Plain template in Butterfly with Skia and Metal",
+          "Selected the pen and matched both arms of a drawn check mark",
+          "Undo cleared the canvas and the window closed with status 0");
+        continue;
       }
       const stored = savedTimer(prefix);
       if (phase === "first") {

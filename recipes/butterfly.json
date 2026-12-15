@@ -1,0 +1,12 @@
+{
+  "id": "butterfly",
+  "bundleId": "dev.linwood.butterfly",
+  "version": "2.6.4",
+  "sha256": "e627e683273d665ae9319b9d43f6937d9724e5d75ebc800594603fb0f91d5173",
+  "compatibility": "butterfly",
+  "manual": [
+    "Wait for the Quickstart templates and choose Plain.",
+    "Select the pen, draw a check mark, then click Undo.",
+    "Confirm that the canvas is blank again and close the window."
+  ]
+}
