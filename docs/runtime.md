@@ -45,6 +45,21 @@ The VM image includes a Linux kernel, Darling, the application and any required 
 
 Use only trusted applications, packages and runtime directories. SHA-256 checks detect changes relative to the manifest. A person who can replace both the manifest and the executable can also replace those checks. A native Darling prefix can access host files. The staged directory may contain the application and third-party runtime files. Review their licenses before sharing.
 
+## Inspect imports without launching
+
+```sh
+bun mac.ts deps butterfly --arch both
+bun mac.ts deps ./Example.app --arch arm64 --json
+bun mac.ts inspect ./Example.app --deps --arch both
+./libexec/mac deps ./Example.app/Contents/MacOS/Example --root ./Example.app --arch arm64
+```
+
+The Bun commands use the existing LLVM inventory and `plistutil` for bundles. The last command reads one executable directly with the packaged Rust launcher and writes JSON. It needs Linux `openat2` and procfs. The same command works with a staged `mac`. Supply the bundle as `--root` to allow sibling frameworks. Without it, native inspection stays inside the input file's directory.
+
+`deps` follows each loader's run paths back through its importers, checks the requested CPU and lists embedded files outside the static graph separately. Use `--system <guest-directory>` to check absolute imports against a guest tree containing `System` and `usr`. Bun selects the matching managed Darling tree when available. With no tree those imports stay unchecked. Use `--framework-path <directory>` for real replacement frameworks. In the Bun commands a Flutter, Butterfly or UIKit recipe can instead model the wrappers planned for staging.
+
+Exit 1 means required imports or the selected entry failed inspection. Exit 2 means a usage or analysis error. Missing weak and lazy imports stay optional. A successful report can include unchecked imports. The report covers static dependencies, with system libraries as leaves. Runtime loads, prefix contents, VM pruning, symbol binding and signing still require separate checks.
+
 ## Developer prerequisites
 
 - `test` defaults to the CPUs and GUI support declared by this package. Pass `--arch both` to require both CPUs. Missing executables and checksum mismatches fail the requested tests.

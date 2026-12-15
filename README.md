@@ -437,9 +437,34 @@ The test starts with an empty profile and a private display. It checks the rende
 
 The [compatibility library](compat/flutter) selects Flutter's Skia Metal renderer, adapts generated shaders and supplies release-specific fixes for Dart and AppKit. The original application and shared Darling files remain unchanged. The [ARM64 guest captures](tests/evidence/arm64/butterfly) show the same sequence as Intel. Impeller, MPS image scaling, hardware acceleration, file interoperability and general plugin compatibility remain outside this result. See the [experiment notes](docs/feasibility.md#flutter-desktop-experiment).
 
+## Trace Mach-O dependencies
+
+```sh
+bun mac.ts deps butterfly --arch both
+bun mac.ts deps "./dist/Orbit Atlas.app" --recipe recipes/orbit-atlas.json --arch both --json
+bun mac.ts inspect ./Example.app --deps --arch arm64
+```
+
+The [Rust resolver](crates/launcher/src/deps) follows static imports without starting the app, booting a VM or creating a prefix. It checks one CPU slice at a time. The Bun commands use the existing LLVM tools and `plistutil` for bundle inventory. From source they build the launcher offline. With a [prepared toolkit](docs/runtime.md#inspect-imports-without-launching), `libexec/mac deps` can also read a Mach-O file directly without Bun.
+
+For example, Orbit Atlas imports `@rpath/FlutterMacOS.framework/Versions/A/FlutterMacOS`. Its first run path is `@executable_path/../Frameworks`, so the lookup starts in the bundle's `Contents/Frameworks`. The executable directory stays fixed. Each `@loader_path` is relative to the image that declared it. For `@rpath`, the resolver tries that loader's entries in order, then its importers' entries. See Apple's [run-path guide](https://developer.apple.com/library/archive/documentation/DeveloperTools/Conceptual/DynamicLibraries/100-Articles/RunpathDependentLibraries.html) and [dyld manual](https://github.com/apple-oss-distributions/dyld/blob/main/doc/man/man1/dyld.1).
+
+| In the report | Meaning |
+| --- | --- |
+| `app/…` | Linked executable or library inside the bundle. Framework links resolve to their versioned file |
+| `system/…` | Guest library checked against the selected Darling installation. Use `--system <directory>` to supply another guest root |
+| `override/…` | A wrapper planned by the selected recipe or a file checked under an explicit `--framework-path <directory>` |
+| `embeddedOnly` | Other Mach-O files in the bundle. For example, Orbit Atlas contains a Dart snapshot in `App.framework` outside this graph |
+
+`deps --json` reports the declaring image, ordered attempts and selected target for each import. A reused install name can resolve without a new search. The `required` flag accounts for weak and lazy imports throughout the graph. A library reachable only through an optional plugin can be missing without blocking the app. Missing system roots, paths outside the app and lookups that need a working directory remain unchecked.
+
+Exit codes are 0 for no required failures, 1 for a failed entry or required import and 2 for a command or analysis error. Plain `inspect` keeps its original JSON format. Use `--arch both` to require both CPU slices. The native launcher checks one CPU per invocation.
+
+The scan checks system files as leaves. A planned wrapper indicates what staging would build. It does not establish that the recipe matches the bundle or that every symbol is available. Runtime `dlopen` calls, injected libraries, prefix state and VM-specific changes can affect actual execution. Darling's `dyld` still performs loading. The scan leaves signed files unchanged.
+
 ## Bring an application
 
-`inspect` reads a file, a macOS bundle or a flat iOS app directory without executing it. `plan` checks the selected slice, runtime prerequisites, recipe identity and embedded architecture mismatches. Neither command creates a Darling prefix. A successful plan means prerequisites were found. Compatibility still requires execution.
+`inspect` reads a file, a macOS bundle or a flat iOS app directory without executing it. `plan` checks the selected slice, runtime prerequisites, recipe identity and embedded architecture mismatches. Darling plans include a dependency summary when the launcher is available. A missing, malformed or wrong-CPU required import blocks a managed bundle when its entire search stays inside the app. Other locations may depend on runtime state and produce diagnostics. Neither command creates a Darling prefix. Compatibility still requires execution.
 
 ```sh
 bun mac.ts inspect ./DeepHUD.app

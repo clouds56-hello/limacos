@@ -65,7 +65,7 @@ bun tools/core/inspect.ts "./Example.app"
 
 The script reads [CFBundleExecutable](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleexecutable) from `Contents/Info.plist` and inventories the main binary and embedded Mach-O files. Output is JSON. Each file has a SHA-256 and an array of CPU slices. Each slice includes the declared platform and OS versions when available, the entry command, dependency names and search paths, plus indicators for chained fixups and Objective-C or Swift sections.
 
-The inventory follows the layout of a conventional macOS bundle. It skips symlinks when enumerating embedded files. It reports declared dependencies, without resolving `@rpath` or dynamic loads. A code signature command only establishes the presence of metadata. The inspector does not launch the app, verify signatures or predict whether the loader can run it.
+The inventory handles conventional macOS bundles and flat iOS apps. It skips symlinks when enumerating embedded files. Plain `inspect` reports declared dependencies. Use `bun mac.ts inspect ./Example.app --deps --arch both` to add the [Rust dependency graph](../../README.md#trace-mach-o-dependencies), including `@rpath` resolution and versioned framework links. A code signature command only establishes the presence of metadata. Static inspection leaves dynamic loads, signature verification and execution to separate checks.
 
 ## Inputs and results
 
