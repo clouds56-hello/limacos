@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { checkBundle, packaged, root } from "./runtime";
+import { checkBundle, checkLauncher, packaged, root } from "./runtime";
 import { discoverDarling } from "../setup/darling";
 import { armGuest } from "../arm64/guest";
 
@@ -83,6 +83,14 @@ export function guiRequirements() {
 export function doctor() {
   const archs = architectures.map(probePlatform);
   const { launcher, managed, error: darlingError } = discoverDarling(hostArch());
+  const missingLauncher = packaged ? [] : ["cargo", "rustc", "cc"].filter(tool => !Bun.which(tool));
+  if (packaged) {
+    try {
+      checkLauncher(root, hostArch());
+    } catch (error) {
+      missingLauncher.push(error instanceof Error ? error.message : String(error));
+    }
+  }
   return {
     host: hostArch(),
     managed, darlingError,
@@ -94,7 +102,8 @@ export function doctor() {
       qemu: archs.filter(p => p.translator).map(p => output(p.translator!, "--version").split("\n")[0]),
     },
     missing: {
-      darling: managed && !Bun.which("flock") ? ["flock (util-linux)"] : [],
+      launcher: missingLauncher,
+      darling: [] as string[],
       aapt2: [...(existsSync(jar) ? [] : ["Apktool JAR at " + jar]), ...(!Bun.which("unzip") ? ["unzip"] : [])],
       counter: packaged ? [] : guiRequirements(),
       inspect: ["llvm-otool", "llvm-lipo", "plistutil"].filter(name => !Bun.which(name)),

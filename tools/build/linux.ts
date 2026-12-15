@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { hostArch, probePlatform, type Arch } from "../core/platform";
-import { packaged, readBundle, root, verifyElf } from "../core/runtime";
+import { checkLauncher, packaged, readBundle, root, verifyElf } from "../core/runtime";
 
 // Rust includes source locations in panic diagnostics. Rustc applies the
 // last matching prefix, so map specific roots last.
@@ -64,11 +64,5 @@ export function guestSession() {
 
 export function launcher() {
   const arch = hostArch();
-  if (!packaged) return compile("launcher", "mac", arch);
-  const bundle = readBundle(root);
-  const file = join(root, "libexec/mac");
-  if (bundle.host !== arch || !bundle.launcher || verifyElf(file, arch) !== bundle.launcher) {
-    throw new Error("Native launcher checksum mismatch. Prepare a new runtime");
-  }
-  return file;
+  return packaged ? checkLauncher(root, arch) : compile("launcher", "mac", arch);
 }

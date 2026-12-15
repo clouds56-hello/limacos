@@ -48,3 +48,12 @@ export function checkBundle(directory: string, host: Arch, arch: Arch) {
   }
   return { runner, window: Boolean(build.renderer), sha256: build.runner };
 }
+
+export function checkLauncher(directory: string, host: Arch) {
+  const bundle = readBundle(directory);
+  const file = join(directory, "libexec/mac");
+  if (bundle.host !== host || !bundle.launcher || verifyElf(file, host) !== bundle.launcher) {
+    throw new Error("Native launcher checksum mismatch. Prepare a new runtime");
+  }
+  return file;
+}

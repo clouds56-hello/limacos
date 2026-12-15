@@ -417,15 +417,36 @@ mod tests {
     #[test]
     fn locking_alias_and_release() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let path = root.path().join("a".repeat(120));
+        let path = root.path().join("测试".repeat(20));
         let first = Prefix::acquire(&path)?;
         assert_ne!(first.alias, path);
         assert_eq!(fs::canonicalize(&first.alias)?, path);
         assert!(Prefix::acquire(&path).is_err());
+        assert!(Prefix::acquire(&first.alias).is_err());
+        fs::write(first.alias.join("setting"), "saved")?;
         let link = first.alias.clone();
         drop(first);
         assert!(!link.exists());
-        Prefix::acquire(&path)?;
+        let next = Prefix::acquire(&path)?;
+        assert_eq!(fs::read(next.alias.join("setting"))?, b"saved");
+        Ok(())
+    }
+
+    #[test]
+    fn managed_environment_is_private() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let prefix = Prefix::acquire(&root.path().join("prefix"))?;
+        let command = prefix.command(&root.path().join("bin/darling"))?;
+        let mut vars = std::collections::HashMap::new();
+        for (key, value) in command.get_envs() {
+            vars.insert(key.to_string_lossy(), value.unwrap().to_owned());
+        }
+        assert_eq!(vars["DARLING_NONROOT"], "1");
+        assert_eq!(vars["HOME"], root.path().join("prefix.home"));
+        assert_eq!(vars["XDG_RUNTIME_DIR"], vars["HOME"]);
+        assert_eq!(vars["DPREFIX"], prefix.alias);
+        assert!(!vars.contains_key("DYLD_INSERT_LIBRARIES"));
+        assert!(!vars.contains_key("SSH_AUTH_SOCK"));
         Ok(())
     }
 

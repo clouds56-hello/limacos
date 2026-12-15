@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { graphicsAssets, graphicsHome, setupGraphics, softwareMetal } from "./graphics";
+import { graphicsAssets, graphicsHome, setupGraphics, nativeGraphics } from "./graphics";
 import { armGraphicsAssets, armGraphicsRequirements, guestBun, setupArmGraphics } from "../arm64/graphics";
 import { temporary } from "../core/process";
 import { root } from "../core/runtime";
@@ -94,7 +94,7 @@ test("the private library path rejects missing files, tampering, symlinks and ex
       process.env.MAC_RUNNER_HOME = scratch;
       const directory = graphicsHome("arm64");
       mkdirSync(directory, { recursive: true });
-      const check = () => softwareMetal("arm64", scratch, "test");
+      const check = () => nativeGraphics("arm64");
       expect(check).toThrow("graphics directory");
       const entries = graphicsAssets("arm64").map(a => a.file).concat("libLLVM-21.so", "lvp_icd.json");
       for (const name of entries) writeFileSync(join(directory, name), "wrong");

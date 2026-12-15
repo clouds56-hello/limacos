@@ -5,7 +5,6 @@ import { architectures, chooseArch, type Arch, type Health } from "../core/platf
 import { plan, resolveTarget, type Target } from "./plan";
 import { macAaptHash } from "../build/probe";
 import { checkRecipe, readRecipe } from "./recipe";
-import { withLaunch } from "../testing/session";
 import { capture, evidence, temporary } from "../core/process";
 import { runTests } from "../testing/test";
 
@@ -18,7 +17,7 @@ function mockHost(host: Arch): Health {
       linkerKey: "cc", vendor: null, prepared: undefined, missing: [],
     })),
     tools: { rust: "", bun: Bun.version, darling: "darling", qemu: [] },
-    missing: { aapt2: [], counter: [], inspect: [], hello: [], darling: [] },
+    missing: { aapt2: [], counter: [], inspect: [], hello: [], darling: [], launcher: [] },
   };
 }
 
@@ -36,6 +35,17 @@ test("native-first routing on either host with an explicit override", async () =
   }
   expect(chooseArch("auto", ["arm64"], "x86_64")).toEqual(["arm64"]);
   expect(() => chooseArch("arm64e", ["arm64"])).toThrow("--arch");
+});
+
+test("a missing host launcher blocks stage and run without disabling direct probe diagnostics", async () => {
+  const host = mockHost("x86_64");
+  host.missing.launcher.push("launcher unavailable");
+  const target = await resolveTarget("aapt2");
+  for (const mode of ["plan", "run", "stage"] as const) {
+    expect(plan(target, "x86_64", host, mode).missing).toEqual(["launcher unavailable"]);
+  }
+  expect(plan(target, "x86_64", host, "test").missing).toEqual([]);
+  expect(plan(target, "x86_64", host, "test", { runtime: "darling" }).missing).toEqual(["launcher unavailable"]);
 });
 
 test("a missing translator blocks the requested architecture without retrying another", async () => {
@@ -201,7 +211,7 @@ test("a checklist, a mismatched bundle ID or an incorrect hash cannot pass autom
   expect(plan(target, "x86_64", host, "run", { recipe: bad }).missing.join()).toContain("SHA-256");
 });
 
-test("Darling contract passes exact argv and DPREFIX without invoking a host shell", () => {
+test("recipe checks preserve literal arguments and redact absolute paths in artifacts", () => {
   temporary(dir => {
     const prefix = join(dir, "prefix with spaces");
     const file = join(dir, "Mac App.app/Contents/MacOS/My Program");
@@ -213,15 +223,11 @@ test("Darling contract passes exact argv and DPREFIX without invoking a host she
     const recorder = join(dir, "record.ts");
     writeFileSync(recorder, "console.log(JSON.stringify([process.env.DPREFIX, ...process.argv.slice(2)]))");
     const args = ["two words", "$HOME", "a|b", "single'quote"];
-    withLaunch(route, [process.execPath, recorder], launch => {
-      expect(launch.cmd.slice(-2)).toEqual(["exec", file]);
-      expect(launch.env.DPREFIX).toBe(prefix);
-      const actual = capture([...launch.cmd, ...args], dir, launch.env);
-      expect(JSON.parse(actual.stdout.toString())).toEqual([prefix, "exec", file, ...args]);
-      checkRecipe({ id: "test", checks: [{ name: "args", args, exit: 0 }] }, launch, evidence(), dir);
-      expect(JSON.parse(readFileSync(join(dir, "1.stdout"), "utf8"))).toEqual(["[path]", "exec", "[path]", ...args]);
-    });
-    expect(existsSync(prefix)).toBe(true);
+    const launch = { cmd: [process.execPath, recorder, "exec", file], env: { DPREFIX: prefix } };
+    const actual = capture([...launch.cmd, ...args], dir, launch.env);
+    expect(JSON.parse(actual.stdout.toString())).toEqual([prefix, "exec", file, ...args]);
+    checkRecipe({ id: "test", checks: [{ name: "args", args, exit: 0 }] }, launch, evidence(), dir);
+    expect(JSON.parse(readFileSync(join(dir, "1.stdout"), "utf8"))).toEqual(["[path]", "exec", "[path]", ...args]);
   });
 });
 

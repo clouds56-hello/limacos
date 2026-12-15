@@ -84,7 +84,8 @@ async function desktop(phase: string, cmd: string[]) {
   const flutter = phase === "flutter";
   const steps = phase === "window" || flutter ? windowTest(JSON.parse(cmd.shift()!)) : undefined;
   const name = steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
-  if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || cmd[1] !== "exec") {
+  const expected = translated ? cmd[1] === "exec" : cmd[1] === "--source" && cmd.at(-1) === "--";
+  if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || !expected) {
     throw new Error("Run the desktop worker through the test command");
   }
   const fd = openSync("guest.log", "w", 0o600);

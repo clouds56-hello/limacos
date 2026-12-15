@@ -221,7 +221,7 @@ export function plan(
     }
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
-    if (!interactive) missing.push(...health.missing.darling);
+    missing.push(...health.missing.darling);
     if (!health.tools.darling) missing.push(health.darlingError ?? "Darling launcher with exec support. Run bun mac.ts setup darling");
     if (arch !== health.host) {
       missing.push("No verified Darling translator for " + arch + " on " + health.host);
@@ -236,6 +236,9 @@ export function plan(
     if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");
   }
 
+  if (mode !== "test" || (!guest && (runtime === "darling" || recipe))) {
+    for (const tool of health.missing.launcher) if (!missing.includes(tool)) missing.push(tool);
+  }
   return {
     name: target.name, host: health.host, arch, runtime, translator, prefix,
     vm: guest ? "linux-arm64" : undefined, viewer,

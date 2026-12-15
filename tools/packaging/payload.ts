@@ -12,7 +12,7 @@ import { verifyButterfly } from "../profiles/butterfly";
 import type { Plan, Target } from "../profiles/plan";
 import { installation, runtimePins, verifyDarling, type ManagedDarling } from "../setup/darling";
 import { fileHash, verifyHash } from "../setup/download";
-import { addFenceWait, verifiedGraphics } from "../setup/graphics";
+import { addFenceWait, nativeGraphics } from "../setup/graphics";
 import { buildMetal, prepareTauri, withUIKit } from "./compat";
 import { withFlutter } from "./flutter";
 
@@ -62,7 +62,7 @@ function vm(directory: string, plan: Plan): Route {
 }
 
 function graphics(directory: string, runtime: ManagedDarling, flutter: boolean) {
-  const source = verifiedGraphics(runtime.arch);
+  const source = nativeGraphics(runtime.arch);
   const dest = join(directory, "graphics");
   mkdirSync(dest);
   for (const file of readdirSync(source)) {

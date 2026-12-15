@@ -1,5 +1,5 @@
 import {
-  chmodSync, closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync,
+  chmodSync, closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync,
   renameSync, rmSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -132,12 +132,10 @@ export function addFenceWait(compiler: string, libs: string, arch: Arch) {
   verifyElf(loader, arch);
 }
 
-// Pass only the selected variables to the macOS program, as argv to the
-// guest's env utility. The host launcher and the rest of the session do not
-// load these libraries. There is no shell interpretation.
-export function softwareMetal(arch: Arch, prefix: string, file: string, options: string[] = [], flutterStage?: string) {
+// Only the host staging step can check dependencies with the local loader.
+export function nativeGraphics(arch: Arch) {
   const directory = graphicsHome(arch);
-  if (/[:;$]/.test(directory) || (flutterStage && /[:;$]/.test(flutterStage))) {
+  if (/[:;$]/.test(directory)) {
     throw new Error("Choose a graphics directory without loader path separators or tokens");
   }
   validate(directory, arch);
@@ -153,14 +151,5 @@ export function softwareMetal(arch: Arch, prefix: string, file: string, options:
       throw new Error("The pinned Mesa and LLVM libraries require a compatible Linux userspace");
     }
   }
-  if (flutterStage) {
-    copyFileSync(join(directory, "libvulkan.so.1"), join(flutterStage, "libvulkan.so.1"));
-    addFenceWait("clang", flutterStage, arch);
-  }
-  return [
-    join(prefix, "usr/bin/env"), "LD_LIBRARY_PATH=" + (flutterStage ? flutterStage + ":" : "") + directory,
-    "VK_DRIVER_FILES=" + join(directory, manifest),
-    ...(flutterStage ? ["GALLIVM_PERF=nopt", "LP_NUM_THREADS=2"] : []),
-    ...options, "/Volumes/SystemRoot" + file,
-  ];
+  return directory;
 }

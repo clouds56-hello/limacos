@@ -5,8 +5,9 @@ import { checkedVm, runArmGuest } from "../arm64/guest";
 import { drawn, editor, pen, templates } from "./canvas";
 import { runnerHome } from "../setup/download";
 import { toPng, unpackFrame } from "./frame";
-import { withLaunch } from "./session";
-import type { Plan } from "../profiles/plan";
+import { withNative } from "../packaging/stage";
+import type { Health } from "../core/platform";
+import type { Job, Plan } from "../profiles/plan";
 import { capture, temporary, type Evidence } from "../core/process";
 import { sha256 } from "../core/runtime";
 import { savedTimer, timerImage } from "./timer";
@@ -27,18 +28,19 @@ function workerArgs(plan: Plan, phase: Phase, test?: WindowTest) {
   return phase === "window" ? [plan.compatibility === "flutter" ? "flutter" : phase, JSON.stringify(test)] : [phase];
 }
 
-function nativePhase(plan: Plan, runner: string[], scratch: string, phase: Phase, test?: WindowTest) {
+function nativePhase(job: Job, health: Health, scratch: string, phase: Phase, test?: WindowTest) {
+  const { plan } = job;
   const cwd = join(scratch, phase);
   const prefix = join(scratch, "prefix");
   mkdirSync(cwd);
-  withLaunch({ ...plan, prefix }, runner, launch => temporary(runtime => {
+  withNative({ ...job, plan: { ...plan, prefix } }, health, [], {}, (cmd, launch) => temporary(runtime => {
     const env: NodeJS.ProcessEnv = {
-      ...launch.env, XDG_RUNTIME_DIR: runtime, LIBGL_ALWAYS_SOFTWARE: "1", LC_ALL: "C.UTF-8", TZ: "UTC",
+      HOME: runtime, XDG_RUNTIME_DIR: runtime, PATH: launch.PATH, DPREFIX: prefix,
+      MAC_RUNNER_HOME: launch.MAC_RUNNER_HOME, LIBGL_ALWAYS_SOFTWARE: "1", LC_ALL: "C.UTF-8", TZ: "UTC",
     };
-    for (const key of ["DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"]) delete env[key];
     const result = capture([
       "xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp", "dbus-run-session", "--",
-      process.execPath, join(import.meta.dir, "desktop-worker.ts"), ...workerArgs(plan, phase, test), ...launch.cmd,
+      process.execPath, join(import.meta.dir, "desktop-worker.ts"), ...workerArgs(plan, phase, test), ...cmd,
     ], cwd, env, undefined, 180_000);
     if (result.status !== 0) throw new Error("Desktop test failed. " + result.stderr.toString().slice(-1536));
   }));
@@ -78,7 +80,9 @@ function virtualPhases(plan: Plan, scratch: string, phases: Phase[], test?: Wind
   });
 }
 
-export function verifyDesktop(plan: Plan, runner: string[], report: Evidence, artifacts?: string, test?: WindowTest) {
+export function verifyDesktop(job: Job, health: Health, report: Evidence, artifacts?: string) {
+  const { plan, recipe } = job;
+  const test = recipe?.window;
   assert.ok(plan.managedBuild && (plan.compatibility || test) && !plan.prefix && !plan.missing.length);
   const scratch = mkdtempSync(join(runnerHome(), ".desktop-"));
   try {
@@ -86,7 +90,7 @@ export function verifyDesktop(plan: Plan, runner: string[], report: Evidence, ar
     const phases: Phase[] = test ? ["window"] : plan.compatibility === "butterfly" ? ["draw"] : ["first", "reopen"];
     const guest = plan.vm ? virtualPhases(plan, scratch, phases, test) : undefined;
     for (const [index, phase] of phases.entries()) {
-      const { images, stored } = guest?.[index] ?? nativePhase(plan, runner, scratch, phase, test);
+      const { images, stored } = guest?.[index] ?? nativePhase(job, health, scratch, phase, test);
       for (const [i, name] of names(phase, test).entries()) {
         const file = name + ".png";
         report.outputs[file] = sha256(images[i]);
