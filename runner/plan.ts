@@ -213,10 +213,9 @@ export function plan(
     translator = guest.emulator;
     missing.push(...guest.missing);
     if (options.prefix) missing.push("The ARM64 VM always uses a disposable prefix");
-    notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem");
-    if (standalone) notes.push("Experimental CLI execution. No stdin, desktop or host directory. Streams limited to 64 KiB");
-    else if (!target.metal && !matchesProfile && !window) {
-      notes.push("Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
+    notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem mount");
+    if (!target.metal && !matchesProfile && !window) {
+      notes.push("CLI guest without stdin. Streams limited to 64 KiB. Use run --input to copy a directory and --collect with --artifacts to save named files");
     }
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");

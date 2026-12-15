@@ -116,7 +116,20 @@ bun mac.ts run aapt2 --runtime darling --arch arm64 -- version
 
 Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with static libc, and an ARM64 sysroot with libgcc and libstdc++. Use `QEMU_SYSTEM_AARCH64` and `AARCH64_SYSROOT` for custom locations. Allow about 1 GiB for a locally checksummed boot image under `images` and another 1 GiB temporary space per run. For offline setup add [the pinned Debian kernel and initramfs](runner/arm-guest.ts) as `debian-linux` and `debian-initrd.gz` to the directory passed to `--from`. Only the boot files are used. No operating system is installed on disk.
 
-The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. All cases in a job share a working directory. The VM accepts no persistent `--prefix` and no files from the host user's current directory. `run` supports version and help requests in this mode. Use `test` for full workloads. Leave `DARLING_BIN` unset for the managed VM.
+The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. All cases in a job share a working directory. The VM accepts no persistent `--prefix`. Leave `DARLING_BIN` unset for the managed VM.
+
+### Run an ARM64 command with local files
+
+The CLI guest starts with an empty working directory. Use `--input` to copy a small directory into it. Pass the app relative filenames after `--`. For example, compile the included Android resources with the original macOS AAPT2.
+
+```sh
+bun mac.ts run aapt2 --vm --input experiments/macho/inputs \
+  --collect res.zip --artifacts ./results -- compile --dir res -o res.zip
+```
+
+After a successful exit, the runner saves `res.zip` in a new `run-*` directory under `./results`. Repeat `--collect` for several files. Only the requested files come back. Changes inside the guest never update the source directory. The app's stdout and stderr are forwarded as received, with a save confirmation on stderr. A missing or oversized result fails the transfer.
+
+Use a trusted input directory. **Hidden files are included.** The copy accepts regular files and directories with UTF-8 names, up to 4,096 entries, 32 levels and 64 MiB total. Symlinks and special files are rejected. There is no stdin or host mount. Output is limited to 64 KiB per stream or file and 32 files. Use a relative output name of at most 254 UTF-8 bytes without control characters, backslashes or parent traversal. File transfer applies only to CLI runs in the ARM64 VM.
 
 ### Test both desktop architectures
 
@@ -158,6 +171,7 @@ For offline desktop setup, keep the [ARM64 package archives](runner/arm-packages
 bun mac.ts setup ripgrep --arch both --vm
 bun mac.ts test ripgrep --arch both --artifacts ./results
 bun mac.ts run ripgrep --arch arm64 -- --version
+bun mac.ts run ripgrep --vm --input ./recipes -- --sort path -n bundleId .
 bun mac.ts run ripgrep --arch native -- --threads 4 -n Darling README.md
 ```
 

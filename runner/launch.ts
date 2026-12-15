@@ -10,7 +10,7 @@ import { softwareMetal } from "./graphics";
 import { verifyButterfly } from "./butterfly";
 import { withFlutter } from "./flutter";
 import { ViewerClosed } from "./display";
-import { isRipgrep } from "./ripgrep";
+import { checkCollectedNames, copyGuestInputs, saveGuestFiles } from "./guest-files";
 import { armGuest, runArmGuest } from "./arm-guest";
 import { packagedAapt, sha256 } from "./probe";
 import { capture, temporary } from "./process";
@@ -174,7 +174,24 @@ export function virtualMetal(plan: Plan) {
   });
 }
 
-export function execute(plan: Plan, runner: string[], args: string[]) {
+type RunFiles = { input?: string; collect?: string[]; artifacts?: string };
+
+// VM streams are already bounded and buffered. Finish both writes before
+// returning the guest's status, including when a caller captures a pipe.
+function forwardGuest(result: { stdout: Buffer; stderr: Buffer }) {
+  if (result.stdout.length) writeFileSync(1, result.stdout);
+  if (result.stderr.length) writeFileSync(2, result.stderr);
+}
+
+export function execute(plan: Plan, runner: string[], args: string[], files: RunFiles = {}) {
+  const { input, collect = [], artifacts } = files;
+  if (input !== undefined || collect.length || artifacts !== undefined) {
+    if (!plan.vm || plan.viewer || plan.metal) throw new Error("File transfer requires an ARM64 CLI run in the VM");
+    if ((artifacts !== undefined || collect.length) && (!artifacts || !collect.length)) {
+      throw new Error("Use --collect with --artifacts to save files from the guest");
+    }
+    checkCollectedNames(collect);
+  }
   if (plan.metal && args.length) throw new Error("The Metal test takes no arguments");
   if (plan.vm) {
     if (plan.viewer) {
@@ -199,19 +216,17 @@ export function execute(plan: Plan, runner: string[], args: string[]) {
     }
     if (plan.metal) {
       const result = virtualMetal(plan);
-      process.stdout.write(result.stdout);
-      process.stderr.write(result.stderr);
+      forwardGuest(result);
       return result.status;
     }
-    const version = isRipgrep(plan.sha256, plan.arch) ? "--version" : "version";
-    if (!plan.standaloneVm && (args.length !== 1 || ![version, "--help"].includes(args[0]))) {
-      throw new Error("The ARM64 VM supports " + version + " and --help. Use test for the complete workload");
-    }
     return temporary(cwd => {
-      mkdirSync(join(cwd, "out"));
-      const [result] = virtualCli(plan, cwd, [args], []).cases;
-      process.stdout.write(result.stdout);
-      process.stderr.write(result.stderr);
+      if (input !== undefined) copyGuestInputs(input, cwd);
+      const { cases: [result], files } = virtualCli(plan, cwd, [args], collect);
+      forwardGuest(result);
+      if (result.status === 0 && artifacts) {
+        const saved = saveGuestFiles(artifacts, collect, files);
+        console.error("Saved " + files.length + (files.length === 1 ? " guest file in " : " guest files in ") + saved);
+      }
       return result.status;
     });
   }

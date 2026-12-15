@@ -18,6 +18,17 @@ test("ARM64 console frames preserve status, empty streams and arbitrary resource
   expect(result.files).toEqual([Buffer.from([255, 0, 10, 13, 0])]);
 });
 
+test("only a failed individual guest command can omit its explicitly requested files", () => {
+  const skipped = sample.replace("MR1 FILE 0 5 ff000a0d00", "MR1 SKIP FILES");
+  const result = decodeGuest(skipped, 1, 2);
+  expect(result.cases[0].status).toBe(1);
+  expect(result.cases[0].stderr.toString()).toBe("test");
+  expect(result.files).toEqual([]);
+  expect(() => decodeGuest(skipped.replace("CASE 0 1", "CASE 0 0"), 1, 1)).toThrow();
+  expect(() => decodeGuest(skipped, 1, 0)).toThrow();
+  expect(() => decodeGuest(skipped.replace("SKIP FILES", "OUTPUT ERROR"), 1, 1)).toThrow("64 KiB");
+});
+
 test("incomplete or repeated guest results and wrong architectures fail closed", () => {
   for (const invalid of [
     sample.replace("END 0", "END 1"), sample.replace("END 0", "shutdown"),

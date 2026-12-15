@@ -70,11 +70,14 @@ Options
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
   --prefix    Darling prefix directory (default per app and CPU)
+  --input     copy this directory into the temporary ARM64 CLI guest for run
+  --collect   return a named guest file on success (repeatable, needs --artifacts)
   --json      machine-readable output for commands other than run
-  --artifacts save reports and test outputs in a fresh subdirectory
+  --artifacts save test results or collected guest files in a fresh subdirectory
 
 Examples
   bun mac.ts run aapt2 --arch arm64 -- version
+  bun mac.ts run ripgrep --vm --input ./recipes -- -n bundleId .
   bun mac.ts check experiments/ios-app --recipe recipes/trail-kit.json
   bun mac.ts run "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json
   bun mac.ts test --arch both --artifacts ./results
@@ -147,6 +150,7 @@ export async function main(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h" }, json: { type: "boolean" },
       arch: { type: "string" }, runtime: { type: "string" }, recipe: { type: "string" },
       prefix: { type: "string" }, artifacts: { type: "string" },
+      input: { type: "string" }, collect: { type: "string", multiple: true },
       from: { type: "string" }, vm: { type: "boolean" },
       bin: { type: "string" }, output: { type: "string" }, platform: { type: "string" },
       "bundle-id": { type: "string" }, resources: { type: "string" }, tauri: { type: "boolean" },
@@ -158,7 +162,12 @@ export async function main(argv: string[]): Promise<number> {
   if (positionals.length > 2 || (separator >= 0 && mode !== "run")) {
     throw new Error("Only run accepts extra guest arguments after --");
   }
-  if (values.artifacts && mode !== "test" && mode !== "check") throw new Error("--artifacts is for check or test");
+  if ((values.input !== undefined || values.collect) && mode !== "run") {
+    throw new Error("--input and --collect are for run in the ARM64 CLI guest");
+  }
+  if (values.artifacts !== undefined && !["run", "test", "check"].includes(mode)) {
+    throw new Error("--artifacts is for check, test or run with --collect");
+  }
   const buildFlags = [values.bin, values.output, values["bundle-id"], values.resources, values.tauri, values.flutter, values.platform];
   if (mode !== "build" && buildFlags.some(v => v !== undefined)) {
     throw new Error("--output, --bin, --bundle-id, --tauri, --flutter, --platform and --resources are for build");
@@ -348,7 +357,7 @@ export async function main(argv: string[]): Promise<number> {
   const runner = selected.runtime === "probe"
     ? buildProbe(health.platforms.find(p => p.arch === selected.arch)!, jobs[0].target.suite === "counter")
     : [health.tools.darling!];
-  return execute(selected, runner, trailing);
+  return execute(selected, runner, trailing, values);
 }
 
 if (import.meta.main) {

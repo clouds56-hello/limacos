@@ -7,12 +7,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <linux/openat2.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -75,19 +77,39 @@ static int run(char *const argv[], int capture, unsigned timeout_ms) {
     return wait_child(child);
 }
 
-static size_t read_file(const char *path, unsigned char *data, size_t limit) {
-    FILE *f = fopen(path, "rb");
+static size_t read_stream(FILE *f, unsigned char *data, size_t limit) {
     if (!f) fail("open guest file");
     size_t size = fread(data, 1, limit, f);
     if (ferror(f) || fgetc(f) != EOF || fclose(f)) fail("read guest file or size limit");
     return size;
 }
 
+static size_t read_file(const char *path, unsigned char *data, size_t limit) {
+    return read_stream(fopen(path, "rb"), data, limit);
+}
+
+// Only return ordinary files inside the guest's working directory. Avoid
+// following symlinks in any component or blocking on a named pipe.
+static size_t read_output(const char *name, unsigned char *data, size_t limit) {
+    struct open_how how = {
+        .flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV,
+    };
+    struct stat st;
+    int fd = syscall(SYS_openat2, AT_FDCWD, name, &how, sizeof(how));
+    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size > (off_t)limit) {
+        puts("MR1 OUTPUT ERROR");
+        exit(1);
+    }
+    return read_stream(fdopen(fd, "rb"), data, limit);
+}
+
 // Hex makes stdout, stderr and the small binary resources transparent to
 // the serial console's line discipline. The host rejects incomplete frames.
 static void emit(const char *type, unsigned index, const char *path) {
     unsigned char data[MAX_DATA];
-    size_t n = read_file(path, data, sizeof(data));
+    size_t n = !strcmp(type, "FILE") ? read_output(path, data, sizeof(data))
+                                    : read_file(path, data, sizeof(data));
     printf("MR1 %s %u %zu ", type, index, n);
     for (size_t i = 0; i < n; ++i) printf("%02x", data[i]);
     puts("");
@@ -95,7 +117,7 @@ static void emit(const char *type, unsigned index, const char *path) {
 
 static int output_count(void) {
     DIR *dir = opendir("out");
-    if (!dir && errno == ENOENT) return 0;
+    if (!dir && (errno == ENOENT || errno == ENOTDIR)) return 0;
     if (!dir) fail("output directory");
     int count = 0;
     struct dirent *item;
@@ -127,7 +149,7 @@ static void start_display(void) {
     fail("X display");
 }
 
-static void run_case(unsigned index, const char *file, int desktop) {
+static int run_case(unsigned index, const char *file, int desktop) {
     unsigned char data[MAX_DATA];
     size_t size = read_file(file, data, sizeof(data));
     char *argv[MAX_ARGS + 5] = {"darling", "exec", APP};
@@ -156,6 +178,7 @@ static void run_case(unsigned index, const char *file, int desktop) {
     printf("MR1 CASE %u %d %d\n", index, status, output_count());
     emit("STDOUT", index, HOME "/stdout");
     emit("STDERR", index, HOME "/stderr");
+    return status;
 }
 
 static int workload(void) {
@@ -191,11 +214,13 @@ static int workload(void) {
         run((char *[]){"cp", "-R", "/input/lib", HOME "/prefix/usr/local/", NULL}, 0, 0)))
         fail("desktop libraries");
     char path[64];
-    for (unsigned i = 0; ; ++i) {
+    unsigned i = 0;
+    int status = 0;
+    for (; ; ++i) {
         snprintf(path, sizeof(path), "/input/case-%u", i);
         if (access(path, F_OK)) break;
         if (desktop && i && run((char *[]){"darling", "--help", NULL}, 1, 0)) fail("reopen prefix");
-        run_case(i, path, desktop);
+        status = run_case(i, path, desktop);
     }
     // The desktop worker shuts down Darling before checking saved state.
     if (!desktop && run((char *[]){"darling", "shutdown", NULL}, 0, 0)) fail("Darling shutdown");
@@ -205,6 +230,13 @@ static int workload(void) {
     char name[256];
     unsigned index = 0;
     while (fgets(name, sizeof(name), files)) {
+        // Preserve an individual command's failure and diagnostics even
+        // if the requested output was never created.
+        if (i == 1 && status) {
+            puts("MR1 SKIP FILES");
+            break;
+        }
+        if (!strchr(name, '\n')) fail("invalid output name");
         name[strcspn(name, "\n")] = 0;
         emit("FILE", index++, name);
     }

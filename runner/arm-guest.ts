@@ -9,6 +9,7 @@ import { prepareArmWebKit, webLibraries } from "./arm-webkit";
 import { installation, verifyDarling, type ManagedDarling } from "./darling";
 import { cacheAsset, fileHash, runnerHome, verifyHash, type Asset } from "./download";
 import { buildDisplayClient, viewGuest } from "./display";
+import { checkCollectedNames } from "./guest-files";
 import { capture } from "./process";
 import { root, sha256, verifyElf } from "./runtime";
 
@@ -60,11 +61,14 @@ export function armGuest() {
 
 export type ArmGuest = ReturnType<typeof armGuest>;
 
-// Only the host's fixture defines output names. Treat console text as data,
+// Only the host defines output names. Treat console text as data,
 // require the exact number of frames and reject truncated or replayed runs.
 export function decodeGuest(consoleText: string, steps: number, outputs: number) {
   const lines = consoleText.replaceAll("\r", "").split("\n").filter(line => line.startsWith("MR1 "));
   if (lines.includes("MR1 TIMEOUT")) throw new Error("Darling command timed out inside the ARM64 VM");
+  if (lines.includes("MR1 OUTPUT ERROR")) {
+    throw new Error("Missing or invalid guest output. Expected a regular file of at most 64 KiB");
+  }
   const desktop = lines.find(line => line.startsWith("MR1 DESKTOP "));
   if (desktop) {
     const detail = Buffer.from((desktop.split(" ")[4] ?? "").slice(-3072), "hex").toString();
@@ -98,7 +102,9 @@ export function decodeGuest(consoleText: string, steps: number, outputs: number)
       stdout: data("STDOUT", i), stderr: data("STDERR", i),
     };
   });
-  const files = Array.from({ length: outputs }, (_, i) => data("FILE", i));
+  const skipped = outputs > 0 && steps === 1 && cases[0].status !== 0 && lines[cursor] === "MR1 SKIP FILES";
+  if (skipped) cursor++;
+  const files = Array.from({ length: skipped ? 0 : outputs }, (_, i) => data("FILE", i));
   if (cursor !== lines.length - 1) throw new Error("Unexpected guest frames");
   return { cases, files };
 }
@@ -167,6 +173,7 @@ export function runArmGuest(
   guest: ArmGuest, program: Buffer | DesktopProgram, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
   graphics?: "metal" | { viewer: string },
 ) {
+  checkCollectedNames(outputs);
   if (!guest.emulator || !guest.compiler || !guest.runtime || guest.missing.length) {
     throw new Error("ARM64 guest unavailable. " + guest.missing.join(", "));
   }
