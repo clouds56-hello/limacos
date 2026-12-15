@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { resourceName } from "./app";
 import { sha256 } from "./probe";
 import { capture, temporary, type Evidence } from "./process";
 import { diagnostic } from "./privacy";
@@ -23,6 +24,7 @@ export type Recipe = {
   version?: string;
   sha256?: string;
   compatibility?: "deephud" | "butterfly" | "tauri" | "flutter" | "uikit";
+  build?: { name: string; bin?: string; resources?: string };
   window?: WindowTest;
   inputs?: Record<string, string>;
   checks?: Check[];
@@ -47,7 +49,7 @@ function checkInput(name: string, content: unknown) {
 // Ingredients are data only. No command strings or hooks run on the host.
 export function readRecipe(path: string): Recipe {
   const recipe: unknown = JSON.parse(readFileSync(path, "utf8"));
-  fields(recipe, ["id", "bundleId", "version", "sha256", "checks", "manual", "compatibility", "inputs", "window"]);
+  fields(recipe, ["id", "bundleId", "version", "sha256", "checks", "manual", "compatibility", "inputs", "window", "build"]);
   assert.ok(typeof recipe.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(recipe.id), "Invalid recipe ID");
   for (const key of ["bundleId", "version", "sha256"]) {
     if (key in recipe) assert.ok(typeof recipe[key] === "string" && recipe[key], "Expected " + key);
@@ -92,6 +94,25 @@ export function readRecipe(path: string): Recipe {
           && check.timeoutMs > 0 && check.timeoutMs <= 2_147_483_647, "Invalid timeoutMs");
       }
     }
+  }
+  // Only the explicit check command builds the user's project. A recipe
+  // never chooses a project directory, compiler, command line or output path.
+  if ("build" in recipe) {
+    fields(recipe.build, ["name", "bin", "resources"]);
+    const build = recipe.build;
+    assert.ok(("window" in recipe || "checks" in recipe) && (!("compatibility" in recipe) || development),
+      "Build recipes need automated checks for a development project");
+    assert.ok(typeof build.name === "string" && resourceName(build.name) && build.name.length <= 120,
+      "Expected a product name without a path or .app suffix");
+    if ("resources" in build) {
+      assert.ok("window" in recipe && recipe.compatibility !== "flutter" && typeof build.resources === "string" &&
+        build.resources.split("/").every(resourceName), "Expected a project-relative resources directory");
+    }
+    if ("bin" in build) {
+      assert.ok(recipe.compatibility !== "flutter" && recipe.compatibility !== "uikit" &&
+        typeof build.bin === "string" && /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(build.bin), "Expected a Rust binary target");
+    }
+    if ("checks" in recipe) assert.ok(!recipe.bundleId && !recipe.version, "A CLI build has no bundle metadata");
   }
   return recipe as Recipe;
 }

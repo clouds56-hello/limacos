@@ -11,7 +11,7 @@ export function viewerRequirements() {
       if (result.exitCode !== 0) missing.push(lib + " development files");
     }
   }
-  if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) missing.push("A Linux desktop display. Use test for headless checks");
+  if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) missing.push("a Linux desktop display (use test for headless checks)");
   return missing;
 }
 

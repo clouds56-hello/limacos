@@ -1,5 +1,6 @@
 {
   "id": "signal-desk",
+  "build": { "name": "Signal Desk" },
   "bundleId": "org.example.signal-desk",
   "version": "0.1.0",
   "compatibility": "tauri",

@@ -9,6 +9,8 @@ import { capture, evidence, type Evidence } from "./process";
 import { isRipgrep, verifyRipgrep } from "./ripgrep";
 import type { Health } from "./platform";
 import type { Plan, Target } from "./plan";
+import type { verifyFile } from "./signature";
+import type { verifyBundle } from "./app";
 import { checkRecipe, type Recipe } from "./recipe";
 import { forDisplay } from "./privacy";
 
@@ -19,7 +21,9 @@ type Result = Plan & Evidence & {
   error?: string;
 };
 
-export function runTests(jobs: Job[], health: Health, destination?: string) {
+export type Verification = ReturnType<typeof verifyFile> | ReturnType<typeof verifyBundle>;
+
+export function runTests(jobs: Job[], health: Health, destination?: string, verification?: Verification) {
   let artifacts: string | undefined;
   if (destination) {
     mkdirSync(destination, { recursive: true });
@@ -94,7 +98,7 @@ export function runTests(jobs: Job[], health: Health, destination?: string) {
     }
   }
   const report = forDisplay({
-    started, host: health.host, tools: health.tools, artifacts, results,
+    started, host: health.host, tools: health.tools, artifacts, verification, results,
     passed: results.length > 0 && results.every(r => r.status === "passed"),
   });
   if (artifacts) writeFileSync(join(artifacts, "report.json"), JSON.stringify(report, null, 2) + "\n");

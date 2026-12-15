@@ -1,5 +1,6 @@
 {
   "id": "orbit-atlas",
+  "build": { "name": "Orbit Atlas" },
   "bundleId": "org.example.orbit-atlas",
   "version": "0.1.0",
   "compatibility": "flutter",

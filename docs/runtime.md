@@ -29,6 +29,10 @@ bun mac.ts run aapt2 --arch arm64 -- version
 - Use `bun mac.ts run butterfly --vm` on an Intel desktop for a live ARM64 window. Runner-built apps need their window recipe, for example `bun mac.ts run "./Trail Kit.app" --vm --recipe recipes/trail-kit.json`. Install `c++`, `pkg-config` and development files for Qt 6 Widgets, X11 and Xtst. This streams the main window only. The host sends mouse and keyboard events. The guest has no access to your display, clipboard, system tray or files. Quit in the app for its exit status. Closing the viewer discards the temporary session and returns 130.
 - Setup accepts `--from ./archives` for offline installation. Retain the pinned downloads directory including the guest Linux packages and ARM64 Bun zip. The VM uses its own copies of the runtime libraries. The ARM64 DeepHUD profile adapts WebKit thread storage and the ARM64 Butterfly profile allows longer Vulkan fence waits during software shader compilation.
 
+## Repeated project checks
+
+After the corresponding setup above, use `bun mac.ts check experiments/rust-app --recipe recipes/color-notes.json --artifacts ./results` for a temporary build, signature verification and window test. Add `--arch both` on Intel Linux to test the same universal product on Intel and translated ARM64. The report retains the verification details and test results. Use `build` for a product you want to keep. The sample recipes also cover the Rust CLI, Tauri, Flutter and iOS projects. Only build source code you trust.
+
 ## ARM64 iOS development test
 
 On Intel Linux, use the Rust, Clang, LLVM, inspection and ARM64 VM prerequisites above. The included Trail Kit sample uses a Rust static library, an Objective-C delegate and one signed text asset. Its output name sets the window title.
@@ -41,6 +45,8 @@ bun mac.ts verify-signature "./Trail Kit.app"
 bun mac.ts setup desktop --arch arm64 --vm
 bun mac.ts test "./Trail Kit.app" --vm --recipe recipes/trail-kit.json --artifacts ./results
 ```
+
+For the next edit, run `bun mac.ts check experiments/ios-app --recipe recipes/trail-kit.json`. On Intel Linux this selects the ARM64 VM automatically.
 
 The device executable uses a small UIKit adapter on Darling. It supports one window, a view controller, views, labels and simple buttons. Use `--platform ios-simulator` with a new output directory to build and verify both simulator CPUs. Simulator execution is unsupported. These ad hoc signatures provide no device provisioning or Apple approval.
 

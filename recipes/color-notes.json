@@ -1,5 +1,6 @@
 {
   "id": "color-notes",
+  "build": { "name": "Color Notes", "resources": "resources" },
   "bundleId": "org.example.color-notes",
   "version": "0.1.0",
   "window": {

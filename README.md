@@ -34,6 +34,24 @@ bun mac.ts run counter --arch arm64
 
 The guest owns the count, button callbacks and layout. A native Qt helper renders widgets. The headless test clicks the buttons, checks `00 → 01 → 02 → 01 → 00` and waits for a guest-initiated quit. This covers a small Objective-C interface.
 
+## Check a project after each edit
+
+Once the relevant [Rust](#build-and-test-a-rust-cli), [AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application), [Flutter](#build-a-flutter-widget-application) or [iOS](#build-and-test-an-arm64-ios-application) prerequisites are installed, use one command per project. Use trusted source code. Local builds may execute project scripts and procedural macros.
+
+```sh
+bun mac.ts check experiments/rust-cli --recipe recipes/count-lines.json
+bun mac.ts check experiments/rust-app --recipe recipes/color-notes.json
+bun mac.ts check experiments/tauri-app --recipe recipes/signal-desk.json
+bun mac.ts check experiments/flutter-app --recipe recipes/orbit-atlas.json
+bun mac.ts check experiments/ios-app --recipe recipes/trail-kit.json --artifacts ./results
+```
+
+`check` builds in a fresh temporary directory, verifies the ad hoc signature, checks the executable's identity and runs the recipe. It removes the temporary product even on failure and reuses compiler caches. Add `--json` for machine-readable results. The saved report includes the signature checks and test hashes. Use `build` to keep an executable or app for interactive use.
+
+macOS checks default to the Linux host CPU. On Intel Linux, add `--arch both` to build a universal product and check both slices, or `--vm` to check ARM64 alone. The UIKit recipe always targets ARM64. These translated checks need the [ARM64 guest](#run-arm64-darling-on-intel-linux).
+
+For your own [recipe](recipes), add a `build` object with a `name` without a directory or `.app` suffix. Use `resources` for a real subdirectory of the project and `bin` to select a Rust binary target when needed. The `compatibility` field selects the Tauri, Flutter or UIKit builder. A plain window recipe uses Rust with AppKit. A CLI recipe uses a Cargo binary. The separate `test` and `run` commands never build a project from a recipe.
+
 ## Runtime selection
 
 The project plays the developer-facing role. The [Winetricks](https://github.com/Winetricks/winetricks) idea is repeatable per-app setup. The [Proton](https://github.com/ValveSoftware/Proton) idea is a tested combination of runtime components with a single launch command. [Darling](https://github.com/darlinghq/darling) is the candidate for general macOS APIs. The local Rust probe is a small reference implementation for known test inputs.

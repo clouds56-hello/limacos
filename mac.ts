@@ -22,10 +22,11 @@ import { isRipgrep, ripgrepPath, setupRipgrep } from "./runner/ripgrep";
 import { buildProbe } from "./runner/probe";
 import { execute } from "./runner/launch";
 import { plan, resolveTarget, type Plan } from "./runner/plan";
+import { checkProject } from "./runner/project";
 import { readRecipe } from "./runner/recipe";
 import { diagnostic, forDisplay } from "./runner/privacy";
 import { packaged, readBundle, root } from "./runner/runtime";
-import { runTests, type Job } from "./runner/test";
+import { runTests, type Job, type Verification } from "./runner/test";
 
 const help = `Build and test macOS and selected iOS applications on Linux
 
@@ -39,6 +40,7 @@ const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup signing [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
+  bun mac.ts check <project> --recipe <file> [--arch both] [--vm] [--artifacts directory] [--json]
   bun mac.ts build <Cargo project> [--bin name] [--arch both] [--output file]
   bun mac.ts build <Cargo project> --bundle-id <id> [--resources dir] [--output name.app] [--arch both]
   bun mac.ts build <Tauri project> --tauri [--output name.app] [--arch both]
@@ -55,7 +57,7 @@ Targets
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
-  --arch      arm64 | x86_64 | native | auto | both (plan, test, setup, build or prepare)
+  --arch      arm64 | x86_64 | native | auto | both (plan, test, setup, check, build or prepare)
   --platform  macos (default) | ios (ARM64 UIKit subset) | ios-simulator (build only)
   --from      install pinned archives offline from a local directory
   --vm        include ARM64 guest assets at setup or use the VM for ARM64 runs and tests
@@ -73,6 +75,7 @@ Options
 
 Examples
   bun mac.ts run aapt2 --arch arm64 -- version
+  bun mac.ts check experiments/ios-app --recipe recipes/trail-kit.json
   bun mac.ts run "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json
   bun mac.ts test --arch both --artifacts ./results
   bun mac.ts plan ./DeepHUD.app --recipe recipes/deephud.json`;
@@ -105,7 +108,24 @@ function showPlan(p: Plan) {
   for (const step of p.manual ?? []) console.log("  [ ] " + step);
 }
 
+function showSignature(report: Verification) {
+  if (report.signature === "ad hoc (rcodesign)") {
+    if (report.mobile === "ios") console.log("ARM64 iOS device target for compatibility tests. No provisioning profile");
+    if (report.mobile === "ios-simulator") console.log("iOS Simulator target. Build and verification only");
+    console.log("Verified bundle " + report.identifier + " and " + report.resourceCount + " resources");
+    for (const lib of report.frameworks ?? []) {
+      console.log("Verified " + lib.name + ".framework  " + lib.slices.map(s => s.arch).join(", ") +
+        "  " + lib.resourceCount + " resources");
+    }
+  }
+  console.log("Executable SHA-256 " + report.sha256);
+  for (const slice of report.slices) {
+    console.log("Verified " + slice.arch + " ad hoc signature  " + slice.pages + " pages");
+  }
+}
+
 function showReport(report: ReturnType<typeof runTests>) {
+  if (report.verification) showSignature(report.verification);
   for (const r of report.results) {
     const route = r.runtime + (r.translator ? " via " + r.translator : "");
     console.log(r.status.toUpperCase().padEnd(8) + " " + r.arch + " " + r.name + "  " + route + "  " + r.elapsedMs + "ms");
@@ -138,10 +158,19 @@ export async function main(argv: string[]): Promise<number> {
   if (positionals.length > 2 || (separator >= 0 && mode !== "run")) {
     throw new Error("Only run accepts extra guest arguments after --");
   }
-  if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
+  if (values.artifacts && mode !== "test" && mode !== "check") throw new Error("--artifacts is for check or test");
   const buildFlags = [values.bin, values.output, values["bundle-id"], values.resources, values.tauri, values.flutter, values.platform];
   if (mode !== "build" && buildFlags.some(v => v !== undefined)) {
     throw new Error("--output, --bin, --bundle-id, --tauri, --flutter, --platform and --resources are for build");
+  }
+  if (mode === "check") {
+    if (!input || !values.recipe || values.from !== undefined || values.runtime !== undefined ||
+      values.prefix !== undefined || values["cli-only"]) {
+      throw new Error("Expected check <project> --recipe <file> [--arch both] [--vm] [--artifacts directory]");
+    }
+    const report = await checkProject(input, readRecipe(values.recipe), values);
+    values.json ? print(report) : showReport(report);
+    return report.passed ? 0 : 1;
   }
   if (mode === "build" || mode === "verify-signature") {
     if (!input || values.from !== undefined || values.vm || values.prefix || values.recipe || values.runtime ||
@@ -173,19 +202,7 @@ export async function main(argv: string[]): Promise<number> {
     if (values.json) print(report);
     else {
       if ("output" in report) console.log("Built " + report.output);
-      if (report.signature === "ad hoc (rcodesign)") {
-        if (report.mobile === "ios") console.log("ARM64 iOS device target for compatibility tests. No provisioning profile");
-        if (report.mobile === "ios-simulator") console.log("iOS Simulator target. Build and verification only");
-        console.log("Verified bundle " + report.identifier + " and " + report.resourceCount + " resources");
-        for (const lib of report.frameworks ?? []) {
-          console.log("Verified " + lib.name + ".framework  " + lib.slices.map(s => s.arch).join(", ") +
-            "  " + lib.resourceCount + " resources");
-        }
-      }
-      console.log("Executable SHA-256 " + report.sha256);
-      for (const slice of report.slices) {
-        console.log("Verified " + slice.arch + " ad hoc signature  " + slice.pages + " pages");
-      }
+      showSignature(report);
     }
     return 0;
   }

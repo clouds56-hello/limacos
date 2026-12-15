@@ -85,7 +85,7 @@ export function plan(
     notes.push("Interactive ARM64 window. Closing the viewer discards the VM and its temporary files");
   } else if (guest && mode === "plan" && (matchesProfile || window)) {
     const required = viewerRequirements();
-    notes.push(required.length ? "For interactive run --vm also provide " + required.join(", ") :
+    notes.push(required.length ? "Interactive run --vm also needs " + required.join(", ") :
       "Interactive ARM64 viewer prerequisites found");
   }
   if (target.metal) {

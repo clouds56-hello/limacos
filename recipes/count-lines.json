@@ -1,5 +1,6 @@
 {
   "id": "count-lines",
+  "build": { "name": "count-lines-macos" },
   "inputs": {
     "notes file.txt": "one\ntwo\n第三行",
     "empty.txt": ""
