@@ -7,23 +7,43 @@ function dimensions(width: number, height: number) {
   return width * height;
 }
 
-// Xvfb at 24-bit depth on the two supported little-endian CPUs returns a
-// TrueColor ZPixmap. The XWD header itself uses network byte order.
+// A tooltip over the window can make xwd composite into a DirectColor
+// image. Only the identity color ramps give the same RGB values as the
+// usual TrueColor capture. XWD header and color fields are big-endian.
+function linearColors(data: Buffer, offset: number) {
+  for (let i = 0; i < 256; i++, offset += 12) {
+    if (data.readUInt32BE(offset) !== i * 0x010101 ||
+        data.readUInt16BE(offset + 4) !== i * 257 ||
+        data.readUInt16BE(offset + 6) !== i * 257 ||
+        data.readUInt16BE(offset + 8) !== i * 257) return false;
+  }
+  return true;
+}
+
 export function readWindow(data: Buffer): Frame {
   if (data.length < 100) throw new Error("Missing XWD header");
   const header = Array.from({ length: 25 }, (_, i) => data.readUInt32BE(i * 4));
   const [size, version, format, depth, width, height, offset, order] = header;
   const count = dimensions(width, height);
   const start = size + 12 * header[19];
+  const stride = header[12];
+  const packed = header[11] === 24 && header[13] === 5 && header[10] === 8 &&
+    header[17] === 8 && header[18] === 256 && header[19] === 256;
   if (size < 100 || version !== 7 || format !== 2 || depth !== 24 || offset !== 0 || order !== 0 ||
-      header[11] !== 32 || header[12] !== width * 4 || header[13] !== 4 ||
+      stride !== width * 4 || (!packed && (header[11] !== 32 || header[13] !== 4)) ||
       header[14] !== 0xff0000 || header[15] !== 0xff00 || header[16] !== 0xff ||
-      start + count * 4 !== data.length) throw new Error("Expected 24-bit Xvfb TrueColor pixels");
+      start + height * stride !== data.length || (packed && !linearColors(data, size))) {
+    throw new Error("Expected 24-bit Xvfb pixels with linear RGB channels");
+  }
   const pixels = Buffer.allocUnsafe(3 * count);
-  for (let i = start, j = 0; i < data.length; i += 4) {
-    pixels[j++] = data[i + 2];
-    pixels[j++] = data[i + 1];
-    pixels[j++] = data[i];
+  // Packed BGR rows still reserve the same stride as 32-bit BGRX rows.
+  for (let y = 0, j = 0; y < height; y++) {
+    let i = start + y * stride;
+    for (let x = 0; x < width; x++, i += packed ? 3 : 4) {
+      pixels[j++] = data[i + 2];
+      pixels[j++] = data[i + 1];
+      pixels[j++] = data[i];
+    }
   }
   return { width, height, pixels };
 }

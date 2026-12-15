@@ -95,7 +95,7 @@ On ARM64 the first JavaScriptCore thread lookup failed. Four frameworks in this 
 ### What the desktop test verifies
 
 1. On a private Xvfb display and session bus, the [worker](../runner/desktop-worker.ts) finds the real DeepHUD window and looks up the tray's enabled actions by their labels. It sends a mouse click to Start and requires two changes in the shapes of the timer digits.
-2. It uses the D-Bus menu to pause and verifies the digits stay fixed for 2.1 seconds. It resumes, checks that the digits advance, pauses again and switches to compact mode.
+2. It uses the D-Bus menu to pause and requires at least three matching digit images over 2.1 seconds. It resumes, checks that the digits advance and pauses again. A notification can cover the compact button, so the test waits for the button to change color and the icon to move on hover before clicking. The [XWD reader](../runner/frame.ts) handles the packed pixel layout that can appear during a hover and verifies its color ramps.
 3. The worker waits for the paused timer and compact setting to reach WebKit's local storage before choosing Quit. This matters because the resize can finish before the setting is written. The [runner](../runner/desktop.ts) checks the store read-only after Darling shuts down.
 4. It reopens the same prefix on a fresh bus, clicks Resume in the [recovery dialog](../experiments/darling/evidence/recovery.png), observes the [compact timer](../experiments/darling/evidence/recovered.png) advancing and pauses it. After the second clean exit, the saved elapsed time must be greater than the first one.
 

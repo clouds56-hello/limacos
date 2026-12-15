@@ -29,7 +29,17 @@ export function recoveryDialog(frame: Frame) {
 
 export function active(frame: Frame, running: boolean, compact = false) {
   const [w, h, x, y] = compact ? [280, 86, 206, 43] : [340, 286, 130, 251];
-  return frame.width === w && frame.height === h && green(frame, x - 8, y) && green(frame, x, y) === running;
+  if (frame.width !== w || frame.height !== h || !green(frame, x - 8, y)) return false;
+  return running ? green(frame, x, y) && neutral(frame, x - 3, y, 0, 155) && neutral(frame, x + 2, y, 0, 155)
+    : [-2, 0, 2].every(dx => neutral(frame, x + dx, y, 0, 72));
+}
+
+// The pause notification animates over this button. The unhovered minus
+// can still be visible through it. On hover WebKit moves the glyph up
+// one pixel, darkens it and changes the button's background.
+export function compactHovered(frame: Frame) {
+  return active(frame, false) && neutral(frame, 278, 21, 213, 233) &&
+    [276, 278, 280].every(x => neutral(frame, x, 27, 0, 64));
 }
 
 // Exclude notifications, controls and the rest of the animated UI. Compare
@@ -49,6 +59,27 @@ export function digits(frame: Frame) {
   }
   assert.ok(ink > 100 && ink < mask.length / 2, "Timer digits are not visible");
   return sha256(mask);
+}
+
+// A single frame with a play icon is insufficient evidence of a pause.
+// Require multiple identical digit masks throughout a settled interval.
+export function pausedTimer(compact: boolean) {
+  let previous = "";
+  let since = 0;
+  let samples = 0;
+  return (frame: Frame, now = performance.now()) => {
+    if (!active(frame, false, compact)) {
+      previous = "";
+      return false;
+    }
+    const current = digits(frame);
+    if (previous !== current) {
+      previous = current;
+      since = now;
+      samples = 0;
+    }
+    return ++samples >= 3 && now - since >= 2100;
+  };
 }
 
 export function ready(frame: Frame) {

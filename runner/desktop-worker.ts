@@ -4,7 +4,7 @@ import { strict as assert } from "node:assert";
 import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { capture } from "./process";
 import { packFrame, readWindow, toPng, type Frame } from "./frame";
-import { active, digits, partialRecovery, ready, recoveryDialog, savedTimer } from "./timer";
+import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "./timer";
 import { discardPrompt, drawn, editor, pen, stroke, templates } from "./canvas";
 import { matchesWindow, windowPattern, windowTest } from "./window";
 
@@ -229,20 +229,28 @@ async function desktop(phase: string, cmd: string[]) {
     save(current, reopen ? "recovered" : "running");
 
     event("toggle");
-    const paused = await frame("pause via tray", f => active(f, false, reopen));
-    const time = digits(paused);
-    await Bun.sleep(2100);
-    const later = screenshot(id);
-    assert.ok(active(later, false, reopen) && digits(later) === time, "Timer changed while paused");
+    const paused = await frame("2.1 seconds of stable digits after tray pause", pausedTimer(reopen));
 
     if (!reopen) {
+      const time = digits(paused);
       save(paused, "paused");
       event("toggle");
       const resumed = await frame("resume via tray", f => active(f, true) && digits(f) !== time);
       save(resumed, "resumed");
       event("toggle");
-      // A pause notification covers the compact-mode control temporarily.
-      await frame("compact-mode button", f => active(f, false) && f.pixels[3 * (28 * f.width + 278) + 1] < 160);
+      await frame("second pause via tray", f => active(f, false));
+      command(["xdotool", "mousemove", "--window", id, "278", "28"]);
+      // A passing notification can intercept the click. Require sustained
+      // hover feedback before pressing the button.
+      let hoveredSince = 0;
+      await frame("hover over the compact-mode button", f => {
+        if (!compactHovered(f)) {
+          hoveredSince = 0;
+          return false;
+        }
+        hoveredSince ||= performance.now();
+        return performance.now() - hoveredSince >= 500;
+      });
       click(278, 28);
       const small = await frame("compact mode", f => active(f, false, true));
       save(small, "compact");

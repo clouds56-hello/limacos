@@ -42,6 +42,34 @@ test("unexpected XWD layouts and lengths are rejected before reading the pixels"
   expect(() => readWindow(xwd().subarray(0, -1))).toThrow();
 });
 
+test("composited XWD captures use packed BGR inside each padded row and linear lookup tables", () => {
+  const start = 108 + 12 * 256;
+  const data = Buffer.alloc(start + 16);
+  xwd().copy(data, 0, 0, 108);
+  for (const [i, value] of [[5, 2], [10, 8], [11, 24], [13, 5], [19, 256], [21, 2]]) {
+    data.writeUInt32BE(value, 4 * i);
+  }
+  for (let i = 0; i < 256; i++) {
+    const pos = 108 + i * 12;
+    data.writeUInt32BE(i * 0x010101, pos);
+    for (const offset of [4, 6, 8]) data.writeUInt16BE(i * 257, pos + offset);
+  }
+  data.set([3, 2, 1, 6, 5, 4, 190, 185, 9, 8, 7, 12, 11, 10, 190, 185], start);
+  expect(readWindow(data)).toEqual({
+    width: 2, height: 2, pixels: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
+  });
+  for (const offset of [0, 4, 6, 8]) {
+    const changed = Buffer.from(data);
+    changed[108 + 12 * 255 + offset] ^= 1;
+    expect(() => readWindow(changed)).toThrow("linear RGB");
+  }
+  for (const [i, value] of [[10, 32], [11, 32], [12, 6], [13, 4], [17, 7], [18, 255], [19, 255]]) {
+    const changed = Buffer.from(data);
+    changed.writeUInt32BE(value, 4 * i);
+    expect(() => readWindow(changed)).toThrow("linear RGB");
+  }
+});
+
 test("the ARM64 window transfer is bounded and rejects corrupt or incomplete data", () => {
   const frame = readWindow(xwd());
   const packed = packFrame(frame);
