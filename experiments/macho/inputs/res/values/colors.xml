@@ -1,0 +1,7 @@
+<resources>
+  <color name="leaf">#117744</color>
+  <string name="label" formatted="false">First 10%</string>
+  <integer name="size">73</integer>
+  <dimen name="spacing">12dp</dimen>
+  <bool name="enabled">true</bool>
+</resources>

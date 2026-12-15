@@ -1,0 +1,71 @@
+# Compatibility study
+
+15 December 2026 · [Developer commands](../README.md) · [Reproduce the experiment](../experiments/macho/README.md)
+
+## Who owns each part
+
+The developer runner owns app discovery, architecture selection, per-app setup, test recipes, prepared runtimes and reports. An operating-system runtime supplies Darwin services and frameworks. CPU translation is a separate capability of each runtime. A translator can execute instructions but cannot supply the missing frameworks.
+
+| Layer | Implemented locally | Next evidence needed |
+| --- | --- | --- |
+| Developer workflow | Bun CLI, JSON recipes, persistent app prefixes for Darling, build and reuse the Linux runners, exit codes and saved test evidence | Run one recipe against two real backends |
+| macOS API compatibility | Small Rust probe for reviewed files and a controlled GUI test. Darling adapter tested with a process that records arguments and environment | Real Darling process, unmodified third-party bundle, visible UI and working callbacks |
+| CPU | Native x86_64 and [QEMU Linux user mode](https://www.qemu.org/docs/master/user/main.html) for ARM64 on the same host | Native ARM64 Linux, then the reverse direction on that machine |
+| Application distribution | No dependency on Xcode for these tests | App linking, signing, notarization and target-device checks remain distinct |
+
+### What actually ran
+
+A Linux process with the target CPU ABI maps each Mach-O image at its preferred address, resolves imports, verifies the mapped text, protects pages, runs initializers and enters the original program. QEMU translates the ARM64 Linux process, including the instructions in its mapped Mach-O image. QEMU never has to parse the Mac executable.
+
+| Observed on x86_64 Linux | macOS arm64 | macOS x86_64 |
+| --- | --- | --- |
+| AAPT2 minimum macOS version | 11.0 | 10.14 |
+| Intact `__TEXT` bytes | 4,358,144 | 4,665,344 |
+| `LC_MAIN` offset | `0x127c` | `0x1380` |
+| Undefined symbols / import slots / initializers | 214 / 218 / 20 | 214 / 218 / 20 |
+| Version, help, malformed XML, missing file and two compile workflows | Passed | Passed |
+| Compiled directory | 2,744 bytes, identical to Linux | 2,744 bytes, identical to Linux |
+| Counter | Five clicks, two captures | Same results and PNG bytes |
+
+[AAPT2](https://developer.android.com/tools/aapt2) is a favorable first target. Its only direct dynamic library is `libSystem.B.dylib`. The ABI differences still matter for file metadata, directories, character classification, thread-local data and mutexes. A one-off development measurement disabled selected Intel function bindings one at a time. At least 56 were reached across the test workload, including 30 for the version query. That is a lower bound for the tested code paths.
+
+The counter tests calls in both directions across the guest ABI. Only widget descriptions, button identifiers and synchronization messages cross a pipe to native Qt. No Qt libraries for the translated CPU are required. Qt handles actual offscreen pointer events. The guest supplies the Objective-C action handlers. A general GUI needs a real dynamic loader, Objective-C runtime, AppKit and other services.
+
+**A translator that works for this probe does not automatically work for Darling.** The [Darling December report](https://blog.darlinghq.org/2026/12/03/steam-webkit-and-the-road-to-mac-os-9/) describes experimental Intel-on-ARM64 execution with [FEX](https://github.com/FEX-Emu/FEX). ARM64-on-Intel is the opposite direction and is described there as planned work. The runner requires matching CPU architectures for Darling until there is a tested path for its loader, server, IPC and child processes.
+
+## What to build next
+
+1. **Benchmark [Darling](https://github.com/darlinghq/darling).** Pin a revision, set `DARLING_BIN` and run `bun mac.ts test aapt2 --runtime darling --arch native --recipe recipes/aapt2.json` on each Linux host. Darling already tackles Mach-O loading, Mach services and Apple framework compatibility. The [3 December project report](https://blog.darlinghq.org/2026/12/03/steam-webkit-and-the-road-to-mac-os-9/) demonstrates macOS VLC and a rendering WebKit build. It also notes build-time constraints for WebKit in CI. Confirm the chosen build includes WebKit. The [June release](https://github.com/darlinghq/darling/releases/tag/v0.1.20260608) predates that report. These are upstream results.
+2. **Test an unmodified GUI bundle.** Use macOS VLC as an upstream control if needed, then [DeepHUD](https://github.com/hktjayaranga/deephud) as the first Tauri target. The project lists Intel Mac and Linux downloads with checksums. A timer exposes state changes we can measure. Keep the application files unchanged.
+3. **Use each failure to choose the next fix.** Record the first missing library, symbol, selector or service. Reduce it to a small regression test. Prefer a fix in the shared runtime where practical. Evaluate [Cider](https://github.com/overby-me/cider) if its Rust kernel emulation and Wayland backend are a better fit. Its maintainers describe GUI support as early. Review GPL and per-component licenses before incorporating either codebase.
+
+### Acceptance test for DeepHUD
+
+DeepHUD v1.0.0 has several launch dependencies. Its [configuration](https://github.com/hktjayaranga/deephud/blob/v1.0.0/src-tauri/tauri.conf.json) requests a transparent, always-on-top, borderless window and preloads SQLite. Its [Rust setup](https://raw.githubusercontent.com/hktjayaranga/deephud/v1.0.0/src-tauri/src/lib.rs) propagates errors from tray creation and then starts a scheduler. A tray failure can therefore stop startup before we see the timer. The tray's Start / Pause item also gives us a way to test a Rust event reaching the web UI.
+
+- Pin [v1.0.0](https://github.com/hktjayaranga/deephud/releases/tag/v1.0.0), verify the package checksums, and extract the matching ARM64 or Intel `.app`. Its [release workflow](https://raw.githubusercontent.com/hktjayaranga/deephud/v1.0.0/.github/workflows/release.yml) targets ARM64 and Intel macOS, plus x86_64 Linux. Keep the original bundle for comparison.
+- Run `bun mac.ts inspect ./DeepHUD.app`. Check the main executable and embedded code for a matching macOS slice, minimum OS, library paths and fixup format. Record the bundle version, binary hashes, Linux host details and Darling revision.
+- Use a disposable unprivileged Linux account with a fresh [Darling prefix](https://docs.darlinghq.org/darling-prefix.html). Its [shell can see host files](https://docs.darlinghq.org/darling-shell.html). Keep secrets and signing keys away from the runtime.
+- Start the bundle executable with `bun mac.ts run ./DeepHUD.app --recipe recipes/deephud.json`. Capture the first rendered timer, start it, observe two ticks, pause from the tray, confirm that the time stops, resume, save a setting, quit and relaunch. Compare state transitions and saved settings to the Linux release. A window with blank content fails.
+- Preserve logs and screenshots at the first failure. Track tray actions and shortcuts separately so those failures are distinguishable from WebKit startup and Rust message handling.
+
+### Why these workloads differ
+
+| Workload | Main dependencies to test | Evidence of success |
+| --- | --- | --- |
+| Rust CLI, e.g. [ripgrep](https://github.com/BurntSushi/ripgrep/releases) | Darwin file and thread APIs, TLS, unwinding, default parallel traversal | Compare matches and exit codes for the same directory, first single-threaded, then parallel. AAPT2 exercises C++ code. |
+| Tauri | AppKit event loop, Objective-C, [WKWebView](https://v2.tauri.app/reference/webview-versions/), [Wry](https://github.com/tauri-apps/wry/blob/dev/src/wkwebview/mod.rs) custom URL schemes and JavaScript messages | Local assets render and a user action gets a response from the Rust backend. Tauri's Linux WebKitGTK build is only a behavioral reference. |
+| Flutter | [Bundled app, engine and plugin frameworks](https://docs.flutter.dev/add-to-app/macos/project-setup), Dart assets, platform channels and the macOS [Metal renderer](https://api.flutter.dev/macos-embedder/interface_flutter_renderer.html) | An existing release renders its first frame, handles a click and completes a plugin request. Treat GPU support as a separate risk. |
+
+## Later stages
+
+Keep execution, building, signing and distribution as distinct tests. The first GUI result should guide any broader build work.
+
+| Stage | Feasibility and next decision |
+| --- | --- |
+| Rust cross-compilation | A separate local check built a small `std`-using Rust static library with nightly `-Z build-std=std,panic_abort` for Intel and arm64 macOS, both iOS simulator architectures and arm64 iOS devices. LLVM found the expected architectures and exported symbol in all five archives. Final app linking, packaging and target execution remain open. See Rust's [macOS](https://doc.rust-lang.org/rustc/platform-support/apple-darwin.html) and [iOS](https://doc.rust-lang.org/rustc/platform-support/apple-ios.html) target guides. |
+| SDK and build tools | Keep the base runtime independent of proprietary SDKs and simulator images. Apple's [Xcode and Apple SDKs Agreement](https://www.apple.com/legal/sla/docs/xcode.pdf) restricts hardware and separate SDK use under its standard terms. Review the applicable terms and component licenses before distributing tools or relying on SDK extraction. [xtool](https://github.com/xtool-org/xtool) is relevant to iOS build research, but its [Linux setup](https://github.com/xtool-org/xtool/blob/main/Documentation/xtool.docc/Installation-Linux.md) has SDK dependencies. |
+| macOS release signing | Evaluate Rust's [rcodesign](https://github.com/indygreg/apple-platform-rs/tree/main/apple-codesign) against a test bundle. Treat signature creation, Developer ID identity, [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and macOS launch policy as separate checks. No credentials or signing services were used here. |
+| iOS | A simulator image and a device executable can both be arm64 while targeting different runtimes. A physical development test needs an appropriate [App ID, certificate, registered device and provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/). [App Store Connect requirements](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a) are an additional constraint. The Linux desktop tests establish no iOS compatibility. |
+
+Revisit general cross-building after an unmodified GUI app completes a meaningful interaction.

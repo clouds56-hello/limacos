@@ -1,0 +1,178 @@
+#!/usr/bin/env bun
+import { parseArgs } from "node:util";
+import { inspect } from "./experiments/macho/inspect";
+import { architectures, chooseArch, doctor, type Health } from "./runner/platform";
+import { prepare } from "./runner/prepare";
+import { buildProbe } from "./runner/probe";
+import { execute } from "./runner/launch";
+import { plan, resolveTarget, type Plan } from "./runner/plan";
+import { readRecipe } from "./runner/recipe";
+import { diagnostic, forDisplay } from "./runner/privacy";
+import { packaged, readBundle, root } from "./runner/runtime";
+import { runTests, type Job } from "./runner/test";
+
+const help = `Run Mac applications and compatibility checks on Linux
+
+  bun mac.ts doctor [--json]
+  bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
+  bun mac.ts inspect <file|bundle.app>
+  bun mac.ts plan <target> [options]
+  bun mac.ts run <target> [options] [-- guest arguments...]
+  bun mac.ts test [target] [options] [--artifacts directory]
+
+Targets
+  aapt2, counter, a local Mach-O executable or a macOS .app directory
+  test also supports all (default), cli and hello (Intel fixtures)
+
+Options
+  --arch      arm64 | x86_64 | native | auto | both (plan, test or prepare)
+  --runtime   probe | darling (default selects by executable)
+  --recipe    JSON file with identity checks and test cases
+  --prefix    Darling prefix directory (default per app and CPU)
+  --json      machine-readable output for doctor, plan, test or prepare
+  --artifacts save reports and test outputs in a fresh subdirectory
+
+Examples
+  bun mac.ts run aapt2 --arch arm64 -- version
+  bun mac.ts test --arch both --artifacts ./results
+  bun mac.ts plan ./DeepHUD.app --recipe recipes/deephud.json`;
+
+function showHealth(h: Health) {
+  console.log("Linux " + h.host + "  •  Bun " + h.tools.bun + "  •  " + (h.tools.rust || "Rust missing"));
+  for (const p of h.platforms) {
+    const route = p.native ? "native" : (p.translator ?? "missing translator") + "  " + p.sysroot;
+    console.log("Probe " + p.arch + "  " + route + (p.vendor ? "  (nightly build-std)" : "")
+      + (p.prepared ? (p.prepared.window ? "  (prepared)" : "  (CLI-only)") : ""));
+    if (p.missing.length) console.log("  Needs " + p.missing.join(", "));
+  }
+  console.log("Darling  " + (h.tools.darling ?? "missing, required for third-party apps"));
+  for (const [group, deps] of Object.entries(h.missing)) {
+    console.log(group.padEnd(12) + (deps.length ? "needs " + deps.join(", ") : "prerequisites found"));
+  }
+}
+
+function showPlan(p: Plan) {
+  console.log((p.missing.length ? "BLOCKED" : "PLAN") + "  " + p.name + "  " + p.arch + " on " + p.host);
+  console.log("  Runtime " + p.runtime + (p.translator ? " via " + p.translator : ""));
+  if (p.file) console.log("  File " + p.file);
+  if (p.sha256) console.log("  SHA-256 " + p.sha256);
+  if (p.prefix) console.log("  DPREFIX " + p.prefix);
+  for (const line of [...p.notes, ...p.missing]) console.log("  " + line);
+  for (const step of p.manual ?? []) console.log("  [ ] " + step);
+}
+
+function showReport(report: ReturnType<typeof runTests>) {
+  for (const r of report.results) {
+    const route = r.runtime + (r.translator ? " via " + r.translator : "");
+    console.log(r.status.toUpperCase().padEnd(8) + " " + r.arch + " " + r.name + "  " + route + "  " + r.elapsedMs + "ms");
+    for (const line of r.checks) console.log("  ✓ " + line);
+    for (const reason of r.missing) console.log("  " + reason);
+    if (r.error) console.log("  " + r.error);
+  }
+  if (report.artifacts) console.log("Saved " + report.artifacts);
+}
+
+const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
+
+export async function main(argv: string[]): Promise<number> {
+  const separator = argv.indexOf("--");
+  const trailing = separator < 0 ? [] : argv.slice(separator + 1);
+  const { positionals, values } = parseArgs({
+    args: separator < 0 ? argv : argv.slice(0, separator), allowPositionals: true,
+    options: {
+      help: { type: "boolean", short: "h" }, json: { type: "boolean" },
+      arch: { type: "string" }, runtime: { type: "string" }, recipe: { type: "string" },
+      prefix: { type: "string" }, artifacts: { type: "string" },
+      "cli-only": { type: "boolean" },
+    },
+  });
+  const [mode, input] = positionals;
+  if (!mode || values.help || mode === "help") { console.log(help); return 0; }
+  if (positionals.length > 2 || (separator >= 0 && mode !== "run")) {
+    throw new Error("Only run accepts extra guest arguments after --");
+  }
+  if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
+  if (mode === "prepare") {
+    if (!input || values.recipe || values.prefix || values.runtime) {
+      throw new Error("Expected prepare <new-directory> [--arch both] [--cli-only]");
+    }
+    const archs = chooseArch(values.arch ?? "both", [...architectures]);
+    const result = forDisplay(prepare(input, archs, doctor(), !values["cli-only"]));
+    if (values.json) print(result);
+    else console.log("Prepared " + archs.join(" and ") + " in " + result.destination);
+    return 0;
+  }
+  if (values["cli-only"]) throw new Error("--cli-only is for prepare");
+  if (mode === "inspect" || mode === "doctor") {
+    if (values.arch || values.runtime || values.recipe || values.prefix) throw new Error("Unexpected options for " + mode);
+    if (mode === "inspect") {
+      if (!input) throw new Error("Expected inspect <file or .app>");
+      print(forDisplay(await inspect(input)));
+    } else {
+      if (input) throw new Error("doctor takes no target");
+      const health = forDisplay(doctor());
+      values.json ? print(health) : showHealth(health);
+    }
+    return 0;
+  }
+  if (mode !== "run" && mode !== "plan" && mode !== "test") throw new Error("Unknown command. Run bun mac.ts --help");
+  if (mode === "run" && values.json) throw new Error("run forwards guest output. Use plan --json or test --json");
+  const runtime = values.runtime;
+  if (runtime !== undefined && runtime !== "darling" && runtime !== "probe") throw new Error("Expected --runtime probe or darling");
+  // Prepared runtimes can deliberately contain one CPU or just the CLI.
+  // Derive defaults from the locked inventory, never from whichever binaries
+  // happen to pass validation. Explicit requests are always enforced.
+  const bundle = packaged ? readBundle(root) : undefined;
+  const cliOnly = bundle && !Object.values(bundle.builds).some(b => b?.renderer);
+  const name = input ?? (mode === "test" ? (cliOnly ? "cli" : "all") : "");
+  if (!name) throw new Error("Provide an executable, a bundle or a built-in target");
+  const group = mode === "test" && (name === "all" || name === "cli");
+  if (group && values.recipe) throw new Error("A recipe needs one test target");
+  const recipe = values.recipe ? readRecipe(values.recipe) : undefined;
+  const health = doctor();
+  const suites = group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
+  const jobs: Job[] = [];
+  for (const suite of suites) {
+    const target = await resolveTarget(suite);
+    const matrix = mode === "test" && !target.file && target.suite && target.suite !== "hello" && !recipe;
+    const built = architectures.filter(arch => bundle?.builds[arch]);
+    const soleBuild = built.length === 1 ? built[0] : undefined;
+    const choice = values.arch ?? (soleBuild && target.suite && !target.file && runtime !== "darling"
+      ? soleBuild : (matrix ? "both" : "auto"));
+    for (const arch of chooseArch(choice, target.archs, health.host)) {
+      // Only x86_64 versions of the two legacy Go samples exist.
+      if (group && suite === "hello" && arch !== "x86_64") continue;
+      const selected = plan(target, arch, health, mode, { runtime, recipe, prefix: values.prefix });
+      jobs.push({ target, plan: selected, recipe });
+    }
+  }
+  if (mode === "plan") {
+    const plans = forDisplay(jobs.map(j => j.plan));
+    values.json ? print(plans) : plans.forEach(showPlan);
+    return jobs.some(j => j.plan.missing.length) ? 2 : 0;
+  }
+  if (mode === "test") {
+    const report = runTests(jobs, health, values.artifacts);
+    values.json ? print(report) : showReport(report);
+    return report.passed ? 0 : 1;
+  }
+  if (jobs.length !== 1) throw new Error("run needs one architecture. Use test for a matrix");
+  const selected = jobs[0].plan;
+  if (selected.missing.length) throw new Error(selected.missing.join("\n"));
+  for (const step of selected.manual ?? []) console.error("[ ] " + diagnostic(step));
+  const runner = selected.runtime === "probe"
+    ? buildProbe(health.platforms.find(p => p.arch === selected.arch)!, jobs[0].target.suite === "counter")
+    : [health.tools.darling!];
+  return execute(selected, runner, trailing);
+}
+
+if (import.meta.main) {
+  try {
+    process.exitCode = await main(process.argv.slice(2));
+  } catch (error) {
+    const message = diagnostic(error instanceof Error ? error.message : String(error));
+    if (process.argv.includes("--json")) print({ error: message });
+    else console.error(message);
+    process.exitCode = 2;
+  }
+}

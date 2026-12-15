@@ -1,0 +1,12 @@
+{
+  "id": "deephud",
+  "bundleId": "com.deepworkhud.app",
+  "version": "1.0.0",
+  "manual": [
+    "Confirm that the timer and tray menu appear.",
+    "Start the timer and wait for two ticks.",
+    "Pause from the tray and confirm that the displayed time stops.",
+    "Resume, change a setting, quit and reopen with the same prefix.",
+    "Confirm that the setting survived relaunch."
+  ]
+}

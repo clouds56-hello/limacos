@@ -1,0 +1,18 @@
+# Prepared Linux runner
+
+This directory carries a tested selection of Linux runners for macOS binaries. Check `runtime.lock.json` for the host CPU and included guests. A prepared directory can move to a compatible glibc Linux machine with the same host CPU. Bun runs the CLI. No Cargo build is needed.
+
+```sh
+bun mac.ts doctor
+bun mac.ts test --artifacts ./results
+bun mac.ts run aapt2 --arch arm64 -- version
+```
+
+- `test` defaults to the CPUs and GUI support declared by this package. Pass `--arch both` to require both CPUs. Missing executables and checksum mismatches fail the requested tests.
+- For AAPT2 use `unzip` and an Apktool 3.0.2 JAR containing the exact builds listed in `experiments/macho/fixtures.sha256`. Set `APKTOOL_JAR` to its path. Alternatively, provide a pinned macOS executable directly with `bun mac.ts test ./aapt2 --arch arm64` and install `llvm-otool` and `llvm-lipo`.
+- Intel hello samples require Go with its Mach-O test files. Use `bun mac.ts test aapt2` to run only the resource compiler.
+- Translated ARM64 executions need `qemu-aarch64` and an ARM64 glibc sysroot. Set `AARCH64_SYSROOT` for a custom sysroot location. The reverse direction uses `qemu-x86_64` and `X86_64_SYSROOT` and remains unverified on ARM64 hardware.
+- The counter needs Qt 6 Widgets, Qt Test and the offscreen platform plugin on the host. Use `bun mac.ts run counter` for an interactive Linux desktop window when included.
+- For a trusted external bundle, install `plistutil` and the LLVM tools. Use `bun mac.ts plan ./Example.app` before launch. The Darling adapter requires a matching host CPU and an installed launcher with `exec` support. It has only been tested with an argument recorder.
+
+This package contains neither the third-party guest apps nor the system dependencies above. Use trusted inputs on a disposable account. Binary checksums detect changes to local executables. The package provides no sandbox or signature verification.

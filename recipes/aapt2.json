@@ -1,0 +1,9 @@
+{
+  "id": "aapt2",
+  "sha256": "5a06b9d0561bcdc88fb20acd676b740ab9159aae41c872685934b6cbd1b1cd28",
+  "checks": [
+    { "name": "version", "args": ["version"], "exit": 0, "stderrContains": "Android Asset Packaging Tool" },
+    { "name": "help", "args": ["--help"], "exit": 1, "stderrContains": "Subcommands:" },
+    { "name": "missing resource", "args": ["compile", "res/values/missing.xml", "-o", "."], "exit": 1, "stderrContains": "file not found" }
+  ]
+}

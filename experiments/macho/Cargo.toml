@@ -1,0 +1,15 @@
+[package]
+name = "macho-probe"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+anyhow = "1"
+libc = "0.2"
+object = { version = "0.32.2", default-features = false, features = ["read_core", "macho", "std", "unaligned"] }
+sha2 = "0.10"
+
+[features]
+window = []

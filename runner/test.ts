@@ -1,0 +1,74 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { verify } from "../experiments/macho/checks";
+import { withLaunch } from "./launch";
+import { buildProbe } from "./probe";
+import { evidence, type Evidence } from "./process";
+import type { Health } from "./platform";
+import type { Plan, Target } from "./plan";
+import { checkRecipe, type Recipe } from "./recipe";
+import { forDisplay } from "./privacy";
+
+export type Job = { plan: Plan; target: Target; recipe?: Recipe };
+type Result = Plan & Evidence & {
+  status: "passed" | "failed" | "blocked";
+  elapsedMs: number;
+  error?: string;
+};
+
+export function runTests(jobs: Job[], health: Health, destination?: string) {
+  let artifacts: string | undefined;
+  if (destination) {
+    mkdirSync(destination, { recursive: true });
+    artifacts = mkdtempSync(join(resolve(destination), "run-"));
+  }
+  const results: Result[] = [];
+  const binaries = new Map<string, string[]>();
+  const started = new Date().toISOString();
+  for (const { plan, target, recipe } of jobs) {
+    const { arch, runtime } = plan;
+    const item: Result = { ...plan, ...evidence(), status: "blocked", elapsedMs: 0 };
+    results.push(item);
+    if (plan.missing.length) continue;
+    const start = performance.now();
+    try {
+      const dir = artifacts && join(artifacts, arch, recipe?.id ?? plan.name);
+      if (dir) mkdirSync(dir, { recursive: true });
+      let runner = [health.tools.darling!];
+      if (runtime === "probe") {
+        // Reuse one build for a combined suite, while keeping CLI-only runs Qt-free.
+        const window = jobs.some(j => j.plan.arch === arch && j.target.suite === "counter" && !j.plan.missing.length);
+        if (!binaries.has(arch)) {
+          binaries.set(arch, buildProbe(health.platforms.find(p => p.arch === arch)!, window));
+        }
+        runner = binaries.get(arch)!;
+      }
+      if (recipe) {
+        withLaunch(plan, runner, launch => checkRecipe(recipe, launch, item, dir));
+      } else {
+        const live = health.host === "x86_64" && !health.missing.aapt2.length;
+        verify(target.suite!, arch, runner, item, dir, target.file, live);
+        // Compare only the deterministic built-in workflows. User recipes
+        // can legitimately print a CPU name or other architecture-specific data.
+        const prior = results.find(r => r.name === plan.name && r.status === "passed" && r.arch !== arch);
+        if (prior && Object.keys(item.outputs).length) {
+          if (!isDeepStrictEqual(prior.outputs, item.outputs)) throw new Error("Output hashes differ from " + prior.arch);
+          item.checks.push("Output hashes match " + prior.arch);
+        }
+      }
+      item.status = "passed";
+    } catch (error) {
+      item.status = "failed";
+      item.error = error instanceof Error ? error.message : String(error);
+    } finally {
+      item.elapsedMs = Math.round(performance.now() - start);
+    }
+  }
+  const report = forDisplay({
+    started, host: health.host, tools: health.tools, artifacts, results,
+    passed: results.length > 0 && results.every(r => r.status === "passed"),
+  });
+  if (artifacts) writeFileSync(join(artifacts, "report.json"), JSON.stringify(report, null, 2) + "\n");
+  return report;
+}

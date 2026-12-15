@@ -1,0 +1,74 @@
+{
+  "linuxSha256": "df312db814c018019b2b79a993b041b738d7b76f4a8f28da25bc874a026368cc",
+  "steps": [
+    {
+      "args": [
+        "version"
+      ],
+      "status": 0,
+      "stderrSha256": "6d21aeff0865df84b62a68ed6110da09715ebbeba10ce4a3ca191a88ae4a5d59"
+    },
+    {
+      "args": [
+        "--help"
+      ],
+      "status": 1,
+      "stderrSha256": "96c742f7f107cba8961978a45b1c64edb1c30c41d882fe18cbdbb0d33a197afa"
+    },
+    {
+      "args": [
+        "compile",
+        "invalid/values/strings.xml",
+        "-o",
+        "out"
+      ],
+      "status": 1,
+      "stderrSha256": "31df4438b2beb8756d5bdba29c04eff16aae4c051bb764a3bae6c211dcce59db"
+    },
+    {
+      "args": [
+        "compile",
+        "res/values/not-here.xml",
+        "-o",
+        "out"
+      ],
+      "status": 1,
+      "stderrSha256": "5edef28ce413d053af7ecc36464b510f1e737296dbf8f9878c291ae7822b93e3"
+    },
+    {
+      "args": [
+        "compile",
+        "res/drawable/background.xml",
+        "res/layout/activity.xml",
+        "res/raw/readme.txt",
+        "res/values-fr/strings.xml",
+        "res/values/colors.xml",
+        "res/values/strings.xml",
+        "-o",
+        "out"
+      ],
+      "status": 0,
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "args": [
+        "compile",
+        "--dir",
+        "res",
+        "-o",
+        "res.zip"
+      ],
+      "status": 0,
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "outputs": {
+    "out/drawable_background.xml.flat": "8f725572d8e2fb294ab0e0daf490f759533712650440b8615043955ce634d6d2",
+    "out/layout_activity.xml.flat": "096e9e6c716aabfaf2656bf157773ee404e902c01e25ed7e3513bb48a6670d89",
+    "out/raw_readme.txt.flat": "7f462ba533fa978958efe36e3750aac5b8986f3c96cdf0eb4a7de7594afedb0e",
+    "out/values-fr_strings.arsc.flat": "a5499c2030f905666e635efd9c54a23eacde5ef09405e5f3523b583ef690e32f",
+    "out/values_colors.arsc.flat": "e41ebd6988e0d94da32e6c6c0ccc6109aff189b212e0c4801a217c79a58e6573",
+    "out/values_strings.arsc.flat": "fcc2fdcf56a4d7de277b3881f10402177b0fcc62c6a6c0a3c2ba56372c8f1c66",
+    "res.zip": "0680cee61b3d5cde69ca7d4cc8c1f386abe21b5d592c57d2ae7b87bf0dc6ba6b"
+  }
+}

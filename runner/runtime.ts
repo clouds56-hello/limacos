@@ -1,0 +1,48 @@
+import { constants, accessSync, existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Arch } from "./platform";
+
+export const root = join(import.meta.dir, "..");
+export const sha256 = (bytes: Buffer | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+export const lockPath = join(root, "runtime.lock.json");
+export const packaged = existsSync(lockPath);
+
+export type Bundle = {
+  format: 1;
+  host: Arch;
+  rust: string;
+  builds: Partial<Record<Arch, { runner: string; renderer?: string }>>;
+};
+
+export function readBundle(directory: string): Bundle {
+  const bundle = JSON.parse(readFileSync(join(directory, "runtime.lock.json"), "utf8"));
+  if (bundle.format !== 1 || (!bundle.builds?.arm64 && !bundle.builds?.x86_64)) {
+    throw new Error("Invalid runtime manifest");
+  }
+  return bundle;
+}
+
+export function verifyElf(path: string, arch: Arch) {
+  accessSync(path, constants.X_OK);
+  const data = readFileSync(path);
+  const machine = arch === "arm64" ? 183 : 62;
+  if (data.length < 64 || data.readUInt32BE(0) !== 0x7f454c46 || data[4] !== 2
+      || data[5] !== 1 || data.readUInt16LE(18) !== machine) {
+    throw new Error("Expected a Linux " + arch + " executable at " + path);
+  }
+  return sha256(data);
+}
+
+export function checkBundle(directory: string, host: Arch, arch: Arch) {
+  const bundle = readBundle(directory);
+  if (bundle.host !== host) throw new Error("Incompatible runtime host CPU");
+  const build = bundle.builds[arch];
+  if (!build) throw new Error("No " + arch + " build in this runtime");
+  const bin = join(directory, "libexec", arch);
+  const runner = join(bin, "macho-probe");
+  if (verifyElf(runner, arch) !== build.runner) throw new Error("Runner checksum mismatch for " + arch);
+  if (build.renderer && verifyElf(join(bin, "qt-window"), host) !== build.renderer) {
+    throw new Error("Qt renderer checksum mismatch for " + arch);
+  }
+  return { runner, window: Boolean(build.renderer), sha256: build.runner };
+}

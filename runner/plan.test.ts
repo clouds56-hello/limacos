@@ -1,0 +1,136 @@
+import { expect, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { architectures, chooseArch, type Arch, type Health } from "./platform";
+import { plan, resolveTarget, type Target } from "./plan";
+import { macAaptHash } from "./probe";
+import { checkRecipe, readRecipe } from "./recipe";
+import { withLaunch } from "./launch";
+import { capture, evidence, temporary } from "./process";
+import { runTests } from "./test";
+
+function mockHost(host: Arch): Health {
+  return {
+    host,
+    platforms: architectures.map(arch => ({
+      arch, native: host === arch, target: arch,
+      translator: arch === host ? null : "qemu-" + arch, sysroot: null, linker: "cc",
+      linkerKey: "cc", vendor: null, prepared: undefined, missing: [],
+    })),
+    tools: { rust: "", bun: Bun.version, darling: "darling", qemu: [] },
+    missing: { aapt2: [], counter: [], inspect: [], hello: [] },
+  };
+}
+
+test("native-first routing on either host with an explicit override", async () => {
+  const target = await resolveTarget("aapt2");
+  for (const host of architectures) {
+    const health = mockHost(host);
+    expect(chooseArch("auto", target.archs, host)).toEqual([host]);
+    expect(chooseArch("both", target.archs, host)).toEqual(["arm64", "x86_64"]);
+    for (const arch of architectures) {
+      const route = plan(target, arch, health, "test");
+      expect(route.missing).toEqual([]);
+      expect(route.translator).toBe(host === arch ? null : "qemu-" + arch);
+    }
+  }
+  expect(chooseArch("auto", ["arm64"], "x86_64")).toEqual(["arm64"]);
+  expect(() => chooseArch("arm64e", ["arm64"])).toThrow("--arch");
+});
+
+test("a missing translator blocks the requested architecture without retrying another", async () => {
+  const host = mockHost("x86_64");
+  host.platforms[0].missing.push("qemu-aarch64");
+  host.platforms[0].translator = null;
+  const target = await resolveTarget("aapt2");
+  const route = plan(target, "arm64", host, "test");
+  const report = runTests([{ target, plan: route }], host);
+  expect(report.passed).toBe(false);
+  expect(report.results).toHaveLength(1);
+  expect(report.results[0]).toMatchObject({ status: "blocked", arch: "arm64", missing: ["qemu-aarch64"] });
+  expect(plan(target, "x86_64", host, "test").missing).toEqual([]);
+});
+
+test("the legacy Intel suite is never routed to an arm64 runner", async () => {
+  const target = await resolveTarget("hello");
+  expect(plan(target, "arm64", mockHost("arm64"), "test").missing).toContain("No arm64 slice in hello");
+});
+
+test("unreviewed Darwin binaries stay off the probe and cannot inherit its QEMU support", () => {
+  const host = mockHost("x86_64");
+  const app = { name: "foreign", archs: ["arm64"], sha256: "1".repeat(64) };
+  expect(plan(app, "arm64", host, "run").runtime).toBe("darling");
+  expect(plan(app, "arm64", host, "run").missing.join()).toContain("No verified Darling translator");
+  expect(plan(app, "arm64", host, "run", { runtime: "probe" }).missing.join()).toContain("pinned");
+  expect(plan({ ...app, sha256: macAaptHash }, "arm64", host, "run").runtime).toBe("probe");
+});
+
+test("a CPU match alone cannot qualify an iOS simulator image for macOS", () => {
+  const info = { main: { slices: [{ arch: "arm64", platform: "iOS Simulator", entry: "LC_MAIN" }] }, embedded: [] };
+  const target = { name: "mobile", archs: ["arm64"], inventory: info } as Target;
+  expect(plan(target, "arm64", mockHost("arm64"), "run").missing.join()).toContain("iOS Simulator");
+});
+
+test("a checklist, a mismatched bundle ID or an incorrect hash cannot pass automated checks", async () => {
+  const host = mockHost("x86_64");
+  const target = await resolveTarget("aapt2");
+  const recipe = readRecipe(join(import.meta.dir, "../recipes/deephud.json"));
+  const result = plan(target, "x86_64", host, "test", { recipe });
+  expect(result.missing.join()).toContain("Manual recipe");
+  expect(result.missing.join()).toContain("Expected bundle");
+  const bad = { ...recipe, sha256: "0".repeat(64) };
+  expect(plan(target, "x86_64", host, "run", { recipe: bad }).missing.join()).toContain("SHA-256");
+});
+
+test("Darling contract passes exact argv and DPREFIX without invoking a host shell", () => {
+  temporary(dir => {
+    const prefix = join(dir, "prefix with spaces");
+    const file = join(dir, "Mac App.app/Contents/MacOS/My Program");
+    const host = mockHost("arm64");
+    const target = { name: "Mac App.app", archs: ["arm64"], file };
+    const route = plan(target, "arm64", host, "run", { prefix });
+    expect(route.missing).toEqual([]);
+    expect(existsSync(prefix)).toBe(false);
+    const recorder = join(dir, "record.ts");
+    writeFileSync(recorder, "console.log(JSON.stringify([process.env.DPREFIX, ...process.argv.slice(2)]))");
+    const args = ["two words", "$HOME", "a|b", "single'quote"];
+    withLaunch(route, [process.execPath, recorder], launch => {
+      expect(launch.cmd.slice(-2)).toEqual(["exec", file]);
+      expect(launch.env.DPREFIX).toBe(prefix);
+      const actual = capture([...launch.cmd, ...args], dir, launch.env);
+      expect(JSON.parse(actual.stdout.toString())).toEqual([prefix, "exec", file, ...args]);
+      checkRecipe({ id: "test", checks: [{ name: "args", args, exit: 0 }] }, launch, evidence(), dir);
+      expect(JSON.parse(readFileSync(join(dir, "1.stdout"), "utf8"))).toEqual(["[path]", "exec", "[path]", ...args]);
+    });
+    expect(existsSync(prefix)).toBe(true);
+  });
+});
+
+test("reject unrecognized recipe fields, invalid timeouts and duplicate checks", () => {
+  temporary(dir => {
+    const file = join(dir, "recipe.json");
+    const check = { name: "test", args: ["--version"], exit: 0 };
+    for (const invalid of [
+      { id: "recipe", command: "unknown" }, { id: "../outside" }, { id: "empty", checks: [] },
+      { id: "recipe", checks: [check, check] },
+      { id: "recipe", checks: [{ ...check, timeoutMs: -1 }] },
+      { id: "recipe", checks: [{ ...check, exit: 256 }] },
+    ]) {
+      writeFileSync(file, JSON.stringify(invalid));
+      expect(() => readRecipe(file)).toThrow();
+    }
+  });
+});
+
+test("a failed check keeps the real diagnostic and cannot count as a pass", () => {
+  temporary(dir => {
+    const record = evidence();
+    expect(() => checkRecipe({
+      id: "negative", checks: [{
+        name: "failure", args: ["-e", "console.error('expected failure'); process.exit(3)"], exit: 0,
+      }],
+    }, { cmd: [process.execPath], env: {} }, record, dir)).toThrow("expected failure");
+    expect(record.checks).toHaveLength(0);
+    expect(readFileSync(join(dir, "1.stderr"), "utf8")).toContain("expected failure");
+  });
+});

@@ -1,0 +1,115 @@
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { inspect } from "../experiments/macho/inspect";
+import { architectures, type Arch, type Health } from "./platform";
+import { macAaptHash, probeInputs } from "./probe";
+import type { Recipe } from "./recipe";
+import type { Suite } from "../experiments/macho/checks";
+
+type Inventory = Awaited<ReturnType<typeof inspect>>;
+
+export type Target = {
+  name: string;
+  suite?: Suite;
+  archs: string[];
+  file?: string;
+  sha256?: string;
+  inventory?: Inventory;
+};
+
+export async function resolveTarget(name: string): Promise<Target> {
+  if (name === "aapt2" || name === "counter" || name === "hello") {
+    return {
+      name, suite: name, archs: name === "hello" ? ["x86_64"] : [...architectures],
+      sha256: name === "aapt2" ? macAaptHash : undefined,
+    };
+  }
+  const path = realpathSync(name);
+  const inventory = await inspect(path);
+  return {
+    name: basename(path),
+    suite: probeInputs.has(inventory.main.sha256) ? "aapt2" : undefined,
+    archs: inventory.main.slices.map(slice => slice.arch),
+    file: statSync(path).isDirectory() ? join(path, inventory.main.name) : path,
+    sha256: inventory.main.sha256,
+    inventory,
+  };
+}
+
+export type Runtime = "probe" | "darling";
+export type Mode = "plan" | "run" | "test";
+
+export function plan(
+  target: Target, arch: Arch, health: Health, mode: Mode,
+  options: { runtime?: Runtime; recipe?: Recipe; prefix?: string } = {},
+) {
+  const { recipe } = options;
+  const known = target.suite || (target.sha256 && probeInputs.has(target.sha256));
+  const runtime: Runtime = options.runtime ?? (known ? "probe" : "darling");
+  const missing: string[] = [];
+  const notes: string[] = [];
+  const platform = health.platforms.find(p => p.arch === arch)!;
+  const info = target.inventory;
+  const selected = info?.main.slices.find(s => s.arch === arch);
+  const bundleId = info && "bundleId" in info ? info.bundleId : undefined;
+  const version = info && "version" in info ? info.version : undefined;
+  if (!target.archs.includes(arch)) missing.push("No " + arch + " slice in " + target.name);
+  if (selected?.platform && selected.platform !== "macOS") {
+    missing.push("Platform is " + selected.platform + ". A macOS slice is required");
+  }
+  if (selected && !selected.entry) missing.push("No executable entry point");
+  if (selected?.chainedFixups) notes.push("Needs dyld chained fixups");
+  if (selected?.objcSections) notes.push("Uses Objective-C metadata");
+  if (selected?.swiftSections) notes.push("Uses Swift metadata");
+  if (info) {
+    for (const file of info.embedded) {
+      if (!file.slices.some(s => s.arch === arch)) notes.push(file.name + " has no " + arch + " slice");
+    }
+  }
+
+  if (recipe?.bundleId && recipe.bundleId !== bundleId) missing.push("Expected bundle " + recipe.bundleId);
+  if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
+  if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
+  if (mode === "test" && recipe && !recipe.checks) missing.push("Manual recipe. Use run and follow the checklist");
+  if (mode === "test" && !recipe && (!target.suite || runtime !== "probe")) {
+    missing.push("Specify --recipe with automated checks");
+  }
+  if (target.suite === "aapt2" && !target.file) missing.push(...health.missing.aapt2);
+  if (target.suite === "hello" && (recipe || mode === "run")) missing.push("Use test hello for the Intel fixtures");
+  if (target.suite === "counter" && recipe?.checks) missing.push("Use test counter for mouse input and snapshots");
+
+  let prefix: string | undefined;
+  let translator: string | null = null;
+  if (runtime === "probe") {
+    if (options.prefix) missing.push("Prefixes apply to Darling only");
+    if (!known) missing.push("Probe accepts only its pinned binaries");
+    missing.push(...platform.missing);
+    translator = platform.translator;
+    if (target.suite === "counter") {
+      missing.push(...health.missing.counter);
+      if (platform.prepared && !platform.prepared.window) missing.push("This runtime is CLI-only");
+    }
+    if (target.suite === "hello") missing.push(...health.missing.hello);
+  } else {
+    if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
+    if (!health.tools.darling) missing.push("Darling launcher with exec support");
+    if (arch !== health.host) {
+      missing.push("No verified Darling translator for " + arch + " on " + health.host);
+    }
+    const state = process.env.XDG_STATE_HOME || join(homedir(), ".local/state");
+    const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? "app";
+    prefix = resolve(options.prefix ?? join(state, "mac-runner", "prefixes", key, arch));
+    notes.push("Darling selects the slice at launch. Cross-CPU Darling launches are disabled");
+    if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");
+  }
+
+  return {
+    name: target.name, host: health.host, arch, runtime, translator, prefix,
+    runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : undefined,
+    file: target.file, sha256: target.sha256, recipe: recipe?.id,
+    manual: recipe?.manual, missing, notes,
+  };
+}
+
+export type Plan = ReturnType<typeof plan>;
