@@ -1,0 +1,12 @@
+name: orbit_atlas
+description: A pocket guide to three imaginary worlds.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: ^3.13.0
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  assets:
+    - assets/worlds.json

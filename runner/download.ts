@@ -28,6 +28,21 @@ export function verifyHash(file: string, expected: string) {
   if (fileHash(file) !== expected) throw new Error("SHA-256 mismatch for " + basename(file));
 }
 
+// Only for a caller's private staging path. The caller must check the
+// archive or file contents before publishing the download.
+export function fetchArchive(asset: Pick<Asset, "name" | "url">, path: string, maxSize?: number) {
+  if (!Bun.which("curl")) throw new Error("Install curl or use --from with verified local archives");
+  const result = Bun.spawnSync({
+    cmd: ["curl", "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
+      "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "1200", "--retry", "2",
+      ...(maxSize ? ["--max-filesize", String(maxSize)] : []), "--output", path, asset.url],
+    stdin: "ignore", stdout: "ignore", stderr: "pipe",
+  });
+  if (result.exitCode !== 0) {
+    throw new Error("Cannot download " + asset.name + ". Use --from with the pinned files. " + result.stderr.toString().trim());
+  }
+}
+
 // Only setup may download. An explicit source directory is always offline.
 // A failed download or a bad hash never replaces the last usable cache entry.
 export function obtain(asset: Asset, from?: string) {
@@ -37,20 +52,11 @@ export function obtain(asset: Asset, from?: string) {
     verifyHash(file, asset.sha256);
     return file;
   }
-  if (!Bun.which("curl")) throw new Error("Install curl or use --from with verified local archives");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const partial = mkdtempSync(join(directory, ".download-"));
   const path = join(partial, asset.name);
   try {
-    const result = Bun.spawnSync({
-      cmd: ["curl", "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
-        "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "1200", "--retry", "2",
-        "--output", path, asset.url],
-      stdin: "ignore", stdout: "ignore", stderr: "pipe",
-    });
-    if (result.exitCode !== 0) {
-      throw new Error("Cannot download " + asset.name + ". Use --from with the pinned files. " + result.stderr.toString().trim());
-    }
+    fetchArchive(asset, path);
     verifyHash(path, asset.sha256);
     renameSync(path, file);
     return file;

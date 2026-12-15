@@ -9,12 +9,14 @@ export function desktopRequirements(profile: Desktop,
   runtime: ManagedDarling | undefined, automated: boolean) {
   const missing: string[] = [];
   const tools = profile === "window" ? [] : ["clang", "ld64.lld"];
-  const frameworks = profile === "butterfly" ? ["AppKit", "Metal", "MetalPerformanceShaders"]
+  const flutter = profile === "butterfly" || profile === "flutter";
+  const frameworks = flutter ? ["AppKit", "Metal", "MetalPerformanceShaders"]
     : profile === "window" ? ["AppKit"] : ["AppKit", "WebKit"];
   if (!runtime) missing.push("Desktop compatibility needs managed Darling. Unset DARLING_BIN and run setup " +
     (profile === "window" || profile === "tauri" ? "desktop" : profile));
   else missing.push(...frameworks.filter(name => !runtime.frameworks.includes(name)));
-  if (profile === "butterfly") tools.push("llvm-lipo");
+  if (flutter) tools.push("llvm-lipo");
+  if (profile === "flutter") tools.push("llvm-nm", "llvm-otool");
   if (automated) {
     tools.push("xvfb-run", "Xvfb", "xauth", "xdotool", "xwd", "dbus-run-session");
     if (profile === "deephud") tools.push("busctl");

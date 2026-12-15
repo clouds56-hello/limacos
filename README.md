@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested two universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application) and [Tauri](#build-a-windowed-tauri-application). Physical ARM64 hardware remains untested.
+**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested three universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application) and [Flutter](#build-a-flutter-widget-application). Physical ARM64 hardware remains untested.
 
 [Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](experiments/macho/README.md) · [Test recipes](recipes)
 
@@ -189,6 +189,30 @@ bun mac.ts run "./dist/Signal Desk.app" --recipe recipes/signal-desk.json
 Point `--tauri` at the Rust package containing `Cargo.toml` and `tauri.conf.json`. Prepare the local `build.frontendDist` directory with an `index.html` first. The builder reads the identifier, enables Tauri's custom protocol and uses the same ad hoc bundle checks as Color Notes. The first build needs room for the dependency sources and both CPU builds. The local cache for this sample used about 1.4 GiB.
 
 Keep `--recipe` on both `test` and `run`. The [recipe](recipes/signal-desk.json) selects a [shared Tauri adapter](experiments/darling/tauri.h) for the verified executable. Without it the test window stayed black. No JavaScript or CSS is injected by this profile. **Exclusive fullscreen is unsupported.** The linker defers one missing display-restoration import used by Tao on exit from exclusive fullscreen. This path covers windowed apps with local content. Plugins, sidecars, nested frameworks, a frontend build pipeline and the Tauri distribution bundler are outside this example.
+
+## Build a Flutter widget application
+
+[Orbit Atlas](experiments/flutter-app) loads its three imaginary worlds from a bundled JSON file and draws them with Flutter's `CustomPainter`. The [recipe](recipes/orbit-atlas.json) selects the Flutter profile and checks the CPU in the window title, the Skia renderer, six navigation states and a clean exit. It tests ten pixels per state, including the painted surface and shadow.
+
+```sh
+bun mac.ts setup flutter --arch both --vm
+bun mac.ts build experiments/flutter-app --flutter --arch both --bundle-id org.example.orbit-atlas \
+  --output "./dist/Orbit Atlas.app"
+bun mac.ts verify-signature "./dist/Orbit Atlas.app"
+bun mac.ts test "./dist/Orbit Atlas.app" --arch both --vm \
+  --recipe recipes/orbit-atlas.json --artifacts ./results
+bun mac.ts run "./dist/Orbit Atlas.app" --recipe recipes/orbit-atlas.json
+```
+
+| ARM64 after Next | Intel after two Next clicks |
+| --- | --- |
+| ![The ringed world Halo on ARM64](experiments/flutter-app/evidence/arm64/halo.png) | ![The ice world Drift on Intel](experiments/flutter-app/evidence/x86_64/drift.png) |
+
+Start with Bun 1.4.4, the [desktop VM prerequisites](#test-both-desktop-architectures), the [Butterfly graphics and test tools](#test-a-released-flutter-application) and `llvm-nm`. For native-only tests, use `setup flutter`, omit `--vm` and select `--arch native`. Interactive `run` needs a local X display. Keep the recipe on both `test` and `run`.
+
+Setup adds [pinned Flutter 3.50.3 files](runner/flutter-sdk.ts), including the Linux Dart compiler, macOS generators, macOS engine and framework sources, plus the ad hoc signer. The Flutter files add about 290 MiB of downloads. Save the downloads for offline setup with `--from`. Building uses managed Darling on the host for the macOS generators even when targeting just ARM64. It works offline without the Flutter CLI, Cargo or Xcode.
+
+This [builder](runner/flutter-build.ts) accepts a small release subset. Use a Dart 3 `pubspec.yaml` with the Flutter SDK as the only runtime dependency, `lib/main.dart`, local Dart sources under `lib` and optional individual asset filenames. Use a new output directory. The [AppKit host](experiments/darling/flutter/host.m) creates a 520 × 340 window titled with the output name and CPU. The [verifier](runner/app.ts) additionally checks the two versioned frameworks, their links, resource hashes, code pages and references from the enclosing signature. Plugins, fonts supplied by the app, Material icons, resolution variants, custom native hosts, Impeller and hot reload are outside this subset.
 
 ## Test a released Tauri application
 

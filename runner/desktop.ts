@@ -23,8 +23,8 @@ function names(phase: Phase, test?: WindowTest) {
   return phase === "window" ? test!.steps.map(step => step.name) : windows[phase];
 }
 
-function workerArgs(phase: Phase, test?: WindowTest) {
-  return phase === "window" ? [phase, JSON.stringify(test)] : [phase];
+function workerArgs(plan: Plan, phase: Phase, test?: WindowTest) {
+  return phase === "window" ? [plan.compatibility === "flutter" ? "flutter" : phase, JSON.stringify(test)] : [phase];
 }
 
 function nativePhase(plan: Plan, runner: string[], scratch: string, phase: Phase, test?: WindowTest) {
@@ -38,7 +38,7 @@ function nativePhase(plan: Plan, runner: string[], scratch: string, phase: Phase
     for (const key of ["DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"]) delete env[key];
     const result = capture([
       "xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp", "dbus-run-session", "--",
-      process.execPath, join(import.meta.dir, "desktop-worker.ts"), ...workerArgs(phase, test), ...launch.cmd,
+      process.execPath, join(import.meta.dir, "desktop-worker.ts"), ...workerArgs(plan, phase, test), ...launch.cmd,
     ], cwd, env, undefined, 180_000);
     if (result.status !== 0) throw new Error("Desktop test failed. " + result.stderr.toString().slice(-1536));
   }));
@@ -53,7 +53,7 @@ function virtualPhases(plan: Plan, scratch: string, phases: Phase[], test?: Wind
   assert.ok(profile && plan.file && plan.sha256);
   const program = { profile, file: plan.file, sha256: plan.sha256 } as const;
   const outputs = phases.flatMap(phase => names(phase, test).flatMap(name => [name + ".0", name + ".1"]));
-  const { cases, files } = runArmGuest(checkedVm(plan), program, scratch, phases.map(p => workerArgs(p, test)), outputs,
+  const { cases, files } = runArmGuest(checkedVm(plan), program, scratch, phases.map(p => workerArgs(plan, p, test)), outputs,
     phases.map(() => 660_000));
   let offset = 0;
   return phases.map((phase, index) => {
@@ -93,6 +93,7 @@ export function verifyDesktop(plan: Plan, runner: string[], report: Evidence, ar
         if (artifacts) writeFileSync(join(artifacts, file), images[i]);
       }
       if (test) {
+        if (plan.compatibility === "flutter") report.checks.push("Flutter used the Skia Metal renderer");
         for (const step of test.steps) report.checks.push(step.name + " matched " + step.pixels.length + " RGB samples");
         report.checks.push("Quit by mouse and exited with status 0");
       } else if (phase === "draw") {

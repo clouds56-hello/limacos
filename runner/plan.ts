@@ -87,7 +87,7 @@ export function plan(
   if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
     missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
   }
-  if (profile && profile !== "tauri") {
+  if (profile === "deephud" || profile === "butterfly") {
     if (profile === "deephud") {
       if (!matchesProfile) missing.push("DeepHUD compatibility requires the pinned 1.0.0 macOS executable and bundle");
       notes.push("DeepHUD compatibility enabled. Audio playback is unavailable");
@@ -109,7 +109,7 @@ export function plan(
     if (mode === "test") notes.push("Uses a disposable prefix, virtual X display and private D-Bus session");
   }
   if (window) {
-    const desktop = profile === "tauri" ? "tauri" : "window";
+    const desktop = profile ?? "window";
     if (runtime !== "darling" || !target.file || !bundleId) missing.push("Window tests need a macOS .app and Darling");
     if (mode === "test" && options.prefix) missing.push("The window test always uses a fresh prefix");
     if (profile === "tauri") {
@@ -118,19 +118,27 @@ export function plan(
       if (guest && !Bun.which("llvm-lipo")) missing.push("llvm-lipo");
       notes.push("Windowed Tauri compatibility enabled. Exclusive fullscreen display restoration is unsupported");
     }
+    if (profile === "flutter") {
+      const imports = selected?.dylibs.map(d => basename(d.name)) ?? [];
+      if (!imports.includes("FlutterMacOS") || !imports.includes("AppKit")) missing.push("Expected Flutter and AppKit imports");
+      if (!existsSync(graphicsHome(arch))) missing.push("Missing software Vulkan. Run bun mac.ts setup flutter");
+      notes.push("Flutter development bundle with Skia on software Vulkan. MPS image scaling is unavailable");
+    }
     if (guest) {
       if (mode === "run") missing.push("Use test for headless ARM64 windows");
       missing.push(...desktopRequirements(desktop, managed, false), ...armGraphicsRequirements(desktop));
       if (!existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup desktop --vm");
-    } else if (arch === health.host && (mode !== "run" || profile === "tauri")) {
+    } else if (arch === health.host && (mode !== "run" || profile)) {
       missing.push(...desktopRequirements(desktop, managed, mode !== "run"));
     }
-    if (guest || profile === "tauri") {
+    if (guest || profile) {
       try {
         const app = verifyBundle(dirname(dirname(dirname(target.file!))));
         if (app.sha256 !== target.sha256 || app.identifier !== bundleId) throw new Error("Bundle mismatch");
+        if (Boolean(app.frameworks) !== (profile === "flutter")) throw new Error("Wrong Flutter profile");
       } catch {
-        missing.push(profile === "tauri" ? "The Tauri profile needs a verified app from build --tauri" :
+        missing.push(profile === "flutter" ? "The Flutter profile needs a verified app from build --flutter" :
+          profile === "tauri" ? "The Tauri profile needs a verified app from build --tauri" :
           "The ARM64 window test needs a verified app from build --bundle-id");
       }
     }

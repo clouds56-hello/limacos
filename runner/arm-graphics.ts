@@ -1,11 +1,11 @@
-import { chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { desktopLibraries, mesaLibraries } from "./arm-packages";
 import { cacheAsset, obtain, runnerHome, verifyHash, type Asset } from "./download";
-import { verifiedGraphics } from "./graphics";
+import { addFenceWait, verifiedGraphics } from "./graphics";
 import { capture } from "./process";
 import type { Recipe } from "./recipe";
-import { root, verifyElf } from "./runtime";
+import { verifyElf } from "./runtime";
 
 const multiarch = "usr/lib/aarch64-linux-gnu";
 const mirror = "https://ports.ubuntu.com/ubuntu-ports/";
@@ -89,16 +89,6 @@ function addDesktop(stage: string, pool: string) {
   verifyElf(bun, "arm64");
 }
 
-function addFenceWait(compiler: string, stage: string, libs: string) {
-  const loader = join(libs, "libvulkan.so.1");
-  renameSync(loader, join(libs, "libvulkan-guest-driver.so.1"));
-  const result = capture([compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-fPIC", "-shared",
-    join(root, "experiments/darling/guest-vulkan.c"), "-ldl", "-o", loader], stage, { PATH: process.env.PATH });
-  if (result.status !== 0) throw new Error("Cannot build the ARM64 Vulkan adapter. " + result.stderr.toString().slice(-512));
-  chmodSync(loader, 0o755);
-  verifyElf(loader, "arm64");
-}
-
 export function addArmGraphics(stage: string, compiler: string, desktop?: Desktop) {
   const driver = verifiedGraphics("arm64");
   const pool = expandPackages(stage, desktop);
@@ -118,5 +108,5 @@ export function addArmGraphics(stage: string, compiler: string, desktop?: Deskto
   }
   linkSync(join(libs, "libLLVM.so.21.1"), join(libs, "libLLVM-21.so"));
   if (desktop) addDesktop(stage, pool);
-  if (desktop === "butterfly") addFenceWait(compiler, stage, libs);
+  if (desktop === "butterfly" || desktop === "flutter") addFenceWait(compiler, libs, "arm64");
 }

@@ -15,7 +15,7 @@ export type DesktopProgram = { profile: Desktop; file: string; sha256: string };
 // Neither a native display socket nor the host application's path is forwarded.
 export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input: string, scratch: string) {
   const base = dirname(dirname(dirname(app.file)));
-  const built = app.profile === "window" || app.profile === "tauri";
+  const built = app.profile === "window" || app.profile === "tauri" || app.profile === "flutter";
   const bundle = built ? basename(base) : app.profile === "deephud" ? "DeepHUD.app" : "butterfly.app";
   const executable = relative(base, app.file);
   const name = built ? verifyBundle(base).executable : app.profile;
@@ -38,6 +38,7 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
     });
     return ["darling", "exec", "/guest/prefix/usr/bin/env", ...settings, join("/Volumes/SystemRoot/input", bundle, executable)];
   };
+  if (app.profile === "flutter") return withFlutter(runtime, prefix, finish, join(dir, executable));
   if (app.profile === "butterfly") {
     verifyButterfly(join(dir, executable));
     return withFlutter(runtime, prefix, finish);

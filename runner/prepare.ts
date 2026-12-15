@@ -31,7 +31,8 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
       "experiments/rust-app/resources", "experiments/rust-app/src",
       "experiments/tauri-app/Cargo.toml", "experiments/tauri-app/Cargo.lock", "experiments/tauri-app/build.rs",
       "experiments/tauri-app/tauri.conf.json", "experiments/tauri-app/src", "experiments/tauri-app/ui",
-      "experiments/tauri-app/icons",
+      "experiments/tauri-app/icons", "experiments/flutter-app/pubspec.yaml", "experiments/flutter-app/lib",
+      "experiments/flutter-app/assets",
       "experiments/macho/fixtures.sha256",
       "experiments/macho/inputs", "experiments/macho/aapt2-reference.json",
       "experiments/macho/checks.ts", "experiments/macho/inspect.ts"]) {

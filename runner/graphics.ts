@@ -1,9 +1,12 @@
 import {
-  closeSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, renameSync, rmSync,
+  chmodSync, closeSync, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync,
+  renameSync, rmSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { obtain, runnerHome, verifyHash, type Asset } from "./download";
 import type { Arch } from "./platform";
+import { capture } from "./process";
+import { root, verifyElf } from "./runtime";
 
 // Ubuntu 26.04 release pocket. The package SHA-256 values come from the
 // signed main indexes. Only the named files are read. No package scripts run.
@@ -117,12 +120,26 @@ export function setupGraphics(arch: Arch, from?: string) {
   return { arch, version, reused };
 }
 
+// Call only on a private copy of the pinned loader. The native host and the
+// translated guest use the same bounded wait for Flutter shader compilation.
+export function addFenceWait(compiler: string, libs: string, arch: Arch) {
+  const loader = join(libs, "libvulkan.so.1");
+  renameSync(loader, join(libs, "libvulkan-guest-driver.so.1"));
+  const result = capture([compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-fPIC", "-shared",
+    join(root, "experiments/darling/guest-vulkan.c"), "-ldl", "-o", loader], libs, { PATH: process.env.PATH });
+  if (result.status !== 0) throw new Error("Cannot build the " + arch + " Vulkan adapter. " + result.stderr.toString().slice(-512));
+  chmodSync(loader, 0o755);
+  verifyElf(loader, arch);
+}
+
 // Pass only the selected variables to the macOS program, as argv to the
 // guest's env utility. The host launcher and the rest of the session do not
 // load these libraries. There is no shell interpretation.
-export function softwareMetal(arch: Arch, prefix: string, file: string, options: string[] = []) {
+export function softwareMetal(arch: Arch, prefix: string, file: string, options: string[] = [], flutterStage?: string) {
   const directory = graphicsHome(arch);
-  if (/[:;$]/.test(directory)) throw new Error("Choose a graphics directory without loader path separators or tokens");
+  if (/[:;$]/.test(directory) || (flutterStage && /[:;$]/.test(flutterStage))) {
+    throw new Error("Choose a graphics directory without loader path separators or tokens");
+  }
   validate(directory, arch);
   if (Bun.which("ldd")) {
     const result = Bun.spawnSync({
@@ -136,8 +153,14 @@ export function softwareMetal(arch: Arch, prefix: string, file: string, options:
       throw new Error("The pinned Mesa and LLVM libraries require a compatible Linux userspace");
     }
   }
+  if (flutterStage) {
+    copyFileSync(join(directory, "libvulkan.so.1"), join(flutterStage, "libvulkan.so.1"));
+    addFenceWait("clang", flutterStage, arch);
+  }
   return [
-    join(prefix, "usr/bin/env"), "LD_LIBRARY_PATH=" + directory, "VK_DRIVER_FILES=" + join(directory, manifest),
+    join(prefix, "usr/bin/env"), "LD_LIBRARY_PATH=" + (flutterStage ? flutterStage + ":" : "") + directory,
+    "VK_DRIVER_FILES=" + join(directory, manifest),
+    ...(flutterStage ? ["GALLIVM_PERF=nopt", "LP_NUM_THREADS=2"] : []),
     ...options, "/Volumes/SystemRoot" + file,
   ];
 }

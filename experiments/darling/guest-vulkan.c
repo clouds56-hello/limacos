@@ -1,6 +1,6 @@
-// Linux side of the ARM64 Flutter test. The pinned Indium build looks up
+// Linux side of the Flutter profiles. The pinned Indium build looks up
 // Vulkan entry points through vkGetInstanceProcAddr. Some of its one-second
-// fence waits time out during software shader compilation under QEMU.
+// fence waits time out compiling shaders under QEMU or native CPU contention.
 // Retry only that timeout, returning the actual result of the second wait.
 #include <dlfcn.h>
 #include <stdint.h>

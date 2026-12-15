@@ -71,10 +71,18 @@ function tray() {
   };
 }
 
+function checkSkia() {
+  const log = readFileSync("guest.log", "utf8");
+  assert.ok(log.includes("Using the Skia rendering backend (Metal)"), "Expected Flutter's Skia renderer");
+  assert.doesNotMatch(log, /Shader compilation error|MPSImageBilinearScale is unavailable/,
+    "Flutter encountered an unsupported graphics operation");
+}
+
 async function desktop(phase: string, cmd: string[]) {
   const reopen = phase === "reopen";
   const butterfly = phase === "draw";
-  const steps = phase === "window" ? windowTest(JSON.parse(cmd.shift()!)) : undefined;
+  const flutter = phase === "flutter";
+  const steps = phase === "window" || flutter ? windowTest(JSON.parse(cmd.shift()!)) : undefined;
   const name = steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
   if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || cmd[1] !== "exec") {
     throw new Error("Run the desktop worker through the test command");
@@ -112,7 +120,7 @@ async function desktop(phase: string, cmd: string[]) {
       return check(shot) ? shot : undefined;
     }, timeout);
     const click = (x: number, y: number) => command(["xdotool", "mousemove", "--window", id, String(x), String(y),
-      "sleep", butterfly ? "0.23" : "0.08", "click", "1", "sleep", "0.2", "mousemove",
+      "sleep", butterfly || flutter ? "0.23" : "0.08", "click", "1", "sleep", "0.2", "mousemove",
       ...(butterfly ? ["--window", id, "660", "160"] : ["100", "400"])]);
 
     const waitForQuit = async () => {
@@ -129,6 +137,7 @@ async function desktop(phase: string, cmd: string[]) {
       }
       click(...steps.quit);
       await waitForQuit();
+      if (flutter) checkSkia();
       return;
     }
     if (butterfly) {
@@ -161,10 +170,7 @@ async function desktop(phase: string, cmd: string[]) {
         }
       }
       await waitForQuit();
-      const log = readFileSync("guest.log", "utf8");
-      assert.ok(log.includes("Using the Skia rendering backend (Metal)"), "Expected Flutter's Skia renderer");
-      assert.doesNotMatch(log, /Shader compilation error|MPSImageBilinearScale is unavailable/,
-        "Butterfly encountered an unsupported graphics operation");
+      checkSkia();
       return;
     }
 

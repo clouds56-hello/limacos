@@ -16,7 +16,18 @@ function cpu(type: number): Arch {
   throw new Error("Expected a 64-bit Intel or ARM Mach-O executable");
 }
 
-export type BundleSeal = { identifier: string; info: Buffer; resources: Buffer };
+export type BundleSeal = {
+  identifier: string;
+  info: Buffer;
+  resources: Buffer;
+  framework?: "App" | "FlutterMacOS";
+};
+
+// The release engine retains its hardened runtime flag, SDK version and
+// 0x20500 CodeDirectory when ad hoc signed. Never relax the app's format.
+function headerSize(bundle?: BundleSeal) {
+  return bundle?.framework === "FlutterMacOS" ? 96 : 88;
+}
 
 // Our rcodesign builds have exactly three blobs. The requirements set is
 // empty, and an ad hoc signature has no CMS certificate chain. All three
@@ -41,8 +52,9 @@ function directory(signature: Buffer, bundle?: BundleSeal) {
   const cd = signature.subarray(start, requirements);
   const hashes = cd.readUInt32BE(16);
   const name = Buffer.from(bundle.identifier + "\0");
-  requireFormat(hashes === 88 + name.length + 3 * 32 && hashes <= cd.length &&
-    cd.subarray(88, hashes - 3 * 32).equals(name), "Bundle identifier mismatch");
+  const header = headerSize(bundle);
+  requireFormat(hashes === header + name.length + 3 * 32 && hashes <= cd.length &&
+    cd.subarray(header, hashes - 3 * 32).equals(name), "Bundle identifier mismatch");
   const slots = [bundle.info, signature.subarray(requirements, cms), bundle.resources];
   for (const [i, bytes] of slots.entries()) {
     const end = hashes - i * 32;
@@ -52,8 +64,8 @@ function directory(signature: Buffer, bundle?: BundleSeal) {
 }
 
 function verifySlice(data: Buffer, bundle?: BundleSeal) {
-  requireFormat(data.length >= 32 && data.readUInt32LE(0) === 0xfeedfacf && data.readUInt32LE(12) === 2,
-    "Expected a little-endian 64-bit executable");
+  requireFormat(data.length >= 32 && data.readUInt32LE(0) === 0xfeedfacf &&
+    data.readUInt32LE(12) === (bundle?.framework ? 6 : 2), "Unexpected Mach-O file type");
   const arch = cpu(data.readUInt32LE(4));
   const count = data.readUInt32LE(16);
   const end = 32 + data.readUInt32LE(20);
@@ -76,8 +88,10 @@ function verifySlice(data: Buffer, bundle?: BundleSeal) {
   }
   requireFormat(offset === end && blob, "No embedded signature");
   const cd = directory(data.subarray(blob), bundle);
+  const engine = bundle?.framework === "FlutterMacOS";
   requireFormat(cd.readUInt32BE(0) === 0xfade0c02 && cd.readUInt32BE(4) === cd.length &&
-    cd.readUInt32BE(8) === 0x20400 && cd.readUInt32BE(12) === (bundle ? 2 : 0x20002), "Expected an ad hoc CodeDirectory");
+    cd.readUInt32BE(8) === (engine ? 0x20500 : 0x20400) && cd.readUInt32BE(12) === (engine ? 0x10002 : bundle ? 2 : 0x20002) &&
+    (!engine || cd.readBigUInt64BE(88) === 0x001a020000000000n), "Expected an ad hoc CodeDirectory");
   const hashes = cd.readUInt32BE(16);
   const id = cd.readUInt32BE(20);
   const pages = cd.readUInt32BE(28);
@@ -85,7 +99,7 @@ function verifySlice(data: Buffer, bundle?: BundleSeal) {
   requireFormat(cd.readUInt32BE(24) === (bundle ? 3 : 0) && cd.readUInt32BE(32) === blob &&
     cd[36] === 32 && cd[37] === 2 && cd[39] === 12 && cd.readUInt32BE(44) === 0 &&
     cd.readUInt32BE(48) === 0 && cd.readBigUInt64BE(56) === 0n, "Unsupported hash layout");
-  requireFormat(id === 88 && id < hashes && hashes + 32 * pages === cd.length &&
+  requireFormat(id === headerSize(bundle) && id < hashes && hashes + 32 * pages === cd.length &&
     cd.subarray(id, hashes).includes(0) && pages === Math.ceil(blob / pageSize), "Invalid code hash table");
   for (let i = 0; i < pages; i++) {
     const bytes = data.subarray(i * pageSize, Math.min((i + 1) * pageSize, blob));
@@ -125,5 +139,5 @@ export function verifyAdHoc(bytes: Buffer, bundle?: BundleSeal) {
 
 export function verifyFile(file: string) {
   const data = readFileSync(file);
-  return { signature: "ad hoc (LLD)", sha256: sha256(data), slices: verifyAdHoc(data) };
+  return { signature: "ad hoc (LLD)" as const, sha256: sha256(data), slices: verifyAdHoc(data) };
 }

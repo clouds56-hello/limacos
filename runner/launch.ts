@@ -117,11 +117,12 @@ export function withLaunch<T>(
     }
     if (plan.file) {
       if (plan.sha256 && sha256(readFileSync(plan.file)) !== plan.sha256) throw new Error("Guest changed after inspection");
-      if (plan.compatibility === "butterfly" && runtime) {
+      if ((plan.compatibility === "butterfly" || plan.compatibility === "flutter") && runtime) {
         const file = plan.file;
-        verifyButterfly(file);
-        return withFlutter(runtime, plan.prefix!, settings =>
-          launch(...softwareMetal(plan.arch, plan.prefix!, file, settings)));
+        if (plan.compatibility === "butterfly") verifyButterfly(file);
+        return withFlutter(runtime, plan.prefix!, settings => temporary(stage =>
+          launch(...softwareMetal(plan.arch, plan.prefix!, file, settings, stage))),
+        plan.compatibility === "flutter" ? file : undefined);
       }
       return launch(plan.file);
     }

@@ -1,0 +1,23 @@
+[
+  {
+    "name": "Cinder",
+    "terrain": "Basalt ridges",
+    "day": "18 h",
+    "moons": 1,
+    "colors": ["FF9772", "DC634E", "A44746", "FFD3A3"]
+  },
+  {
+    "name": "Halo",
+    "terrain": "Amber haze",
+    "day": "34 h",
+    "moons": 3,
+    "colors": ["F6CD75", "D79558", "A9654F", "FFECC6"]
+  },
+  {
+    "name": "Drift",
+    "terrain": "Glacial shelves",
+    "day": "52 h",
+    "moons": 2,
+    "colors": ["73E2CD", "3EA5B7", "336CA2", "C6FBEE"]
+  }
+]

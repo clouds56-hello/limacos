@@ -1,5 +1,5 @@
 import {
-  chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync,
+  chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Arch } from "./platform";
@@ -15,7 +15,7 @@ const header = '<?xml version="1.0" encoding="UTF-8"?>\n' +
 
 // The builder emits a small, deterministic development bundle. Limit the
 // verifier to this exact format. It is not a general plist or codesign parser.
-export function metadata({ identifier, name, executable, version }: AppInfo) {
+export function metadata({ identifier, name, executable, version }: AppInfo, layout?: "flutter" | "framework") {
   if (identifier.length > 255 || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(identifier)) {
     throw new Error("Expected a dot-separated --bundle-id with letters, digits and hyphens");
   }
@@ -25,16 +25,16 @@ export function metadata({ identifier, name, executable, version }: AppInfo) {
     CFBundleName: name,
     CFBundleExecutable: executable,
     CFBundleIdentifier: identifier,
-    CFBundlePackageType: "APPL",
+    CFBundlePackageType: layout === "framework" ? "FMWK" : "APPL",
     CFBundleVersion: "1",
     CFBundleShortVersionString: version,
-    LSMinimumSystemVersion: "11.0",
+    LSMinimumSystemVersion: layout ? "12.0" : "11.0",
   };
   const pairs = Object.entries(values).map(([k, v]) => "\t<key>" + k + "</key>\n\t<string>" + v + "</string>\n");
   return Buffer.from(header + pairs.join("") + "\t<key>NSHighResolutionCapable</key>\n\t<true/>\n</dict>\n</plist>\n");
 }
 
-function parseMetadata(data: Buffer): AppInfo {
+function parseMetadata(data: Buffer, flutter: boolean): AppInfo {
   const xml = data.toString();
   function value(key: string) {
     const match = new RegExp("<key>" + key + "</key>\\s*<string>([^<]+)</string>").exec(xml);
@@ -43,7 +43,7 @@ function parseMetadata(data: Buffer): AppInfo {
   }
   const result = { name: value("CFBundleName"), identifier: value("CFBundleIdentifier"),
     executable: value("CFBundleExecutable"), version: value("CFBundleShortVersionString") };
-  if (!metadata(result).equals(data)) throw new Error("Expected a runner-generated Info.plist");
+  if (!metadata(result, flutter ? "flutter" : undefined).equals(data)) throw new Error("Expected a runner-generated Info.plist");
   return result;
 }
 
@@ -62,15 +62,19 @@ function regular(path: string) {
   return stat;
 }
 
+export function resourceName(name: string) {
+  return /^[A-Za-z0-9_][A-Za-z0-9_. -]*$/.test(name) && !/\.(?:app|framework|bundle|dSYM|lproj|dylib)$/i.test(name);
+}
+
 // Keep nested code, resource symlinks, optional localized files and other
-// special rules out of the development bundle. Check names before copying.
+// special rules out of ordinary resources. Check names before copying.
 export function resourceFiles(root: string, subdir = ""): string[] {
   const result: string[] = [];
   const names = directory(join(root, subdir));
   if (subdir && names.length === 0) throw new Error("Empty nested resource directory");
   if (new Set(names.map(f => f.toLowerCase())).size !== names.length) throw new Error("Conflicting resource names");
   for (const name of names) {
-    if (!/^[A-Za-z0-9_][A-Za-z0-9_. -]*$/.test(name) || /\.(?:app|framework|bundle|dSYM|lproj|dylib)$/i.test(name)) {
+    if (!resourceName(name)) {
       throw new Error("Expected simple resource names and plain data files");
     }
     const file = join(subdir, name);
@@ -85,9 +89,19 @@ export function resourceFiles(root: string, subdir = ""): string[] {
 // rcodesign 0.29.0 always emits the same rules for this layout. Reconstruct
 // both resource tables from disk, including exact filenames, in byte order.
 // The SHA-1 entries are legacy compatibility data. Every asset needs SHA-256.
-export function checkResources(root: string, seal: Buffer) {
+export function checkResources(root: string, seal: Buffer, frameworks: FrameworkProof[] = []) {
   const legacy: string[] = [];
   const modern: string[] = [];
+  // The parent seal records the first slice's cdhash as data and a designated
+  // requirement binding every slice. These precede the ordinary resources.
+  for (const { name, slices } of frameworks) {
+    const hashes = slices.map(slice => slice.codeDirectorySha256.slice(0, 40));
+    const requirement = hashes.length === 1 ? 'cdhash H"' + hashes[0] + '"'
+      : hashes.map(hash => '(cdhash H"' + hash + '")').join(" or ");
+    modern.push("\t\t<key>Frameworks/" + name + ".framework</key>\n\t\t<dict>\n" +
+      "\t\t\t<key>cdhash</key>\n\t\t\t<data>\n\t\t\t" + Buffer.from(hashes[0], "hex").toString("base64") +
+      "\n\t\t\t</data>\n\t\t\t<key>requirement</key>\n\t\t\t<string>" + requirement + "</string>\n\t\t</dict>\n");
+  }
   const files = resourceFiles(root);
   for (const file of files) {
     const data = readFileSync(join(root, file));
@@ -109,26 +123,84 @@ export function checkResources(root: string, seal: Buffer) {
   return files.length;
 }
 
+function codeResources(contents: string) {
+  directory(join(contents, "_CodeSignature"), ["CodeResources"]);
+  const seal = join(contents, "_CodeSignature", "CodeResources");
+  regular(seal);
+  return readFileSync(seal);
+}
+
+function link(file: string, target: string) {
+  if (!lstatSync(file).isSymbolicLink() || readlinkSync(file) !== target) throw new Error("Unexpected framework link");
+}
+
+export const appFramework = {
+  name: "App", executable: "App", identifier: "io.flutter.flutter.app", version: "1.0.0",
+};
+
+// Only the two versioned frameworks generated by the Flutter builder are
+// accepted. Check links as text, then read exclusively through real directories.
+function frameworkProof(parent: string, name: "App" | "FlutterMacOS") {
+  const root = join(parent, name + ".framework");
+  directory(root, [name, "Resources", "Versions"]);
+  directory(join(root, "Versions"), ["A", "Current"]);
+  link(join(root, "Versions/Current"), "A");
+  for (const item of [name, "Resources"]) link(join(root, item), "Versions/Current/" + item);
+  const version = join(root, "Versions/A");
+  directory(version, [name, "Resources", "_CodeSignature"]);
+  const dir = join(version, "Resources");
+  directory(dir, name === "App" ? ["Info.plist", "flutter_assets"] : ["Info.plist", "PrivacyInfo.xcprivacy", "icudtl.dat"]);
+  const plist = join(dir, "Info.plist");
+  regular(plist);
+  const info = readFileSync(plist);
+  const file = join(version, name);
+  if (!(regular(file).mode & 0o111)) throw new Error("Expected executable framework code");
+  const data = readFileSync(file);
+  const digest = sha256(data);
+  if (name === "App") {
+    if (!info.equals(metadata(appFramework, "framework"))) throw new Error("Unexpected App framework metadata");
+    const assets = directory(join(dir, "flutter_assets"));
+    if (!["AssetManifest.bin", "FontManifest.json", "NOTICES.Z"].every(name => assets.includes(name))) {
+      throw new Error("Incomplete Flutter assets");
+    }
+  } else if (digest !== "b09554d4417b5fdc47ea962d791216276bcd5687bbd764f629031a29de7cf313") {
+    throw new Error("Expected the pinned ad hoc Flutter engine");
+  }
+  const identifier = name === "App" ? appFramework.identifier : "io.flutter.flutter-macos";
+  const resources = codeResources(version);
+  const slices = verifyAdHoc(data, { identifier, info, resources, framework: name });
+  return { name, identifier, sha256: digest, resourceCount: checkResources(dir, resources), slices };
+}
+type FrameworkProof = ReturnType<typeof frameworkProof>;
+
 export function verifyBundle(app: string) {
   directory(app, ["Contents"]);
   const contents = join(app, "Contents");
-  directory(contents, ["Info.plist", "MacOS", "Resources", "_CodeSignature"]);
+  const flutter = directory(contents).includes("Frameworks");
+  directory(contents, [...(flutter ? ["Frameworks"] : []), "Info.plist", "MacOS", "Resources", "_CodeSignature"]);
   const infoFile = join(contents, "Info.plist");
   regular(infoFile);
   const info = readFileSync(infoFile);
-  const { identifier, executable, version } = parseMetadata(info);
+  const { identifier, executable, version } = parseMetadata(info, flutter);
   directory(join(contents, "MacOS"), [executable]);
   const file = join(contents, "MacOS", executable);
   if (!(regular(file).mode & 0o111)) throw new Error("Bundle executable lost its executable permission");
   const data = readFileSync(file);
-  directory(join(contents, "_CodeSignature"), ["CodeResources"]);
-  const seal = join(contents, "_CodeSignature", "CodeResources");
-  regular(seal);
-  const resources = readFileSync(seal);
+  const resources = codeResources(contents);
   const slices = verifyAdHoc(data, { identifier, info, resources });
-  const resourceCount = checkResources(join(contents, "Resources"), resources);
-  return { signature: "ad hoc (rcodesign)", identifier, executable, version, resourceCount,
-    sha256: sha256(data), infoSha256: sha256(info), resourcesSha256: sha256(resources), slices };
+  let frameworks: FrameworkProof[] | undefined;
+  if (flutter) {
+    const parent = join(contents, "Frameworks");
+    directory(parent, ["App.framework", "FlutterMacOS.framework"]);
+    frameworks = [frameworkProof(parent, "App"), frameworkProof(parent, "FlutterMacOS")];
+    if (slices.length !== frameworks[0].slices.length || frameworks.some(framework =>
+      slices.some(slice => !framework.slices.some(nested => nested.arch === slice.arch)))) {
+      throw new Error("Framework CPUs do not match the application");
+    }
+  }
+  const resourceCount = checkResources(join(contents, "Resources"), resources, frameworks);
+  return { signature: "ad hoc (rcodesign)" as const, identifier, executable, version, resourceCount,
+    sha256: sha256(data), infoSha256: sha256(info), resourcesSha256: sha256(resources), slices, frameworks };
 }
 
 export function createBundle(host: Arch, app: string, executable: string, info: AppInfo, resources?: string) {

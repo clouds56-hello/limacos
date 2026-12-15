@@ -1,6 +1,14 @@
-// Scoped to the original Butterfly 2.6.4 macOS bundle. The runner checks
-// the executable, Dart snapshot, Flutter engine and plugins before loading.
+// Only the verified Butterfly release or an explicitly selected development
+// bundle may install these methods. Development builds supply both macros.
 #include "skia.h"
+#if defined(BUTTERFLY)
+#define FLUTTER_EXECUTABLE "butterfly"
+#if defined(__arm64__)
+#define SNAPSHOT_SIZE 0xbe48c0
+#else
+#define SNAPSHOT_SIZE 0xc4f580
+#endif
+#endif
 extern const char *getprogname(void);
 extern int strcmp(const char *, const char *);
 typedef void (*IMP)(void);
@@ -26,9 +34,9 @@ __attribute__((objc_root_class))
 - (void)release;
 @end
 
-static int isButterfly(void) {
+static int isTarget(void) {
     const char *program = getprogname();
-    return program && !strcmp(program, "butterfly");
+    return program && !strcmp(program, FLUTTER_EXECUTABLE);
 }
 
 // The exports trie has both symbols. In the pinned Darling build dlsym
@@ -41,7 +49,7 @@ extern void *getsectiondata(void *, const char *, const char *, Size *);
 
 static void *lookup(void *handle, const char *symbol) {
     void *result = dlsym(handle, symbol);
-    if (result || strcmp(symbol, "kDartSnapshotText") || !isButterfly()) return result;
+    if (result || strcmp(symbol, "kDartSnapshotText") || !isTarget()) return result;
     void *data = dlsym(handle, "kDartSnapshotData");
     ImageInfo image = {0};
     if (!data || !dladdr(data, &image) || !image.base || !image.file ||
@@ -49,11 +57,7 @@ static void *lookup(void *handle, const char *symbol) {
     Size size = 0;
     if (getsectiondata(image.base, "__TEXT", "__const", &size) != data) return 0;
     void *text = getsectiondata(image.base, "__TEXT", "__text", &size);
-#if defined(__arm64__)
-    return size == 0xbe48c0 ? text : 0;
-#else
-    return size == 0xc4f580 ? text : 0;
-#endif
+    return size == SNAPSHOT_SIZE ? text : 0;
 }
 
 __attribute__((used, section("__DATA,__interpose,interposing")))
@@ -78,6 +82,7 @@ static id compileSkia(id device, SEL cmd, id source, id options, id *error) {
     return compile(device, cmd, source, options, error);
 }
 
+#if defined(BUTTERFLY)
 // The window_manager plugin walks two parents above the close button.
 // Darling provides unattached controls for this window's hidden title bar.
 static id (*standardButton)(id, SEL, Size);
@@ -97,6 +102,7 @@ static id titleButton(id window, SEL cmd, Size index) {
     [[[outer subviews] objectAtIndex:0] addSubview:button];
     return button;
 }
+#endif
 
 // Flutter negates the backing y coordinate. Darling already supplies the
 // top-down value. Restrict this conversion to FlutterView, never NSView.
@@ -122,9 +128,11 @@ static IMP override(const char *name, SEL cmd, IMP change) {
 
 __attribute__((constructor))
 static void install(void) {
-    if (!isButterfly()) return;
+    if (!isTarget()) return;
     override("FlutterDartProject", @selector(enableImpeller), (IMP)enableImpeller);
     compile = (void *)override("MTLDeviceInternal", @selector(newLibraryWithSource:options:error:), (IMP)compileSkia);
+#if defined(BUTTERFLY)
     standardButton = (void *)override("NSWindow", @selector(standardWindowButton:), (IMP)titleButton);
+#endif
     backingPoint = (void *)override("FlutterView", @selector(convertPointToBacking:), (IMP)convertPoint);
 }

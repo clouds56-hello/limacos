@@ -11,6 +11,8 @@ import { setupArmGraphics } from "./runner/arm-graphics";
 import { butterflyPath, isButterfly, setupButterfly } from "./runner/butterfly";
 import { setupArmGuest } from "./runner/arm-guest";
 import { buildRust } from "./runner/build";
+import { buildFlutter } from "./runner/flutter-build";
+import { setupFlutter } from "./runner/flutter-sdk";
 import { verifyBundle } from "./runner/app";
 import { verifyFile } from "./runner/signature";
 import { setupSigning } from "./runner/signing";
@@ -29,6 +31,7 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup desktop [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup flutter [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup metal [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup butterfly [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
@@ -38,6 +41,7 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts build <Cargo project> [--bin name] [--arch both] [--output file]
   bun mac.ts build <Cargo project> --bundle-id <id> [--resources dir] [--output name.app] [--arch both]
   bun mac.ts build <Tauri project> --tauri [--output name.app] [--arch both]
+  bun mac.ts build <Flutter project> --flutter --bundle-id <id> [--output name.app] [--arch both]
   bun mac.ts verify-signature <file|bundle.app> [--json]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
@@ -56,6 +60,7 @@ Options
   --output    destination file or new app directory for build
   --bundle-id build and ad hoc sign a macOS application with this identifier
   --tauri     build a windowed Tauri app with its local frontend and tauri.conf.json
+  --flutter   build a release Flutter widget app from pubspec.yaml and lib/main.dart
   --resources copy plain files into the signed application's Resources directory
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
@@ -121,7 +126,7 @@ export async function main(argv: string[]): Promise<number> {
       from: { type: "string" }, vm: { type: "boolean" },
       bin: { type: "string" }, output: { type: "string" },
       "bundle-id": { type: "string" }, resources: { type: "string" }, tauri: { type: "boolean" },
-      "cli-only": { type: "boolean" },
+      "cli-only": { type: "boolean" }, flutter: { type: "boolean" },
     },
   });
   const [mode, input] = positionals;
@@ -130,27 +135,37 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error("Only run accepts extra guest arguments after --");
   }
   if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
-  if (mode !== "build" && [values.bin, values.output, values["bundle-id"], values.resources, values.tauri].some(v => v !== undefined)) {
-    throw new Error("--output, --bin, --bundle-id, --tauri and --resources are for build");
+  const buildFlags = [values.bin, values.output, values["bundle-id"], values.resources, values.tauri, values.flutter];
+  if (mode !== "build" && buildFlags.some(v => v !== undefined)) {
+    throw new Error("--output, --bin, --bundle-id, --tauri, --flutter and --resources are for build");
   }
   if (mode === "build" || mode === "verify-signature") {
     if (!input || values.from !== undefined || values.vm || values.prefix || values.recipe || values.runtime ||
       values["cli-only"] || (mode === "verify-signature" && values.arch)) {
-      throw new Error("Expected " + mode + (mode === "build" ? " <Cargo project> [--arch both]" : " <file>"));
+      throw new Error("Expected " + mode + (mode === "build" ? " <project> [--arch both]" : " <file>"));
     }
     const identifier = values["bundle-id"];
+    if (values.flutter && (!identifier || values.tauri || values.bin !== undefined || values.resources !== undefined)) {
+      throw new Error("Use --flutter with --bundle-id and specify assets in pubspec.yaml. Rust options are unavailable");
+    }
     if (values.resources !== undefined && ((!identifier && !values.tauri) || !values.resources)) {
       throw new Error("--resources needs a directory and --bundle-id or --tauri");
     }
-    const report = forDisplay(mode === "build" ? buildRust(input, chooseArch(values.arch ?? "both", [...architectures]),
-      values.bin, values.output, identifier !== undefined || values.tauri
-        ? { identifier, resources: values.resources, tauri: values.tauri } : undefined)
-      : lstatSync(input).isDirectory() ? verifyBundle(input) : verifyFile(input));
+    const archs = chooseArch(values.arch ?? "both", [...architectures]);
+    const report = forDisplay(mode === "verify-signature"
+      ? (lstatSync(input).isDirectory() ? verifyBundle(input) : verifyFile(input))
+      : values.flutter ? await buildFlutter(input, archs, identifier!, values.output)
+      : buildRust(input, archs, values.bin, values.output, identifier !== undefined || values.tauri
+        ? { identifier, resources: values.resources, tauri: values.tauri } : undefined));
     if (values.json) print(report);
     else {
       if ("output" in report) console.log("Built " + report.output);
-      if ("identifier" in report && "resourceCount" in report) {
+      if (report.signature === "ad hoc (rcodesign)") {
         console.log("Verified bundle " + report.identifier + " and " + report.resourceCount + " resources");
+        for (const lib of report.frameworks ?? []) {
+          console.log("Verified " + lib.name + ".framework  " + lib.slices.map(s => s.arch).join(", ") +
+            "  " + lib.resourceCount + " resources");
+        }
       }
       console.log("Executable SHA-256 " + report.sha256);
       for (const slice of report.slices) {
@@ -160,9 +175,9 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (mode === "setup") {
-    if (!["darling", "desktop", "metal", "deephud", "butterfly", "ripgrep", "signing"].includes(input) ||
+    if (!["darling", "desktop", "metal", "deephud", "butterfly", "ripgrep", "signing", "flutter"].includes(input) ||
         values.recipe || values.prefix || values.runtime || values["cli-only"]) {
-      throw new Error("Expected setup darling, desktop, metal, ripgrep, deephud, butterfly or signing");
+      throw new Error("Expected setup darling, desktop, metal, ripgrep, deephud, butterfly, flutter or signing");
     }
     if (input === "signing") {
       if (values.arch !== undefined || values.vm) throw new Error("Signing uses only the Linux host CPU");
@@ -173,10 +188,14 @@ export async function main(argv: string[]): Promise<number> {
     }
     const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
     if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
-    const desktop = input === "deephud" || input === "butterfly" ? input : input === "desktop" ? "window" : undefined;
-    const graphics = input === "metal" || input === "butterfly";
+    const desktop = input === "deephud" || input === "butterfly" || input === "flutter"
+      ? input : input === "desktop" ? "window" : undefined;
+    const graphics = input === "metal" || input === "butterfly" || input === "flutter";
+    const runtimes = input === "flutter" && !archs.includes(hostArch()) ? [...archs, hostArch()] : archs;
     const result = forDisplay({
-      ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
+      ...setupDarling(runtimes, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
+      flutter: input === "flutter" ? await setupFlutter(hostArch(), values.from) : undefined,
+      signer: input === "flutter" ? setupSigning(hostArch(), values.from) : undefined,
       graphics: graphics ? archs.map(arch => setupGraphics(arch, values.from))
         : values.vm && desktop ? [setupGraphics("arm64", values.from)] : undefined,
       guestGraphics: values.vm && (graphics || desktop) ? setupArmGraphics(values.from, desktop) : undefined,
@@ -189,6 +208,7 @@ export async function main(argv: string[]): Promise<number> {
       console.log((entry.reused ? "Verified" : "Installed") + " Darling " + result.build + "  " + entry.arch);
     }
     if (!values.json && result.boot) console.log("Verified ARM64 Linux boot files");
+    if (!values.json && result.flutter) console.log("Verified Flutter " + result.flutter.flutter + " and rcodesign " + result.signer!.version);
     if (!values.json && result.guestGraphics) console.log("Verified " + result.guestGraphics.length + " ARM64 graphics packages");
     if (!values.json) for (const build of result.graphics ?? []) console.log("Verified " + build.version + "  " + build.arch);
     if (!values.json) for (const app of result.apps ?? []) {
@@ -290,6 +310,7 @@ export async function main(argv: string[]): Promise<number> {
   if (selected.compatibility === "deephud") console.error("DeepHUD compatibility enabled. Audio playback is unavailable.");
   if (selected.compatibility === "tauri") console.error("Tauri compatibility enabled. Exclusive fullscreen is unsupported.");
   if (selected.compatibility === "butterfly") console.error("Butterfly uses Skia on software Vulkan. MPS image scaling is unavailable.");
+  if (selected.compatibility === "flutter") console.error("Flutter uses Skia on software Vulkan. MPS image scaling is unavailable.");
   for (const step of selected.manual ?? []) console.error("[ ] " + diagnostic(step));
   const runner = selected.runtime === "probe"
     ? buildProbe(health.platforms.find(p => p.arch === selected.arch)!, jobs[0].target.suite === "counter")
