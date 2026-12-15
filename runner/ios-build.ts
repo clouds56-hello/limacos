@@ -29,6 +29,17 @@ function writeStubs(dir: string, targets: string[]) {
   stub("libSystem", "/usr/lib/libSystem.B.dylib", [
     "dyld_stub_binder", "_abort", "_exit", "_puts", "_snprintf", "_memcpy", "_memset", "_memmove",
     "___stack_chk_fail", "___stack_chk_guard",
+    // Rust std allocation, file I/O and diagnostics used by the route reader.
+    "___error", "_close", "_closedir", "_dirfd", "_free", "_fstat", "_getcwd", "_getenv", "_malloc", "_memcmp",
+    "_mmap", "_munmap", "_open", "_opendir", "_posix_memalign", "_read", "_readdir", "_realloc", "_strerror_r",
+    "_strlen", "_sysconf", "_write", "_writev", "__Unwind_Backtrace", "__Unwind_GetIP", "__dyld_get_image_header",
+    "__dyld_get_image_name", "__dyld_get_image_vmaddr_slide", "__dyld_image_count",
+    // Worker threads, locks and thread-local destructors.
+    "__tlv_atexit", "__tlv_bootstrap", "_dispatch_release", "_dispatch_semaphore_create",
+    "_dispatch_semaphore_signal", "_dispatch_semaphore_wait", "_pthread_attr_destroy", "_pthread_attr_init",
+    "_pthread_attr_setstacksize", "_pthread_create", "_pthread_join", "_pthread_mutex_destroy", "_pthread_mutex_init",
+    "_pthread_mutex_lock", "_pthread_mutex_trylock", "_pthread_mutex_unlock", "_pthread_mutexattr_destroy",
+    "_pthread_mutexattr_init", "_pthread_mutexattr_settype", "_pthread_setname_np", "_pthread_threadid_np",
   ]);
   stub("libobjc", "/usr/lib/libobjc.A.dylib", [
     "_objc_msgSend", "_objc_msgSendSuper2", "_objc_alloc", "_objc_alloc_init", "_objc_autoreleasePoolPush",
@@ -67,12 +78,12 @@ export function buildIOS(project: string, archs: Arch[], platform: IOSPlatform, 
   try {
     const stubs = join(stage, "stubs");
     writeStubs(stubs, targets.map(t => t.stub));
-    const core = buildStdArgs(library, data.packages.some(p => p.dependencies.length > 0), data.workspace_root, cache, env, "core");
+    const std = buildStdArgs(library, data.packages.some(p => p.dependencies.length > 0), data.workspace_root, cache, env);
     const flags = ["-Cpanic=abort", ...paths.map(([p, label]) => "--remap-path-prefix=" + p + "=" + label)].join("\x1f");
     const files: string[] = [];
     for (const { arch, rust, clang } of targets) {
       const compiled = command(["cargo", "+nightly", "build", "--offline", "--release", "--lib", "--target", rust,
-        "--message-format=json-render-diagnostics", ...core], cwd, {
+        "--message-format=json-render-diagnostics", ...std], cwd, {
         ...env, ...targetTools(rust, env), CARGO_TARGET_DIR: cache, CARGO_ENCODED_RUSTFLAGS: flags,
         IPHONEOS_DEPLOYMENT_TARGET: "14.0",
       });

@@ -29,9 +29,9 @@ export function command(cmd: string[], cwd: string, env: NodeJS.ProcessEnv) {
 // rust-src includes the standard library's dependency sources. If a project
 // has other offline dependencies, combine them without changing Cargo config.
 export function buildStdArgs(library: string, dependencies: boolean, workspace: string, cache: string,
-  env: NodeJS.ProcessEnv, components = "std,panic_abort") {
+  env: NodeJS.ProcessEnv) {
   let vendor = join(library, "vendor");
-  const flags = ["-Zbuild-std=" + components];
+  const flags = ["-Zbuild-std=std,panic_abort"];
   if (!existsSync(vendor)) return flags;
   if (dependencies) {
     // Resolve the lockfile offline before choosing a stable source directory.

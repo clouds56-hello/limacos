@@ -3,6 +3,8 @@
 extern unsigned select_item(unsigned mask, unsigned row);
 extern const char *item_title(unsigned index);
 extern const char *packing_status(unsigned mask);
+extern char *load_route(const char *path);
+extern void release_route(char *title);
 
 enum { ink = 0x163e40, paper = 0xf6f3e9, gold = 0xffcf76, mint = 0xa3e2bf };
 
@@ -73,7 +75,10 @@ static id button(id view, Rect frame, id text, unsigned bg, unsigned fg, id targ
     (void)options;
     id path = [[NSBundle mainBundle] pathForResource:@"route" ofType:@"txt" inDirectory:@"Assets"];
     if (!path) return 0;
-    id route = [NSString stringWithContentsOfFile:path encoding:4 error:0];
+    char *title = load_route([path UTF8String]);
+    if (!title) return 0;
+    id route = string(title);
+    release_route(title);
     if (!route) return 0;
 
     window = [[UIWindow alloc] initWithFrame:rect(0, 0, 360, 560)];

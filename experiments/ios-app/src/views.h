@@ -22,7 +22,7 @@ __attribute__((objc_root_class))
 @end
 @interface NSString : NSObject
 + (id)stringWithUTF8String:(const char *)value;
-+ (id)stringWithContentsOfFile:(id)file encoding:(unsigned long)encoding error:(id *)error;
+- (const char *)UTF8String;
 @end
 @interface NSBundle : NSObject
 + (id)mainBundle;

@@ -237,7 +237,7 @@ This [builder](runner/flutter-build.ts) accepts a small release subset. Use a Da
 
 ## Build and test an ARM64 iOS application
 
-[Trail Kit](experiments/ios-app) is a packing checklist. Its Objective-C delegate loads the route from a sealed text file. Rust handles selections and progress. The [test](recipes/trail-kit.json) clicks items out of order, completes the list, removes a jacket, resets the list and clicks Close. It checks 14 RGB samples in each of seven states and requires exit code 0.
+[Trail Kit](experiments/ios-app) is a packing checklist. Its Objective-C delegate locates the signed route file. A Rust worker reads it using `std::fs`. Rust also handles selections and progress. The [test](recipes/trail-kit.json) clicks items out of order, completes the list, removes a jacket, resets the list and clicks Close. It checks 14 RGB samples in each of seven states and requires exit code 0.
 
 | Empty | Two items | All packed |
 | --- | --- | --- |
@@ -255,7 +255,7 @@ bun mac.ts setup desktop --arch arm64 --vm
 bun mac.ts test "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json --artifacts ./results
 ```
 
-The [builder](runner/ios-build.ts) expects a single Rust `staticlib` using `core` and an Objective-C entry point at `src/main.m`. It targets iOS 14 and links only the declared subset of libSystem, libobjc, Foundation and UIKit. The test launches the original device binary with a temporary [UIKit adapter](experiments/darling/UIKit.m) backed by Darling's AppKit. The adapter supports one fixed window, a controller, views, labels and basic buttons. The window title uses the signed app name and CPU. Keep the output name and the recipe title in sync.
+The [builder](runner/ios-build.ts) expects a single Rust `staticlib` and an Objective-C entry point at `src/main.m`. It builds Rust's standard library from source, targets iOS 14 and links only the declared subset of libSystem, libobjc, Foundation and UIKit. Other standard library features can require additional native symbols. The test launches the original device binary with a temporary [UIKit adapter](experiments/darling/UIKit.m) backed by Darling's AppKit. The adapter supports one fixed window, a controller, views, labels and basic buttons. The window title uses the signed app name and CPU. Keep the output name and the recipe title in sync.
 
 To build and verify both iOS Simulator architectures, change the platform and destination.
 

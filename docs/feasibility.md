@@ -164,7 +164,9 @@ The signer seals both versioned frameworks and the parent bundle. Verification c
 
 ### iOS device and simulator targets
 
-We built [Trail Kit](../experiments/ios-app) for three Rust targets on Linux. The [Rust iOS guide](https://doc.rust-lang.org/rustc/platform-support/apple-ios.html) describes the normal SDK-based toolchain. This narrower experiment uses a `no_std` static library and builds `core` from Rust sources. Clang compiles a manually declared Objective-C interface. The [builder](../runner/ios-build.ts) creates temporary [LLVM text stubs](https://llvm.org/doxygen/TextStub_8cpp_source.html) for a short list of symbols. LLD records the iOS system library and framework names. The stubs contain no implementations and stay out of the app.
+We built [Trail Kit](../experiments/ios-app) for three Rust targets on Linux. The [Rust iOS guide](https://doc.rust-lang.org/rustc/platform-support/apple-ios.html) describes the normal SDK-based toolchain. Our initial static library used only `core`. The current build compiles `std` and `panic_abort` from Rust sources. Clang compiles a manually declared Objective-C interface. The [builder](../runner/ios-build.ts) creates temporary [LLVM text stubs](https://llvm.org/doxygen/TextStub_8cpp_source.html) for a limited list of symbols. LLD records the iOS system library and framework names. The stubs contain no implementations and stay out of the app.
+
+The delegate resolves a signed asset with NSBundle. A [Rust worker](../experiments/ios-app/src/lib.rs) owns its path, reads UTF-8 text and returns the trimmed title across the C interface. The delegate copies the title, returns the allocation to Rust and only then creates the window. The ARM64 executable imports `open`, `read`, `pthread_create` and `pthread_join` from libSystem. A separate iOS executable read mixed English and Chinese text on a worker thread. All seven checklist captures matched those from the earlier Foundation file reader. Only the exercised standard library paths have runtime evidence.
 
 | Target | Mach-O platform | Local result |
 | --- | --- | --- |

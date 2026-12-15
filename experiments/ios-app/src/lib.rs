@@ -1,15 +1,51 @@
-#![cfg_attr(target_os = "ios", no_std)]
+use std::ffi::{CStr, CString, c_char};
+use std::ptr;
+use std::thread;
 
-use core::ffi::c_char;
+// The fixture waits for a short, deterministic task before showing the window.
+// This exercises file I/O and a real Rust worker on the iOS target.
+fn read_title(path: String) -> Option<CString> {
+    thread::Builder::new()
+        .spawn(move || {
+            let contents = std::fs::read_to_string(path).ok()?;
+            let title = contents.trim();
+            if title.is_empty() {
+                return None;
+            }
+            CString::new(title).ok()
+        })
+        .ok()?
+        .join()
+        .ok()?
+}
 
-#[cfg(target_os = "ios")]
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    unsafe extern "C" {
-        fn abort() -> !;
+/// Returns a title owned by the caller, or null on failure.
+///
+/// # Safety
+/// A non-null path must point to a readable, NUL-terminated C string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn load_route(path: *const c_char) -> *mut c_char {
+    if path.is_null() {
+        return ptr::null_mut();
     }
-    // SAFETY: libSystem terminates the current process without unwinding.
-    unsafe { abort() }
+    // SAFETY: The caller supplies a valid C string. Copy it before spawning.
+    let path = unsafe { CStr::from_ptr(path) };
+    path.to_str()
+        .ok()
+        .and_then(|s| read_title(s.to_owned()))
+        .map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// Releases a title returned by load_route.
+///
+/// # Safety
+/// Pass null or the original, unmodified pointer exactly once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn release_route(title: *mut c_char) {
+    if !title.is_null() {
+        // SAFETY: The caller gives back the allocation from CString::into_raw.
+        drop(unsafe { CString::from_raw(title) });
+    }
 }
 
 // UIKit owns the views. Each app delegate holds its own four-bit selection.
@@ -48,6 +84,21 @@ pub extern "C" fn item_title(index: u32) -> *const c_char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_reads_the_route_and_handles_missing_resources() {
+        // SAFETY: Both arguments are static C strings. Return the one
+        // successful allocation after checking its contents.
+        unsafe {
+            let title = load_route(c"assets/route.txt".as_ptr());
+            assert!(!title.is_null());
+            assert_eq!(CStr::from_ptr(title), c"North Ridge");
+            release_route(title);
+            assert!(load_route(c"assets/missing.txt".as_ptr()).is_null());
+            assert!(load_route(ptr::null()).is_null());
+            release_route(ptr::null_mut());
+        }
+    }
 
     #[test]
     fn every_row_can_be_toggled_independently_and_reset() {
