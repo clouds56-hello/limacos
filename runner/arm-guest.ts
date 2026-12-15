@@ -3,6 +3,7 @@ import {
   mkdtempSync, openSync, readFileSync, renameSync, statSync, rmSync, writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { addArmGraphics } from "./arm-graphics";
 import { installation, verifyDarling, type ManagedDarling } from "./darling";
 import { cacheAsset, fileHash, runnerHome, verifyHash, type Asset } from "./download";
 import { capture } from "./process";
@@ -147,6 +148,7 @@ function baseImage(runtime: ManagedDarling, initrd: string) {
 
 export function runArmGuest(
   guest: ArmGuest, program: Buffer, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
+  graphics?: "metal",
 ) {
   if (!guest.emulator || !guest.compiler || !guest.runtime || guest.missing.length) {
     throw new Error("ARM64 guest unavailable. " + guest.missing.join(", "));
@@ -191,7 +193,8 @@ export function runArmGuest(
 
     copyFileSync(baseImage(runtime, guest.initrd), boot, constants.COPYFILE_FICLONE);
     chmodSync(boot, 0o600);
-    addArchive(boot, scratch, ["entry", libs]);
+    if (graphics) addArmGraphics(scratch);
+    addArchive(boot, scratch, ["entry", graphics ? "usr" : libs]);
     addArchive(boot, scratch, ["input"], "1000:1000");
 
     const emulatorEnv: NodeJS.ProcessEnv = { ...env };

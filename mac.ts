@@ -7,6 +7,7 @@ import { architectures, chooseArch, doctor, hostArch, type Health } from "./runn
 import { prepare } from "./runner/prepare";
 import { setupDarling } from "./runner/darling";
 import { setupGraphics } from "./runner/graphics";
+import { setupArmGraphics } from "./runner/arm-graphics";
 import { butterflyPath, isButterfly, setupButterfly } from "./runner/butterfly";
 import { setupArmGuest } from "./runner/arm-guest";
 import { buildRust } from "./runner/build";
@@ -25,7 +26,7 @@ const help = `Run Mac applications and compatibility checks on Linux
 
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
-  bun mac.ts setup metal [--arch native|both] [--from directory] [--json]
+  bun mac.ts setup metal [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup butterfly [--arch native|both] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
@@ -144,12 +145,13 @@ export async function main(argv: string[]): Promise<number> {
         values.recipe || values.prefix || values.runtime || values["cli-only"]) {
       throw new Error("Expected setup darling, metal, ripgrep, deephud or butterfly");
     }
-    if (["deephud", "metal", "butterfly"].includes(input) && values.vm) throw new Error("--vm supports CLI apps only");
+    if (["deephud", "butterfly"].includes(input) && values.vm) throw new Error("--vm supports command-line targets only");
     const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
     if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
     const result = forDisplay({
       ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
       graphics: ["metal", "butterfly"].includes(input) ? archs.map(arch => setupGraphics(arch, values.from)) : undefined,
+      guestGraphics: values.vm && input === "metal" ? setupArmGraphics(values.from) : undefined,
       apps: input === "deephud" ? await setupDeepHud(archs, values.from)
         : input === "butterfly" ? await setupButterfly(archs, values.from)
         : input === "ripgrep" ? setupRipgrep(hostArch(), archs, values.from) : undefined,
@@ -159,6 +161,7 @@ export async function main(argv: string[]): Promise<number> {
       console.log((entry.reused ? "Verified" : "Installed") + " Darling " + result.build + "  " + entry.arch);
     }
     if (!values.json && result.boot) console.log("Verified ARM64 Linux boot files");
+    if (!values.json && result.guestGraphics) console.log("Verified " + result.guestGraphics.length + " ARM64 graphics packages");
     if (!values.json) for (const build of result.graphics ?? []) console.log("Verified " + build.version + "  " + build.arch);
     if (!values.json) for (const app of result.apps ?? []) {
       console.log((app.reused ? "Verified " : "Installed ") + app.name + " " + app.release + "  " + app.system + " " + app.arch);

@@ -71,6 +71,12 @@ function validate(directory: string, arch: Arch) {
   }
 }
 
+export function verifiedGraphics(arch: Arch) {
+  const directory = graphicsHome(arch);
+  validate(directory, arch);
+  return directory;
+}
+
 function extract(archive: string, member: string, destination: string) {
   const fd = openSync(destination, "w", 0o600);
   try {

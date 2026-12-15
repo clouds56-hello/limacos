@@ -2,7 +2,32 @@ import { expect, test } from "bun:test";
 import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { graphicsAssets, graphicsHome, setupGraphics, softwareMetal } from "./graphics";
+import { armGraphicsAssets, armGraphicsRequirements, setupArmGraphics } from "./arm-graphics";
 import { temporary } from "./process";
+
+test("ARM64 graphics dependencies have unique names and offline setup rejects a changed archive", () => {
+  const packages = armGraphicsAssets();
+  expect(packages.length).toBeGreaterThan(0);
+  expect(new Set(packages.map(p => p.name)).size).toBe(packages.length);
+  for (const asset of packages) {
+    expect(new URL(asset.url).origin).toBe("https://ports.ubuntu.com");
+    expect(asset.name).toMatch(/^[a-zA-Z0-9.+_~-]+_(arm64|all)\.deb$/);
+    expect(asset.sha256).toMatch(/^[a-f0-9]{64}$/);
+  }
+  temporary(scratch => {
+    const saved = process.env.MAC_RUNNER_HOME;
+    try {
+      process.env.MAC_RUNNER_HOME = scratch;
+      expect(armGraphicsRequirements().join()).toContain("setup metal");
+      expect(() => setupArmGraphics(scratch)).toThrow("Missing");
+      writeFileSync(join(scratch, packages[0].name), "changed");
+      expect(() => setupArmGraphics(scratch)).toThrow("SHA-256 mismatch");
+    } finally {
+      if (saved === undefined) delete process.env.MAC_RUNNER_HOME;
+      else process.env.MAC_RUNNER_HOME = saved;
+    }
+  });
+});
 
 test("the graphics packages pin separate CPU archives and individual files", () => {
   const assets = [...graphicsAssets("arm64"), ...graphicsAssets("x86_64")];

@@ -51,7 +51,7 @@ test("a missing translator blocks the requested architecture without retrying an
   expect(plan(target, "x86_64", host, "test").missing).toEqual([]);
 });
 
-test("Metal requires an installed native managed runtime and its own checks", async () => {
+test("Metal requires a managed runtime and its own checks", async () => {
   const host = mockHost("x86_64");
   const metal = await resolveTarget("metal");
   const native = plan(metal, "x86_64", host, "test");
@@ -126,6 +126,9 @@ test("the whole-system Darling guest is independent of user-mode QEMU and the na
   };
   const target = await resolveTarget("aapt2");
   const options = { runtime: "darling" } as const;
+  const graphics = plan(await resolveTarget("metal"), "arm64", host, "test", { vm: true });
+  expect(graphics).toMatchObject({ vm: "linux-arm64", managedBuild: "vm-test", metal: true });
+  expect(graphics.notes.join()).not.toContain("version");
   const route = plan(target, "arm64", host, "test", options);
   expect(route).toMatchObject({
     translator: "qemu-system-aarch64", vm: "linux-arm64", managedBuild: "vm-test", missing: [],

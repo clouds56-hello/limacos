@@ -5,6 +5,7 @@ import { inspect } from "../experiments/macho/inspect";
 import { architectures, type Arch, type Health } from "./platform";
 import { macAaptHash, probeInputs } from "./probe";
 import { runnerHome } from "./download";
+import { armGraphicsRequirements } from "./arm-graphics";
 import { graphicsHome } from "./graphics";
 import { desktopRequirements } from "./compat";
 import { isDeepHud } from "./deephud";
@@ -64,15 +65,22 @@ export function plan(
   const version = info && "version" in info ? info.version : undefined;
   const profile = recipe?.compatibility;
   const matchesProfile = profile === "deephud" ? isDeepHud(info, arch) : profile === "butterfly" && isButterfly(info, arch);
+  const ripgrep = isRipgrep(target.sha256, arch);
+  const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
+    selected?.platform === "macOS" && selected.entry && !profile);
+  const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
+    && (standalone || target.metal || ripgrep || (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
+    ? health.armGuest : undefined;
+  const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
   if (target.metal) {
     if (recipe) missing.push("The Metal test has its own checks");
-    if (runtime !== "darling" || !health.managed || !existsSync(graphicsHome(arch))) {
+    if (!managed || !existsSync(graphicsHome(arch))) {
       missing.push("Metal needs managed Darling and Mesa. Unset DARLING_BIN and run bun mac.ts setup metal");
     }
+    if (guest) missing.push(...armGraphicsRequirements());
     missing.push(...["clang", "ld64.lld"].filter(tool => !Bun.which(tool)));
     notes.push("Copies 4096 bytes with a Metal blit encoder on Mesa software Vulkan");
   }
-  const ripgrep = isRipgrep(target.sha256, arch);
   if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
     missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
   }
@@ -117,15 +125,9 @@ export function plan(
 
   let prefix: string | undefined;
   let translator: string | null = null;
-  const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
-    selected?.platform === "macOS" && selected.entry && !recipe?.compatibility);
-  const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
-    && (standalone || ripgrep || (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
-    ? health.armGuest : undefined;
   if (options.vm && arch === "arm64" && !guest) {
-    missing.push("The VM needs a standalone macOS CLI and managed ARM64 Darling on Intel Linux");
+    missing.push("The VM needs a supported target or standalone macOS CLI and managed ARM64 Darling on Intel Linux");
   }
-  const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
   if (runtime === "probe") {
     if (options.prefix) missing.push("Prefixes apply to Darling only");
     if (!known) missing.push("Probe accepts only its pinned binaries");
@@ -142,7 +144,7 @@ export function plan(
     if (options.prefix) missing.push("The ARM64 VM always uses a disposable prefix");
     notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem");
     if (standalone) notes.push("Experimental CLI execution. No stdin, desktop or host directory. Streams limited to 64 KiB");
-    else notes.push("Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
+    else if (!target.metal) notes.push("Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
     missing.push(...health.missing.darling);

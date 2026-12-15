@@ -113,8 +113,7 @@ export function withLaunch<T>(
     const launch = (...args: string[]) => fn({ cmd: [...runner, "exec", ...args], env });
     if (plan.metal && runtime) {
       return temporary(dir => {
-        compileGuest(runtime, dir, "metal.m", "metal", ["-framework", "Foundation", "-framework", "Metal"]);
-        return launch(...softwareMetal(plan.arch, plan.prefix!, join(dir, "metal")));
+        return launch(...softwareMetal(plan.arch, plan.prefix!, buildMetal(runtime, dir)));
       });
     }
     if (plan.file) {
@@ -135,19 +134,46 @@ export function withLaunch<T>(
   });
 }
 
-export function virtualCli(plan: Plan, cwd: string, cases: string[][], outputs: string[], timeouts?: number[]) {
+function buildMetal(runtime: ManagedDarling, directory: string) {
+  compileGuest(runtime, directory, "metal.m", "metal", ["-framework", "Foundation", "-framework", "Metal"]);
+  return join(directory, "metal");
+}
+
+export function checkedVm(plan: Plan) {
   const vm = armGuest();
   if (plan.vm !== "linux-arm64" || plan.missing.length || vm.emulator !== plan.translator ||
       !vm.runtime || vm.runtime.sha256 !== plan.runnerSha256) {
     throw new Error("ARM64 guest configuration changed after planning");
   }
+  return { ...vm, runtime: vm.runtime };
+}
+
+export function virtualCli(plan: Plan, cwd: string, cases: string[][], outputs: string[], timeouts?: number[]) {
+  const vm = checkedVm(plan);
   const input = plan.file ? readFileSync(plan.file) : packagedAapt("macosx");
   if (sha256(input) !== plan.sha256) throw new Error("Guest changed after inspection");
   return runArmGuest(vm, input, cwd, cases, outputs, timeouts);
 }
 
+export function virtualMetal(plan: Plan) {
+  const vm = checkedVm(plan);
+  if (!plan.metal) throw new Error("Expected the Metal test");
+  return temporary(dir => {
+    const work = join(dir, "work");
+    mkdirSync(work);
+    return runArmGuest(vm, readFileSync(buildMetal(vm.runtime, dir)), work, [[]], [], [240_000], "metal").cases[0];
+  });
+}
+
 export function execute(plan: Plan, runner: string[], args: string[]) {
+  if (plan.metal && args.length) throw new Error("The Metal test takes no arguments");
   if (plan.vm) {
+    if (plan.metal) {
+      const result = virtualMetal(plan);
+      process.stdout.write(result.stdout);
+      process.stderr.write(result.stderr);
+      return result.status;
+    }
     const version = isRipgrep(plan.sha256, plan.arch) ? "--version" : "version";
     if (!plan.standaloneVm && (args.length !== 1 || ![version, "--help"].includes(args[0]))) {
       throw new Error("The ARM64 VM supports " + version + " and --help. Use test for the complete workload");

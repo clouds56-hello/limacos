@@ -160,11 +160,20 @@ bun mac.ts setup metal
 bun mac.ts test metal
 ```
 
-This builds a [macOS Objective-C program](experiments/darling/metal.m) with Clang and `ld64.lld`. On Intel Linux it created a Metal queue, copied 4,096 bytes between two buffers, compared the result byte for byte and quit cleanly. A device count alone cannot detect a broken queue or a crash at shutdown.
+This builds a [macOS Objective-C program](experiments/darling/metal.m) with Clang and `ld64.lld`. The Intel and ARM64 builds each created a Metal queue, copied 4,096 bytes between two buffers, compared the result byte for byte and quit cleanly on Intel Linux. A device count alone cannot detect a broken queue or a crash at shutdown.
+
+For both architectures on Intel Linux, use the [ARM64 VM prerequisites](#run-arm64-darling-on-intel-linux) and run
+
+```sh
+bun mac.ts setup metal --arch both --vm
+bun mac.ts test metal --arch both
+```
+
+The VM adds [pinned Linux libraries](runner/arm-packages.ts) to its temporary RAM filesystem. Offline setup needs the matching `.deb` filenames in the directory passed to `--from`. The runner verifies each package again before starting QEMU. `bun mac.ts test metal --vm` runs only the translated ARM64 check.
 
 The pinned [Darling Metal](https://github.com/darlinghq/darling-metal) build uses [Indium](https://github.com/darlinghq/indium) and expects the LLVM 21 shared library. The runner selects Mesa's CPU Vulkan driver explicitly. This test needs no display or physical GPU. The hardware driver here completed the copy and then exited with status 138. Hardware acceleration remains unverified.
 
-Setup needs `bsdtar` and extracts a [pinned set of libraries](runner/graphics.ts) from Ubuntu 26.04 packages into private storage. It runs no package scripts. Use a recent glibc Linux desktop with compatible libstdc++, libxml2.so.16, libffi, libbsd, libtinfo, libdrm, libdisplay-info.so.3, XCB and Wayland client libraries. When available, `ldd` checks for missing dependencies at launch. Allow roughly 50 MB in downloads and 160 MB unpacked per CPU, in addition to Darling. Use `--arch both` at setup to stage both sets. Execution currently needs a matching Linux CPU.
+Setup needs `bsdtar` and extracts a [pinned set of libraries](runner/graphics.ts) from Ubuntu 26.04 packages into private storage. It runs no package scripts. Native execution needs a recent glibc Linux desktop with compatible libstdc++, libxml2.so.16, libffi, libbsd, libtinfo, libdrm, libdisplay-info.so.3, XCB and Wayland client libraries. When available, `ldd` checks for missing dependencies at launch. Allow roughly 50 MB in downloads and 160 MB unpacked per CPU, in addition to Darling.
 
 ## Test a released Flutter application
 
