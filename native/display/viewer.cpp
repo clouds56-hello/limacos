@@ -214,7 +214,9 @@ public:
         if (qEnvironmentVariableIsSet("MAC_RUNNER_QEMU_LIBS"))
             env.insert("LD_LIBRARY_PATH", qEnvironmentVariable("MAC_RUNNER_QEMU_LIBS"));
         vm.setProcessEnvironment(env);
-        vm.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        // QEMU prints the caller's executable path on termination. Only expose
+        // the viewer's own error messages and the guest's captured streams.
+        vm.setStandardErrorFile(QProcess::nullDevice());
         connect(&vm, &QProcess::readyReadStandardOutput, this, &Viewer::receive);
         connect(&vm, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) { fail("emulator error"); });
         connect(&vm, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
@@ -246,6 +248,9 @@ int main(int argc, char **argv) {
     for (int i = 3; i < argc; ++i) args.append(QString::fromLocal8Bit(argv[i]));
     // QEMU also accepts -display. Do not let Qt consume emulator options.
     int appArgc = 1;
+    // The launcher supplies a private working directory as HOME. Avoid Qt's
+    // fallback diagnostic containing the host account name on bare X11.
+    if (qEnvironmentVariableIsEmpty("XDG_RUNTIME_DIR")) qputenv("XDG_RUNTIME_DIR", qgetenv("HOME"));
     QApplication app(appArgc, argv);
     app.setQuitOnLastWindowClosed(false);
     Viewer viewer(title, program, args);

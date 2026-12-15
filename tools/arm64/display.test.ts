@@ -15,6 +15,7 @@ test.skipIf(!available)("the Qt viewer accepts fragmented pixels and rejects mal
     writeFileSync(join(stage, "fixture.ts"), [
       'import { readSync, writeSync, readFileSync } from "node:fs";',
       'if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY || process.env.XAUTHORITY) process.exit(4);',
+      'writeSync(2, "private emulator path " + process.cwd() + "\\n");',
       'const data = readFileSync("frame");',
       'writeSync(1, data.subarray(0, 3));',
       'await Bun.sleep(25);',
@@ -25,11 +26,15 @@ test.skipIf(!available)("the Qt viewer accepts fragmented pixels and rejects mal
     const send = (data: Buffer) => {
       writeFileSync(join(stage, "frame"), data);
       const result = Bun.spawnSync([viewer, "Test", process.execPath, "fixture.ts", "-display", "none"], {
-        cwd: stage, env: { PATH: process.env.PATH, HOME: stage, XDG_RUNTIME_DIR: stage, QT_QPA_PLATFORM: "offscreen",
+        cwd: stage, env: { PATH: process.env.PATH, HOME: stage, QT_QPA_PLATFORM: "offscreen",
           DISPLAY: ":9901", WAYLAND_DISPLAY: "unavailable", XAUTHORITY: "private" },
         stdin: "ignore", stderr: "pipe", timeout: 5000,
       });
       expect(result.exitedDueToTimeout).toBe(false);
+      const errors = result.stderr.toString();
+      expect(errors).not.toContain("private emulator path");
+      expect(errors).not.toContain(stage);
+      expect(errors).not.toContain("QStandardPaths");
       return result;
     };
     const frame = Buffer.from("4d5257310200000001000000080000001020300040506000", "hex");
