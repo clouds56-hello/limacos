@@ -23,7 +23,8 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
       .filter(file => !file.endsWith(".test.ts")).sort();
     const sources = [...new Bun.Glob("{native,compat}/**/*.{c,cpp,h,m}").scanSync({ cwd: root, onlyFiles: true })].sort();
     copyFileSync(join(root, "docs", "runtime.md"), join(staging, "README.md"));
-    for (const relative of ["mac.ts", ...modules, ...sources, "recipes", "tests/verify.ts", "tests/verify-launch.ts",
+    for (const relative of ["mac.ts", ...modules, ...sources, "recipes",
+      "tests/verify.ts", "tests/verify-launch.ts", "tests/verify-probe.ts",
       "examples/rust-cli/Cargo.toml", "examples/rust-cli/Cargo.lock", "examples/rust-cli/src",
       "examples/rust-app/Cargo.toml", "examples/rust-app/Cargo.lock", "examples/rust-app/build.rs",
       "examples/rust-app/resources", "examples/rust-app/src",
@@ -44,6 +45,9 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
     }
     symlinkSync("../tests/verify.ts", join(aliases, "verify.ts"));
     symlinkSync("../crates/macho-probe", join(aliases, "macho"));
+    const probe = join(staging, "crates/macho-probe");
+    symlinkSync("../../tools/core/inspect.ts", join(probe, "inspect.ts"));
+    symlinkSync("../../tests/verify-probe.ts", join(probe, "verify.ts"));
     for (const arch of archs) {
       const platform = health.platforms.find(p => p.arch === arch)!;
       const { file, renderer } = compileProbe(platform, window);
