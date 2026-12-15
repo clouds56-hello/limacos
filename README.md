@@ -6,11 +6,11 @@ Run the same development checks against ARM64 and Intel macOS binaries. The runn
 
 **Experimental iOS support.** [Trail Kit](#build-and-test-an-arm64-ios-application) runs its signed ARM64 device executable with a small UIKit adapter in the Linux guest. Both iOS Simulator CPU targets build and pass local signature checks. Simulator execution and device installation are separate, untested steps.
 
-[Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](experiments/macho/README.md) · [Test recipes](recipes)
+[Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](crates/macho-probe/README.md) · [Test recipes](recipes)
 
 ## Try it
 
-Use Bun on Linux. `doctor` shows local dependencies and available CPU paths. The source runner uses Cargo offline with locked dependencies. [Prepare the toolchain](experiments/macho/README.md#reproduce) if a build dependency is missing.
+Use Bun on Linux. `doctor` shows local dependencies and available CPU paths. The source runner uses Cargo offline with locked dependencies. [Prepare the toolchain](crates/macho-probe/README.md#reproduce) if a build dependency is missing.
 
 ```sh
 bun mac.ts doctor
@@ -30,7 +30,7 @@ bun mac.ts run counter --arch arm64
 
 | On launch | After two clicks |
 | --- | --- |
-| ![Counter at 00](experiments/macho/evidence/start.png) | ![Counter at 02](experiments/macho/evidence/two.png) |
+| ![Counter at 00](crates/macho-probe/evidence/start.png) | ![Counter at 02](crates/macho-probe/evidence/two.png) |
 
 The guest owns the count, button callbacks and layout. A native Qt helper renders widgets. The headless test clicks the buttons, checks `00 → 01 → 02 → 01 → 00` and waits for a guest-initiated quit. This covers a small Objective-C interface.
 
@@ -39,11 +39,11 @@ The guest owns the count, button callbacks and layout. A native Qt helper render
 Once the relevant [Rust](#build-and-test-a-rust-cli), [AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application), [Flutter](#build-a-flutter-widget-application) or [iOS](#build-and-test-an-arm64-ios-application) prerequisites are installed, use one command per project. Use trusted source code. Local builds may execute project scripts and procedural macros.
 
 ```sh
-bun mac.ts check experiments/rust-cli --recipe recipes/count-lines.json
-bun mac.ts check experiments/rust-app --recipe recipes/color-notes.json
-bun mac.ts check experiments/tauri-app --recipe recipes/signal-desk.json
-bun mac.ts check experiments/flutter-app --recipe recipes/orbit-atlas.json
-bun mac.ts check experiments/ios-app --recipe recipes/trail-kit.json --artifacts ./results
+bun mac.ts check examples/rust-cli --recipe recipes/count-lines.json
+bun mac.ts check examples/rust-app --recipe recipes/color-notes.json
+bun mac.ts check examples/tauri-app --recipe recipes/signal-desk.json
+bun mac.ts check examples/flutter-app --recipe recipes/orbit-atlas.json
+bun mac.ts check examples/ios-app --recipe recipes/trail-kit.json --artifacts ./results
 ```
 
 `check` builds in a fresh temporary directory, verifies the ad hoc signature, checks the executable's identity and runs the recipe. It removes the temporary product even on failure and reuses compiler caches. Add `--json` for machine-readable results. The saved report includes the signature checks and test hashes. Use `build` to keep an executable or app for interactive use.
@@ -54,13 +54,27 @@ For your own [recipe](recipes), add a `build` object with a `name` without a dir
 
 ### Verify a full installation
 
-Use the [integration suite](experiments/verify.ts) on x86_64 Linux after installing the dependencies for both CPUs, the five sample builds and the released apps below. The suite also works from a full prepared runner with the same prerequisites. Choose a new results directory.
+Use the [integration suite](tests/verify.ts) on x86_64 Linux after installing the dependencies for both CPUs, the five sample builds and the released apps below. The suite also works from a full prepared runner with the same prerequisites. Choose a new results directory.
 
 ```sh
-bun experiments/verify.ts ./results/full-run
+bun tests/verify.ts ./results/full-run
 ```
 
 The suite runs 24 jobs sequentially, including each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow tens of minutes for the ARM64 guests. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
+
+## Source layout
+
+| Directory | Responsibility |
+| --- | --- |
+| [crates](crates) | Rust executables, including the Mach-O probe |
+| [native](native) | Linux guest initialization, X11 display client and Qt viewer |
+| [compat](compat) | macOS and iOS compatibility code for Flutter, Tauri, UIKit, WebKit and Metal |
+| [tools](tools) | Bun CLI, setup, builds, packaging, ARM64 image preparation and test automation |
+| [recipes](recipes) | Application identity, build options and test cases |
+| [examples](examples) | Rust, Tauri, Flutter and iOS projects |
+| [tests](tests) | End-to-end verification and reference screenshots |
+
+Unit tests live beside the modules they exercise. The old `experiments/` paths are relative links for existing commands. Generated packages, downloads and VM files stay outside the source directories.
 
 ## Runtime selection
 
@@ -73,7 +87,7 @@ The project plays the developer-facing role. The [Winetricks](https://github.com
 | arm64 | arm64 | Native ARM64 Linux loader | Planned by the CLI, hardware untested |
 | arm64 | x86_64 | `qemu-x86_64` with an Intel Linux loader and sysroot | Planned by the CLI, hardware untested |
 
-[QEMU user mode](https://www.qemu.org/docs/master/user/main.html) handles CPU translation for the Linux executable. The [Rust loader](experiments/macho/src/loader.rs) selects the corresponding Mach-O slice and adapts the Darwin ABI. The probe accepts only [pinned executables](experiments/macho/fixtures.sha256) or the embedded counter. This result does not establish arbitrary ARM64 app support under Darling.
+[QEMU user mode](https://www.qemu.org/docs/master/user/main.html) handles CPU translation for the Linux executable. The [Rust loader](crates/macho-probe/src/loader.rs) selects the corresponding Mach-O slice and adapts the Darwin ABI. The probe accepts only [pinned executables](crates/macho-probe/fixtures.sha256) or the embedded counter. This result does not establish arbitrary ARM64 app support under Darling.
 
 - `--arch auto` prefers the host CPU when available. `native` requires the host CPU. An explicit `arm64` or `x86_64` request cannot fall back to another slice.
 - `--arch both` requires both routes in `plan` or `test`. The default built-in suite tests AAPT2 and the counter twice, plus the Intel-only startup samples on x86_64. A blocked job makes the test command fail.
@@ -107,7 +121,7 @@ bun mac.ts test aapt2 --runtime darling --arch native --artifacts ./results
 bun mac.ts test aapt2 --runtime darling --recipe recipes/aapt2.json
 ```
 
-The first test runs six cases including invalid resources, then checks the six compiled files and ZIP against the same reference as the Rust probe. Both commands passed on Intel Linux. The `run` and `test` commands never install a runtime. `setup` verifies [pinned archive digests](runner/darling.ts), strips privileged file modes, and stages each Linux build before publishing it. Later launches recheck the launcher, server, loader and dyld. These checks cover selected files. Keep the entire runtime directory trusted.
+The first test runs six cases including invalid resources, then checks the six compiled files and ZIP against the same reference as the Rust probe. Both commands passed on Intel Linux. The `run` and `test` commands never install a runtime. `setup` verifies [pinned archive digests](tools/setup/darling.ts), strips privileged file modes, and stages each Linux build before publishing it. Later launches recheck the launcher, server, loader and dyld. These checks cover selected files. Keep the entire runtime directory trusted.
 
 Default storage is `.mac-runner` beside `mac.ts`. Set `MAC_RUNNER_HOME` to share an installation between checkouts. Budget roughly 300 MB of downloads and 1.6 GB each for the unpacked runtime and each initialized prefix. Save the files in `downloads` for offline installs, since upstream may rotate nightly builds. Use `setup darling --arch both --from ./archives` with the pinned `darling-20261214-f201526a82-{macho,host-x86_64,host-arm64}.tar.xz` files. The default setup only needs the shared archive and the native Linux archive.
 
@@ -124,7 +138,7 @@ bun mac.ts test aapt2 --runtime darling --arch both --artifacts ./results
 bun mac.ts run aapt2 --runtime darling --arch arm64 -- version
 ```
 
-Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with static libc, and an ARM64 sysroot with libgcc and libstdc++. Use `QEMU_SYSTEM_AARCH64` and `AARCH64_SYSROOT` for custom locations. The [guest image builder](runner/arm-slices.ts) copies just the ARM64 slices of eligible Darling libraries. The checksummed CLI image uses about 470 MiB under `images`. Allow another 1 GiB temporary space per run. For offline setup add [the pinned Debian kernel and initramfs](runner/arm-guest.ts) as `debian-linux` and `debian-initrd.gz` to the directory passed to `--from`. Only the boot files are used. No operating system is installed on disk.
+Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with static libc, and an ARM64 sysroot with libgcc and libstdc++. Use `QEMU_SYSTEM_AARCH64` and `AARCH64_SYSROOT` for custom locations. The [guest image builder](tools/arm64/slices.ts) copies just the ARM64 slices of eligible Darling libraries. The checksummed CLI image uses about 470 MiB under `images`. Allow another 1 GiB temporary space per run. For offline setup add [the pinned Debian kernel and initramfs](tools/arm64/guest.ts) as `debian-linux` and `debian-initrd.gz` to the directory passed to `--from`. Only the boot files are used. No operating system is installed on disk.
 
 The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. All cases in a job share a working directory. The VM accepts no persistent `--prefix`. Leave `DARLING_BIN` unset for the managed VM.
 
@@ -133,7 +147,7 @@ The guest checks `uname -m` inside Darling before running any cases. A fresh pre
 The CLI guest starts with an empty working directory. Use `--input` to copy a small directory into it. Pass the app relative filenames after `--`. For example, compile the included Android resources with the original macOS AAPT2.
 
 ```sh
-bun mac.ts run aapt2 --vm --input experiments/macho/inputs \
+bun mac.ts run aapt2 --vm --input crates/macho-probe/inputs \
   --collect res.zip --artifacts ./results -- compile --dir res -o res.zip
 ```
 
@@ -169,11 +183,11 @@ The viewer shows one window at guest resolution. The recipe identifies the app a
 
 | Starting a Flutter app | Typing in DeepHUD |
 | --- | --- |
-| ![Orbit Atlas opening on ARM64](experiments/darling/evidence/arm64/viewer/loading.png) | ![Text typed into the guest's Save for later field](experiments/darling/evidence/arm64/viewer/typing.png) |
+| ![Orbit Atlas opening on ARM64](tests/evidence/arm64/viewer/loading.png) | ![Text typed into the guest's Save for later field](tests/evidence/arm64/viewer/typing.png) |
 
-Use the app's own Quit or Close button for a clean exit. **Closing the viewer discards the VM** and returns 130. Every session starts with a fresh prefix. The [display channel](experiments/darling/display) carries pixels and input events over private pipes. There is no shared clipboard, system tray, host filesystem, host display socket or network connection in the VM. Separate windows and popups outside the main window are unavailable. Keep using native `run` for a persistent session.
+Use the app's own Quit or Close button for a clean exit. **Closing the viewer discards the VM** and returns 130. Every session starts with a fresh prefix. The [display channel](native/display) carries pixels and input events over private pipes. There is no shared clipboard, system tray, host filesystem, host display socket or network connection in the VM. Separate windows and popups outside the main window are unavailable. Keep using native `run` for a persistent session.
 
-For offline desktop setup, keep the [ARM64 package archives](runner/arm-packages.ts), [graphics dependencies](runner/graphics.ts) and [ARM64 Bun zip](runner/arm-graphics.ts) alongside the app, Debian and Darling downloads. Reuse the entire `downloads` directory with `--from`. The runner verifies the archives and extracts selected files into private storage without running package scripts.
+For offline desktop setup, keep the [ARM64 package archives](tools/arm64/packages.ts), [graphics dependencies](tools/setup/graphics.ts) and [ARM64 Bun zip](tools/arm64/graphics.ts) alongside the app, Debian and Darling downloads. Reuse the entire `downloads` directory with `--from`. The runner verifies the archives and extracts selected files into private storage without running package scripts.
 
 ## Test a released Rust CLI
 
@@ -185,36 +199,36 @@ bun mac.ts run ripgrep --vm --input ./recipes -- --sort path -n bundleId .
 bun mac.ts run ripgrep --arch native -- --threads 4 -n Darling README.md
 ```
 
-The first two commands target an Intel Linux host with the ARM64 VM prerequisites above. For native use, omit `--arch both --vm` from setup and `--arch both` from test. The [pinned release](runner/ripgrep.ts) uses the [ripgrep 16.0.0 archives](https://github.com/BurntSushi/ripgrep/releases/tag/16.0.0) for the selected macOS CPUs and the Linux host. For offline use add the matching `apple-darwin` and `unknown-linux-musl` archives to the setup directory.
+The first two commands target an Intel Linux host with the ARM64 VM prerequisites above. For native use, omit `--arch both --vm` from setup and `--arch both` from test. The [pinned release](tools/profiles/ripgrep.ts) uses the [ripgrep 16.0.0 archives](https://github.com/BurntSushi/ripgrep/releases/tag/16.0.0) for the selected macOS CPUs and the Linux host. For offline use add the matching `apple-darwin` and `unknown-linux-musl` archives to the setup directory.
 
 Each test checks the release version and compares single-threaded and parallel searches, hidden and ignored files, missing input, no matches and PCRE2 against Linux. The fixture includes UTF-8 text and a filename with spaces. Matching lines are sorted to account for thread scheduling. Duplicates, line numbers, diagnostic bytes and exit codes must match.
 
 ## Build and test a Rust CLI
 
-This path worked on Intel Linux using Rust nightly, `rust-src`, Cargo's local dependency cache, LLVM `ld64.lld`, `llvm-lipo`, the inspection tools and the managed Darling runtime. The [sample](experiments/rust-cli) starts a worker thread and counts lines in a UTF-8 file. For both CPUs on an Intel host, first install the ARM64 VM prerequisites described above.
+This path worked on Intel Linux using Rust nightly, `rust-src`, Cargo's local dependency cache, LLVM `ld64.lld`, `llvm-lipo`, the inspection tools and the managed Darling runtime. The [sample](examples/rust-cli) starts a worker thread and counts lines in a UTF-8 file. For both CPUs on an Intel host, first install the ARM64 VM prerequisites described above.
 
 ```sh
 bun mac.ts setup darling --arch both --vm
-bun mac.ts build experiments/rust-cli --arch both --output ./dist/count-lines-macos
+bun mac.ts build examples/rust-cli --arch both --output ./dist/count-lines-macos
 bun mac.ts verify-signature ./dist/count-lines-macos
 bun mac.ts test ./dist/count-lines-macos --arch both --vm --recipe recipes/count-lines.json --artifacts ./results
 ```
 
 The runner builds a single Cargo binary. Use `--bin` to choose one in a multi-binary project. The default build produces both CPU slices in `dist/<binary>-macos`. For native-only testing, use `setup darling`, pass `--arch native` to build and test, and omit `--vm`. Building uses Cargo offline. Trusted project build scripts and procedural macros still execute on the host. Cache dependencies in advance. Projects requiring Apple headers, Xcode tools, native dependencies or unavailable frameworks may fail.
 
-The [builder](runner/build.ts) compiles the standard library for macOS 11 using [Cargo build-std](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#build-std). It uses the universal libraries in Darling as the linker's system root. LLVM emits ad hoc signatures. The [local verifier](runner/signature.ts) checks the SHA-256 page hashes in each LLD CodeDirectory and the universal slice layout. An ad hoc signature carries no trusted publisher identity. No Developer ID certificate, provisioning service or notarization is involved. Passing a Darling test does not establish that macOS will accept or run the executable. See [what local signing verifies](docs/feasibility.md#what-local-signing-verifies) for the independent checks and the CMS warnings from `rcodesign`.
+The [builder](tools/build/rust.ts) compiles the standard library for macOS 11 using [Cargo build-std](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#build-std). It uses the universal libraries in Darling as the linker's system root. LLVM emits ad hoc signatures. The [local verifier](tools/build/signature.ts) checks the SHA-256 page hashes in each LLD CodeDirectory and the universal slice layout. An ad hoc signature carries no trusted publisher identity. No Developer ID certificate, provisioning service or notarization is involved. Passing a Darling test does not establish that macOS will accept or run the executable. See [what local signing verifies](docs/feasibility.md#what-local-signing-verifies) for the independent checks and the CMS warnings from `rcodesign`.
 
 For a trusted standalone macOS CLI, `--vm` explicitly enables an experimental ARM64 Linux guest on Intel hosts. With `--arch both`, Intel runs directly and ARM64 runs in the guest. Only the pinned AAPT2 and ripgrep command-line releases can automatically select this route. The CLI guest has no desktop, stdin or host directory mount. A recipe's `inputs` map provides relative UTF-8 files in a fresh working directory. The [count-lines recipe](recipes/count-lines.json) checks exact output, error streams and exit codes. Each stream is limited to 64 KiB in the VM.
 
 ## Build, sign and test a Rust application
 
-[Color Notes](experiments/rust-app) reads three palettes from its signed resources. Rust manages the selected page and draws the swatches through a small Objective-C bridge to AppKit. On Intel Linux with the Rust and desktop prerequisites above, add Clang and the host signing tool. The build below needs a new output directory.
+[Color Notes](examples/rust-app) reads three palettes from its signed resources. Rust manages the selected page and draws the swatches through a small Objective-C bridge to AppKit. On Intel Linux with the Rust and desktop prerequisites above, add Clang and the host signing tool. The build below needs a new output directory.
 
 ```sh
 bun mac.ts setup desktop --arch both --vm
 bun mac.ts setup signing
-bun mac.ts build experiments/rust-app --arch both --bundle-id org.example.color-notes \
-  --resources experiments/rust-app/resources --output "./dist/Color Notes.app"
+bun mac.ts build examples/rust-app --arch both --bundle-id org.example.color-notes \
+  --resources examples/rust-app/resources --output "./dist/Color Notes.app"
 bun mac.ts verify-signature "./dist/Color Notes.app"
 bun mac.ts test "./dist/Color Notes.app" --arch both --vm \
   --recipe recipes/color-notes.json --artifacts ./results
@@ -222,23 +236,23 @@ bun mac.ts test "./dist/Color Notes.app" --arch both --vm \
 
 | ARM64 on launch | Intel after two Next clicks |
 | --- | --- |
-| ![Santa Fe at dawn on ARM64](experiments/rust-app/evidence/arm64/dawn.png) | ![Night market on Intel](experiments/rust-app/evidence/x86_64/night.png) |
+| ![Santa Fe at dawn on ARM64](examples/rust-app/evidence/arm64/dawn.png) | ![Night market on Intel](examples/rust-app/evidence/x86_64/night.png) |
 
 The [window recipe](recipes/color-notes.json) checks the CPU in the window title, the exact size and five swatch colors. It clicks Next twice and Back once, checks the five colors after each click, then clicks Quit and requires exit status 0. The original app runs without an injected library. For native-only testing use `setup desktop`, `--arch native` and omit `--vm`. Use `bun mac.ts run "./dist/Color Notes.app"` on your own X display.
 
-`--bundle-id` packages a single Cargo executable and optional plain resources in a new `.app`. Use simple ASCII names. The resource tree can contain subdirectories, with no symlinks, executable files, localized bundles or nested code. Without `--output`, the destination is `dist/<binary>.app`. The runner signs its own temporary build with [rcodesign 0.29.0](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0), checks the result and only then publishes the directory. Offline setup uses `setup signing --from ./archives` with the [pinned host archive](runner/signing.ts).
+`--bundle-id` packages a single Cargo executable and optional plain resources in a new `.app`. Use simple ASCII names. The resource tree can contain subdirectories, with no symlinks, executable files, localized bundles or nested code. Without `--output`, the destination is `dist/<binary>.app`. The runner signs its own temporary build with [rcodesign 0.29.0](https://github.com/indygreg/apple-platform-rs/releases/tag/apple-codesign%2F0.29.0), checks the result and only then publishes the directory. Offline setup uses `setup signing --from ./archives` with the [pinned host archive](tools/setup/signing.ts).
 
-**This is ad hoc development signing.** The [local checks](runner/app.ts) cover the binary pages, bundle identifier, Info.plist, requirements, resource manifest and every resource file for this exact layout. The reported SHA-256 identifies the executable. Anyone who can replace the app can regenerate those hashes. No signing key, trusted publisher, timestamp, notarization or Apple launch-policy check is involved.
+**This is ad hoc development signing.** The [local checks](tools/build/app.ts) cover the binary pages, bundle identifier, Info.plist, requirements, resource manifest and every resource file for this exact layout. The reported SHA-256 identifies the executable. Anyone who can replace the app can regenerate those hashes. No signing key, trusted publisher, timestamp, notarization or Apple launch-policy check is involved.
 
 ## Build a windowed Tauri application
 
-[Signal Desk](experiments/tauri-app) is a Tauri 2 app with a local webview and Rust command handlers. Every cue change crosses the JavaScript-to-Rust bridge. After the Rust and desktop prerequisites above, install `llvm-ar` and fetch the locked crates once. Compilation and tests then work offline.
+[Signal Desk](examples/tauri-app) is a Tauri 2 app with a local webview and Rust command handlers. Every cue change crosses the JavaScript-to-Rust bridge. After the Rust and desktop prerequisites above, install `llvm-ar` and fetch the locked crates once. Compilation and tests then work offline.
 
 ```sh
 bun mac.ts setup desktop --arch both --vm
 bun mac.ts setup signing
-cargo +nightly fetch --locked --manifest-path experiments/tauri-app/Cargo.toml
-bun mac.ts build experiments/tauri-app --tauri --arch both --output "./dist/Signal Desk.app"
+cargo +nightly fetch --locked --manifest-path examples/tauri-app/Cargo.toml
+bun mac.ts build examples/tauri-app --tauri --arch both --output "./dist/Signal Desk.app"
 bun mac.ts verify-signature "./dist/Signal Desk.app"
 bun mac.ts test "./dist/Signal Desk.app" --arch both --vm \
   --recipe recipes/signal-desk.json --artifacts ./results
@@ -247,19 +261,19 @@ bun mac.ts run "./dist/Signal Desk.app" --recipe recipes/signal-desk.json
 
 | ARM64 after Go live | Intel after Hold |
 | --- | --- |
-| ![The ARM64 webview shows On air](experiments/tauri-app/evidence/arm64/live.png) | ![The Intel webview shows On hold](experiments/tauri-app/evidence/x86_64/hold.png) |
+| ![The ARM64 webview shows On air](examples/tauri-app/evidence/arm64/live.png) | ![The Intel webview shows On hold](examples/tauri-app/evidence/x86_64/hold.png) |
 
 Point `--tauri` at the Rust package containing `Cargo.toml` and `tauri.conf.json`. Prepare the local `build.frontendDist` directory with an `index.html` first. The builder reads the identifier, enables Tauri's custom protocol and uses the same ad hoc bundle checks as Color Notes. The first build needs room for the dependency sources and both CPU builds. The local cache for this sample used about 1.4 GiB.
 
-Keep `--recipe` on both `test` and `run`. The [recipe](recipes/signal-desk.json) selects a [shared Tauri adapter](experiments/darling/tauri.h) for the verified executable. Without it the test window stayed black. No JavaScript or CSS is injected by this profile. **Exclusive fullscreen is unsupported.** The linker defers one missing display-restoration import used by Tao on exit from exclusive fullscreen. This path covers windowed apps with local content. Plugins, sidecars, nested frameworks, a frontend build pipeline and the Tauri distribution bundler are outside this example.
+Keep `--recipe` on both `test` and `run`. The [recipe](recipes/signal-desk.json) selects a [shared Tauri adapter](compat/tauri/tauri.h) for the verified executable. Without it the test window stayed black. No JavaScript or CSS is injected by this profile. **Exclusive fullscreen is unsupported.** The linker defers one missing display-restoration import used by Tao on exit from exclusive fullscreen. This path covers windowed apps with local content. Plugins, sidecars, nested frameworks, a frontend build pipeline and the Tauri distribution bundler are outside this example.
 
 ## Build a Flutter widget application
 
-[Orbit Atlas](experiments/flutter-app) loads its three imaginary worlds from a bundled JSON file and draws them with Flutter's `CustomPainter`. The [recipe](recipes/orbit-atlas.json) selects the Flutter profile and checks the CPU in the window title, the Skia renderer, six navigation states and a clean exit. It tests ten pixels per state, including the painted surface and shadow.
+[Orbit Atlas](examples/flutter-app) loads its three imaginary worlds from a bundled JSON file and draws them with Flutter's `CustomPainter`. The [recipe](recipes/orbit-atlas.json) selects the Flutter profile and checks the CPU in the window title, the Skia renderer, six navigation states and a clean exit. It tests ten pixels per state, including the painted surface and shadow.
 
 ```sh
 bun mac.ts setup flutter --arch both --vm
-bun mac.ts build experiments/flutter-app --flutter --arch both --bundle-id org.example.orbit-atlas \
+bun mac.ts build examples/flutter-app --flutter --arch both --bundle-id org.example.orbit-atlas \
   --output "./dist/Orbit Atlas.app"
 bun mac.ts verify-signature "./dist/Orbit Atlas.app"
 bun mac.ts test "./dist/Orbit Atlas.app" --arch both --vm \
@@ -269,41 +283,41 @@ bun mac.ts run "./dist/Orbit Atlas.app" --recipe recipes/orbit-atlas.json
 
 | ARM64 after Next | Intel after two Next clicks |
 | --- | --- |
-| ![The ringed world Halo on ARM64](experiments/flutter-app/evidence/arm64/halo.png) | ![The ice world Drift on Intel](experiments/flutter-app/evidence/x86_64/drift.png) |
+| ![The ringed world Halo on ARM64](examples/flutter-app/evidence/arm64/halo.png) | ![The ice world Drift on Intel](examples/flutter-app/evidence/x86_64/drift.png) |
 
 Start with Bun 1.4.4, the [desktop VM prerequisites](#test-both-desktop-architectures), the [Butterfly graphics and test tools](#test-a-released-flutter-application) and `llvm-nm`. For native-only tests, use `setup flutter`, omit `--vm` and select `--arch native`. Interactive `run` needs a local X display. Keep the recipe on both `test` and `run`.
 
-Setup adds [pinned Flutter 3.50.3 files](runner/flutter-sdk.ts), including the Linux Dart compiler, macOS generators, macOS engine and framework sources, plus the ad hoc signer. The Flutter files add about 290 MiB of downloads. Save the downloads for offline setup with `--from`. Building uses managed Darling on the host for the macOS generators even when targeting just ARM64. It works offline without the Flutter CLI, Cargo or Xcode.
+Setup adds [pinned Flutter 3.50.3 files](tools/setup/flutter-sdk.ts), including the Linux Dart compiler, macOS generators, macOS engine and framework sources, plus the ad hoc signer. The Flutter files add about 290 MiB of downloads. Save the downloads for offline setup with `--from`. Building uses managed Darling on the host for the macOS generators even when targeting just ARM64. It works offline without the Flutter CLI, Cargo or Xcode.
 
-This [builder](runner/flutter-build.ts) accepts a small release subset. Use a Dart 3 `pubspec.yaml` with the Flutter SDK as the only runtime dependency, `lib/main.dart`, local Dart sources under `lib` and optional individual asset filenames. Use a new output directory. The [AppKit host](experiments/darling/flutter/host.m) creates a 520 × 340 window titled with the output name and CPU. The [verifier](runner/app.ts) additionally checks the two versioned frameworks, their links, resource hashes, code pages and references from the enclosing signature. Plugins, fonts supplied by the app, Material icons, resolution variants, custom native hosts, Impeller and hot reload are outside this subset.
+This [builder](tools/build/flutter.ts) accepts a small release subset. Use a Dart 3 `pubspec.yaml` with the Flutter SDK as the only runtime dependency, `lib/main.dart`, local Dart sources under `lib` and optional individual asset filenames. Use a new output directory. The [AppKit host](compat/flutter/host.m) creates a 520 × 340 window titled with the output name and CPU. The [verifier](tools/build/app.ts) additionally checks the two versioned frameworks, their links, resource hashes, code pages and references from the enclosing signature. Plugins, fonts supplied by the app, Material icons, resolution variants, custom native hosts, Impeller and hot reload are outside this subset.
 
 ## Build and test an ARM64 iOS application
 
-[Trail Kit](experiments/ios-app) is a packing checklist. Its Objective-C delegate locates the signed route file. A Rust worker reads it using `std::fs`. Rust also handles selections and progress. The [test](recipes/trail-kit.json) clicks items out of order, completes the list, removes a jacket, resets the list and clicks Close. It checks 14 RGB samples in each of seven states and requires exit code 0.
+[Trail Kit](examples/ios-app) is a packing checklist. Its Objective-C delegate locates the signed route file. A Rust worker reads it using `std::fs`. Rust also handles selections and progress. The [test](recipes/trail-kit.json) clicks items out of order, completes the list, removes a jacket, resets the list and clicks Close. It checks 14 RGB samples in each of seven states and requires exit code 0.
 
 | Empty | Two items | All packed |
 | --- | --- | --- |
-| ![Trail Kit after launch](experiments/ios-app/evidence/arm64/empty.png) | ![Map and rain jacket selected](experiments/ios-app/evidence/arm64/jacket.png) | ![Trail Kit ready to go](experiments/ios-app/evidence/arm64/ready.png) |
+| ![Trail Kit after launch](examples/ios-app/evidence/arm64/empty.png) | ![Map and rain jacket selected](examples/ios-app/evidence/arm64/jacket.png) | ![Trail Kit ready to go](examples/ios-app/evidence/arm64/ready.png) |
 
 On Intel Linux, install [the ARM64 guest prerequisites](#run-arm64-darling-on-intel-linux), Rust nightly with `rust-src`, Clang, `ld64.lld`, `llvm-lipo`, `llvm-otool`, `plistutil` and `bsdtar`. Only the test needs the guest and Darling. Use new output directories.
 
 ```sh
 bun mac.ts setup signing
-bun mac.ts build experiments/ios-app --platform ios --bundle-id org.example.trail-kit \
-  --resources experiments/ios-app/assets --output "./dist/Trail Kit.app"
+bun mac.ts build examples/ios-app --platform ios --bundle-id org.example.trail-kit \
+  --resources examples/ios-app/assets --output "./dist/Trail Kit.app"
 bun mac.ts inspect "./dist/Trail Kit.app"
 bun mac.ts verify-signature "./dist/Trail Kit.app"
 bun mac.ts setup desktop --arch arm64 --vm
 bun mac.ts test "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json --artifacts ./results
 ```
 
-The [builder](runner/ios-build.ts) expects a single Rust `staticlib` and an Objective-C entry point at `src/main.m`. It builds Rust's standard library from source, targets iOS 14 and links only the declared subset of libSystem, libobjc, Foundation and UIKit. Other standard library features can require additional native symbols. The test launches the original device binary with a temporary [UIKit adapter](experiments/darling/UIKit.m) backed by Darling's AppKit. The adapter supports one fixed window, a controller, views, labels and basic buttons. The window title uses the signed app name and CPU. Keep the output name and the recipe title in sync.
+The [builder](tools/build/ios.ts) expects a single Rust `staticlib` and an Objective-C entry point at `src/main.m`. It builds Rust's standard library from source, targets iOS 14 and links only the declared subset of libSystem, libobjc, Foundation and UIKit. Other standard library features can require additional native symbols. The test launches the original device binary with a temporary [UIKit adapter](compat/uikit/UIKit.m) backed by Darling's AppKit. The adapter supports one fixed window, a controller, views, labels and basic buttons. The window title uses the signed app name and CPU. Keep the output name and the recipe title in sync.
 
 To build and verify both iOS Simulator architectures, change the platform and destination.
 
 ```sh
-bun mac.ts build experiments/ios-app --platform ios-simulator --bundle-id org.example.trail-kit \
-  --resources experiments/ios-app/assets --output "./dist/Trail Kit Simulator.app"
+bun mac.ts build examples/ios-app --platform ios-simulator --bundle-id org.example.trail-kit \
+  --resources examples/ios-app/assets --output "./dist/Trail Kit Simulator.app"
 bun mac.ts verify-signature "./dist/Trail Kit Simulator.app"
 ```
 
@@ -324,17 +338,17 @@ Install `plistutil`, `llvm-otool`, `llvm-lipo`, Clang with macOS targets, and `l
 
 | On launch | After starting | Paused from the tray |
 | --- | --- | --- |
-| ![DeepHUD is ready](experiments/darling/evidence/ready.png) | ![Two seconds elapsed](experiments/darling/evidence/running.png) | ![Timer paused at two seconds](experiments/darling/evidence/paused.png) |
+| ![DeepHUD is ready](tests/evidence/ready.png) | ![Two seconds elapsed](tests/evidence/running.png) | ![Timer paused at two seconds](tests/evidence/paused.png) |
 
 | Compact mode | After closing and reopening | Session recovered |
 | --- | --- | --- |
-| ![Compact timer at three seconds](experiments/darling/evidence/compact.png) | ![DeepHUD offers to resume at three seconds](experiments/darling/evidence/recovery.png) | ![Recovered timer at five seconds](experiments/darling/evidence/recovered.png) |
+| ![Compact timer at three seconds](tests/evidence/compact.png) | ![DeepHUD offers to resume at three seconds](tests/evidence/recovery.png) | ![Recovered timer at five seconds](tests/evidence/recovered.png) |
 
 The test uses a fresh prefix, private display and private session bus. It clicks Start, observes two changes in the timer digits, triggers the tray's pause and resume actions, checks a pause for 2.1 seconds, switches to compact mode and quits. It then restarts Darling, resumes the saved session and verifies both the visible UI and the persisted timer. Seven app-window screenshots and a JSON report are available with `--artifacts`. Screenshots capture live timing, so hashes can vary between runs.
 
-The [ARM64 screenshots](experiments/darling/evidence/arm64/deephud) show a saved session at 21 seconds and the recovered timer at 25 seconds. The translated profile adapts thread-local storage reads in private copies of four Darling libraries. It checks the actual thread layout in the guest before launching WebKit.
+The [ARM64 screenshots](tests/evidence/arm64/deephud) show a saved session at 21 seconds and the recovered timer at 25 seconds. The translated profile adapts thread-local storage reads in private copies of four Darling libraries. It checks the actual thread layout in the guest before launching WebKit.
 
-The [DeepHUD profile](recipes/deephud.json) enables a [compatibility library](experiments/darling/deephud.m) built against the pinned Darling runtime. It adjusts window drawing, implements missing Objective-C methods and supplies WebKit fallbacks. **Sound is unavailable.** The recovery dialog uses a CSS checkbox and omits a decorative glyph. This result covers the tested timer workflow. Global shortcuts, GPU acceleration, scheduling and notifications remain unverified. See the [experiment notes](docs/feasibility.md#acceptance-test-for-deephud) for details.
+The [DeepHUD profile](recipes/deephud.json) enables a [compatibility library](compat/tauri/deephud.m) built against the pinned Darling runtime. It adjusts window drawing, implements missing Objective-C methods and supplies WebKit fallbacks. **Sound is unavailable.** The recovery dialog uses a CSS checkbox and omits a decorative glyph. This result covers the tested timer workflow. Global shortcuts, GPU acceleration, scheduling and notifications remain unverified. See the [experiment notes](docs/feasibility.md#acceptance-test-for-deephud) for details.
 
 ## Check Metal with software Vulkan
 
@@ -343,7 +357,7 @@ bun mac.ts setup metal
 bun mac.ts test metal
 ```
 
-This builds a [macOS Objective-C program](experiments/darling/metal.m) with Clang and `ld64.lld`. The Intel and ARM64 builds each created a Metal queue, copied 4,096 bytes between two buffers, compared the result byte for byte and quit cleanly on Intel Linux. A device count alone cannot detect a broken queue or a crash at shutdown.
+This builds a [macOS Objective-C program](compat/metal/metal.m) with Clang and `ld64.lld`. The Intel and ARM64 builds each created a Metal queue, copied 4,096 bytes between two buffers, compared the result byte for byte and quit cleanly on Intel Linux. A device count alone cannot detect a broken queue or a crash at shutdown.
 
 For both architectures on Intel Linux, use the [ARM64 VM prerequisites](#run-arm64-darling-on-intel-linux) and run
 
@@ -352,11 +366,11 @@ bun mac.ts setup metal --arch both --vm
 bun mac.ts test metal --arch both
 ```
 
-The VM adds [pinned Linux libraries](runner/arm-packages.ts) to its temporary RAM filesystem. Offline setup needs the matching `.deb` filenames in the directory passed to `--from`. The runner verifies each package again before starting QEMU. `bun mac.ts test metal --vm` runs only the translated ARM64 check.
+The VM adds [pinned Linux libraries](tools/arm64/packages.ts) to its temporary RAM filesystem. Offline setup needs the matching `.deb` filenames in the directory passed to `--from`. The runner verifies each package again before starting QEMU. `bun mac.ts test metal --vm` runs only the translated ARM64 check.
 
 The pinned [Darling Metal](https://github.com/darlinghq/darling-metal) build uses [Indium](https://github.com/darlinghq/indium) and expects the LLVM 21 shared library. The runner selects Mesa's CPU Vulkan driver explicitly. This test needs no display or physical GPU. The hardware driver here completed the copy and then exited with status 138. Hardware acceleration remains unverified.
 
-Setup needs `bsdtar` and extracts a [pinned set of libraries](runner/graphics.ts) from Ubuntu 26.04 packages into private storage. It runs no package scripts. Native execution needs a recent glibc Linux desktop with compatible libstdc++, libxml2.so.16, libffi, libbsd, libtinfo, libdrm, libdisplay-info.so.3, XCB and Wayland client libraries. When available, `ldd` checks for missing dependencies at launch. Allow roughly 50 MB in downloads and 160 MB unpacked per CPU, in addition to Darling.
+Setup needs `bsdtar` and extracts a [pinned set of libraries](tools/setup/graphics.ts) from Ubuntu 26.04 packages into private storage. It runs no package scripts. Native execution needs a recent glibc Linux desktop with compatible libstdc++, libxml2.so.16, libffi, libbsd, libtinfo, libdrm, libdisplay-info.so.3, XCB and Wayland client libraries. When available, `ldd` checks for missing dependencies at launch. Allow roughly 50 MB in downloads and 160 MB unpacked per CPU, in addition to Darling.
 
 ## Test a released Flutter application
 
@@ -367,15 +381,15 @@ bun mac.ts test butterfly --artifacts ./results
 bun mac.ts run butterfly
 ```
 
-Setup installs the [Butterfly 2.6.4 macOS release](https://github.com/LinwoodDev/Butterfly/releases/tag/v2.6.4), Darling and the private software Vulkan libraries. It checks the universal bundle's executable and eight embedded frameworks. For offline setup supply `linwood-butterfly-macos.zip`, the [graphics packages](runner/graphics.ts) and the Darling archives using `--from`. Use the Metal prerequisites above, the inspection tools and the same desktop test tools as DeepHUD, except `busctl`.
+Setup installs the [Butterfly 2.6.4 macOS release](https://github.com/LinwoodDev/Butterfly/releases/tag/v2.6.4), Darling and the private software Vulkan libraries. It checks the universal bundle's executable and eight embedded frameworks. For offline setup supply `linwood-butterfly-macos.zip`, the [graphics packages](tools/setup/graphics.ts) and the Darling archives using `--from`. Use the Metal prerequisites above, the inspection tools and the same desktop test tools as DeepHUD, except `busctl`.
 
 | Templates | Pen selected | Mouse stroke | Undo |
 | --- | --- | --- | --- |
-| ![Quickstart screen](experiments/darling/evidence/butterfly/templates.png) | ![Plain canvas](experiments/darling/evidence/butterfly/canvas.png) | ![A check mark on the canvas](experiments/darling/evidence/butterfly/stroke.png) | ![Canvas after Undo](experiments/darling/evidence/butterfly/undo.png) |
+| ![Quickstart screen](tests/evidence/butterfly/templates.png) | ![Plain canvas](tests/evidence/butterfly/canvas.png) | ![A check mark on the canvas](tests/evidence/butterfly/stroke.png) | ![Canvas after Undo](tests/evidence/butterfly/undo.png) |
 
 The test starts with an empty profile and a private display. It checks the rendered template choices, clicks Plain, selects the pen, draws with mouse events, locates ink along both arms of the check mark and verifies that Undo clears it. It closes the test document, discards any pending changes in this disposable profile and requires exit status 0. Interactive `run` uses a persistent prefix and leaves document handling to the user.
 
-The [compatibility library](experiments/darling/flutter) selects Flutter's Skia Metal renderer, adapts generated shaders and supplies release-specific fixes for Dart and AppKit. The original application and shared Darling files remain unchanged. The [ARM64 guest captures](experiments/darling/evidence/arm64/butterfly) show the same sequence as Intel. Impeller, MPS image scaling, hardware acceleration, file interoperability and general plugin compatibility remain outside this result. See the [experiment notes](docs/feasibility.md#flutter-desktop-experiment).
+The [compatibility library](compat/flutter) selects Flutter's Skia Metal renderer, adapts generated shaders and supplies release-specific fixes for Dart and AppKit. The original application and shared Darling files remain unchanged. The [ARM64 guest captures](tests/evidence/arm64/butterfly) show the same sequence as Intel. Impeller, MPS image scaling, hardware acceleration, file interoperability and general plugin compatibility remain outside this result. See the [experiment notes](docs/feasibility.md#flutter-desktop-experiment).
 
 ## Bring an application
 

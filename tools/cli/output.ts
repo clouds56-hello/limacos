@@ -1,0 +1,116 @@
+import type { Health } from "../core/platform";
+import type { Plan } from "../profiles/plan";
+import type { runTests, Verification } from "../testing/test";
+
+export const help = `Build and test macOS and selected iOS applications on Linux
+
+  bun mac.ts doctor [--json]
+  bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup desktop [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup flutter [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup metal [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup butterfly [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup signing [--from directory] [--json]
+  bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
+  bun mac.ts check <project> --recipe <file> [--arch both] [--vm] [--artifacts directory] [--json]
+  bun mac.ts build <Cargo project> [--bin name] [--arch both] [--output file]
+  bun mac.ts build <Cargo project> --bundle-id <id> [--resources dir] [--output name.app] [--arch both]
+  bun mac.ts build <Tauri project> --tauri [--output name.app] [--arch both]
+  bun mac.ts build <Flutter project> --flutter --bundle-id <id> [--output name.app] [--arch both]
+  bun mac.ts build <Cargo project> --platform ios|ios-simulator --bundle-id <id> [--resources dir] [--output name.app]
+  bun mac.ts verify-signature <file|bundle.app> [--json]
+  bun mac.ts inspect <file|bundle.app>
+  bun mac.ts plan <target> [options]
+  bun mac.ts run <target> [options] [-- guest arguments...]
+  bun mac.ts test [target] [options] [--artifacts directory]
+
+Targets
+  aapt2, counter, metal, ripgrep, deephud, butterfly, a local Mach-O executable or a .app directory
+  test also supports all (default), cli and hello (Intel fixtures)
+
+Options
+  --arch      arm64 | x86_64 | native | auto | both (plan, test, setup, check, build or prepare)
+  --platform  macos (default) | ios (ARM64 UIKit subset) | ios-simulator (build only)
+  --from      install pinned archives offline from a local directory
+  --vm        include ARM64 guest assets at setup or use the VM for ARM64 runs and tests
+  --bin       select a Rust binary target for build
+  --output    destination file or new app directory for build
+  --bundle-id build and ad hoc sign an application with this identifier
+  --tauri     build a windowed Tauri app with its local frontend and tauri.conf.json
+  --flutter   build a release Flutter widget app from pubspec.yaml and lib/main.dart
+  --resources copy plain files into Resources on macOS or Assets on iOS
+  --runtime   probe | darling (default selects by executable)
+  --recipe    JSON file with identity checks and test cases
+  --prefix    Darling prefix directory (default per app and CPU)
+  --input     copy this directory into the temporary ARM64 CLI guest for run
+  --collect   return a named guest file on success (repeatable, needs --artifacts)
+  --json      machine-readable output for commands other than run
+  --artifacts save test results or collected guest files in a fresh subdirectory
+
+Examples
+  bun mac.ts run aapt2 --arch arm64 -- version
+  bun mac.ts run ripgrep --vm --input ./recipes -- -n bundleId .
+  bun mac.ts check examples/ios-app --recipe recipes/trail-kit.json
+  bun mac.ts run "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json
+  bun mac.ts test --arch both --artifacts ./results
+  bun mac.ts plan ./DeepHUD.app --recipe recipes/deephud.json`;
+
+export function showHealth(h: Health) {
+  console.log("Linux " + h.host + "  •  Bun " + h.tools.bun + "  •  " + (h.tools.rust || "Rust missing"));
+  for (const p of h.platforms) {
+    const route = p.native ? "native" : (p.translator ?? "missing translator") + "  " + p.sysroot;
+    console.log("Probe " + p.arch + "  " + route + (p.vendor ? "  (nightly build-std)" : "")
+      + (p.prepared ? (p.prepared.window ? "  (prepared)" : "  (CLI-only)") : ""));
+    if (p.missing.length) console.log("  Needs " + p.missing.join(", "));
+  }
+  console.log("Darling  " + (h.managed ? h.managed.build + "  " + h.managed.arch + "  " + h.managed.frameworks.join(" ")
+    : h.darlingError ?? h.tools.darling ?? "missing, use bun mac.ts setup darling"));
+  if (h.armGuest) console.log("ARM64 VM  " + (h.armGuest.missing.length
+    ? "needs " + h.armGuest.missing.join(", ") : "CLI prerequisites found"));
+  for (const [group, deps] of Object.entries(h.missing)) {
+    if (group === "darling" && !deps.length) continue;
+    console.log(group.padEnd(12) + (deps.length ? "needs " + deps.join(", ") : "prerequisites found"));
+  }
+}
+
+export function showPlan(p: Plan) {
+  console.log((p.missing.length ? "BLOCKED" : "PLAN") + "  " + p.name + "  " + p.arch + " on " + p.host);
+  console.log("  Runtime " + p.runtime + (p.translator ? " via " + p.translator : ""));
+  if (p.file) console.log("  File " + p.file);
+  if (p.sha256) console.log("  SHA-256 " + p.sha256);
+  if (p.prefix) console.log("  DPREFIX " + p.prefix);
+  for (const line of [...p.notes, ...p.missing]) console.log("  " + line);
+  for (const step of p.manual ?? []) console.log("  [ ] " + step);
+}
+
+export function showSignature(report: Verification) {
+  if (report.signature === "ad hoc (rcodesign)") {
+    if (report.mobile === "ios") console.log("ARM64 iOS device target for compatibility tests. No provisioning profile");
+    if (report.mobile === "ios-simulator") console.log("iOS Simulator target. Build and verification only");
+    console.log("Verified bundle " + report.identifier + " and " + report.resourceCount + " resources");
+    for (const lib of report.frameworks ?? []) {
+      console.log("Verified " + lib.name + ".framework  " + lib.slices.map(s => s.arch).join(", ") +
+        "  " + lib.resourceCount + " resources");
+    }
+  }
+  console.log("Executable SHA-256 " + report.sha256);
+  for (const slice of report.slices) {
+    console.log("Verified " + slice.arch + " ad hoc signature  " + slice.pages + " pages");
+  }
+}
+
+export function showReport(report: ReturnType<typeof runTests>) {
+  if (report.verification) showSignature(report.verification);
+  for (const r of report.results) {
+    const route = r.runtime + (r.translator ? " via " + r.translator : "");
+    console.log(r.status.toUpperCase().padEnd(8) + " " + r.arch + " " + r.name + "  " + route + "  " + r.elapsedMs + "ms");
+    for (const line of r.checks) console.log("  ✓ " + line);
+    for (const reason of r.missing) console.log("  " + reason);
+    if (r.error) console.log("  " + r.error);
+  }
+  if (report.artifacts) console.log("Saved " + report.artifacts);
+}
+
+export const print = (value: unknown) => console.log(JSON.stringify(value, null, 2));
