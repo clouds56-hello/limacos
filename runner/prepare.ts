@@ -22,7 +22,8 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
       .filter(file => file.endsWith(".ts") && !file.endsWith(".test.ts"))
       .map(file => join("runner", file));
     copyFileSync(join(root, "docs", "runtime.md"), join(staging, "README.md"));
-    for (const relative of ["mac.ts", ...modules, "recipes", "experiments/darling/init.c", "experiments/macho/fixtures.sha256",
+    for (const relative of ["mac.ts", ...modules, "recipes", "experiments/darling/init.c", "experiments/darling/deephud.m",
+      "experiments/macho/fixtures.sha256",
       "experiments/macho/inputs", "experiments/macho/aapt2-reference.json",
       "experiments/macho/checks.ts", "experiments/macho/inspect.ts"]) {
       cpSync(join(root, relative), join(staging, relative), { recursive: true });

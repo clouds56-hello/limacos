@@ -5,6 +5,7 @@ import { inspect } from "../experiments/macho/inspect";
 import { architectures, type Arch, type Health } from "./platform";
 import { macAaptHash, probeInputs } from "./probe";
 import { runnerHome } from "./download";
+import { deepHudRequirements, isDeepHud } from "./deephud";
 import type { Recipe } from "./recipe";
 import type { Suite } from "../experiments/macho/checks";
 
@@ -55,6 +56,15 @@ export function plan(
   const selected = info?.main.slices.find(s => s.arch === arch);
   const bundleId = info && "bundleId" in info ? info.bundleId : undefined;
   const version = info && "version" in info ? info.version : undefined;
+  const deepHud = recipe?.compatibility === "deephud" && isDeepHud(info, arch);
+  if (recipe?.compatibility === "deephud") {
+    if (!deepHud) missing.push("DeepHUD compatibility requires the pinned 1.0.0 macOS executable and bundle");
+    if (runtime !== "darling") missing.push("DeepHUD requires Darling");
+    if (mode === "test" && options.prefix) missing.push("The DeepHUD desktop test always uses a fresh prefix");
+    if (arch === health.host) missing.push(...deepHudRequirements(health.managed, mode === "test"));
+    notes.push("DeepHUD compatibility enabled. Audio playback is unavailable");
+    if (mode === "test") notes.push("Uses a disposable prefix, virtual X display and private D-Bus session");
+  }
   if (!target.archs.includes(arch)) missing.push("No " + arch + " slice in " + target.name);
   if (selected?.platform && selected.platform !== "macOS") {
     missing.push("Platform is " + selected.platform + ". A macOS slice is required");
@@ -72,7 +82,7 @@ export function plan(
   if (recipe?.bundleId && recipe.bundleId !== bundleId) missing.push("Expected bundle " + recipe.bundleId);
   if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
   if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
-  if (mode === "test" && recipe && !recipe.checks) missing.push("Manual recipe. Use run and follow the checklist");
+  if (mode === "test" && recipe && !recipe.checks && !deepHud) missing.push("Manual recipe. Use run and follow the checklist");
   if (mode === "test" && !recipe && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }
@@ -113,6 +123,7 @@ export function plan(
     const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? "app";
     const base = managed ? join(runnerHome(), "prefixes", managed.build) : join(state, "mac-runner", "prefixes");
     prefix = resolve(options.prefix ?? join(base, key, arch));
+    if (deepHud && mode === "test") prefix = undefined;
     if (managed) notes.push("Managed Darling " + managed.build + ", unprivileged mode");
     notes.push("Darling selects the slice for a direct launch on this host");
     if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");
@@ -123,7 +134,7 @@ export function plan(
     vm: guest ? "linux-arm64" : undefined,
     managedBuild: managed?.build,
     runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : managed?.sha256,
-    file: target.file, sha256: target.sha256, recipe: recipe?.id,
+    file: target.file, sha256: target.sha256, recipe: recipe?.id, compatibility: recipe?.compatibility,
     manual: recipe?.manual, missing, notes,
   };
 }

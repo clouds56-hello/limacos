@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { verify, verifyDarlingAapt } from "../experiments/macho/checks";
 import { virtualAapt, withLaunch } from "./launch";
+import { verifyDeepHud } from "./desktop";
 import { buildProbe } from "./probe";
 import { evidence, type Evidence } from "./process";
 import type { Health } from "./platform";
@@ -44,7 +45,9 @@ export function runTests(jobs: Job[], health: Health, destination?: string) {
         }
         runner = binaries.get(arch)!;
       }
-      if (recipe) {
+      if (plan.compatibility === "deephud") {
+        verifyDeepHud(plan, runner, item, dir);
+      } else if (recipe) {
         if (plan.vm) {
           checkRecipe(recipe, (cwd, cases, timeouts) => virtualAapt(plan, cwd, cases, [], timeouts).cases, item, dir);
         } else {

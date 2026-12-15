@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** The original arm64 and x86_64 builds of [AAPT2](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/tools/aapt2/) produced six resource files and one ZIP identical to the Linux reference. A controlled Objective-C counter also passed on both CPUs with byte-identical screenshots. A third-party GUI app and physical ARM64 hardware remain untested.
+**Verified on x86_64 Linux.** The original ARM64 and Intel builds of [AAPT2](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/tools/aapt2/) produced six resource files and one ZIP identical to the Linux reference under both the Rust probe and Darling. A controlled Objective-C counter passed on both CPUs. The released Intel macOS build of [DeepHUD](https://github.com/hktjayaranga/deephud/releases/tag/v1.0.0), a Tauri application, passed a two-launch desktop test with an app-specific compatibility library. Physical ARM64 hardware and the ARM64 GUI remain untested.
 
 [Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](experiments/macho/README.md) · [Test recipes](recipes)
 
@@ -98,16 +98,42 @@ Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with 
 
 The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. Both built-in checks and `--recipe recipes/aapt2.json` share that job's working directory. The VM accepts no persistent `--prefix` and no files from the host user's current directory. `run` supports `version` and `--help` in this mode. Use `test` for resource compilation. Leave `DARLING_BIN` unset for the managed VM.
 
+## Test a released Tauri application
+
+```sh
+bun mac.ts setup deephud
+bun mac.ts plan deephud
+bun mac.ts test deephud --artifacts ./results
+bun mac.ts run deephud
+```
+
+`setup deephud` installs managed Darling and [DeepHUD v1.0.0](https://github.com/hktjayaranga/deephud/releases/tag/v1.0.0) for the native CPU. Use `--arch both` to inspect both releases. For offline setup add `DeepHUD_x64.app.tar.gz` or `DeepHUD_aarch64.app.tar.gz` to your Darling archive directory and specify `--from`. The runner checks the archive, release version, bundle ID, CPU and executable SHA-256. It leaves the application bundle unchanged.
+
+Install `plistutil`, `llvm-otool`, `llvm-lipo`, Clang with macOS targets, and `ld64.lld`. The GUI needs Darling's Linux desktop dependencies including X11 and D-Bus. The automated test uses `xvfb-run`, Xvfb, xauth, xdotool, xwd, ImageMagick 7, dbus-run-session and busctl. Allow an additional 1.6 GB for a temporary prefix. Interactive use needs a running X display and a session bus. Tray accessibility depends on your desktop.
+
+| On launch | After starting | Paused from the tray |
+| --- | --- | --- |
+| ![DeepHUD is ready](experiments/darling/evidence/ready.png) | ![Two seconds elapsed](experiments/darling/evidence/running.png) | ![Timer paused at two seconds](experiments/darling/evidence/paused.png) |
+
+| Compact mode | After closing and reopening | Session recovered |
+| --- | --- | --- |
+| ![Compact timer at three seconds](experiments/darling/evidence/compact.png) | ![DeepHUD offers to resume at three seconds](experiments/darling/evidence/recovery.png) | ![Recovered timer at five seconds](experiments/darling/evidence/recovered.png) |
+
+The test uses a fresh prefix, private display and private session bus. It clicks Start, observes two changes in the timer digits, triggers the tray's pause and resume actions, checks a pause for 2.1 seconds, switches to compact mode and quits. It then restarts Darling, resumes the saved session and verifies both the visible UI and the persisted timer. Seven app-window screenshots and a JSON report are available with `--artifacts`. Screenshots capture live timing, so hashes can vary between runs.
+
+The [DeepHUD profile](recipes/deephud.json) enables a [compatibility library](experiments/darling/deephud.m) built against the pinned Darling runtime. It adjusts window drawing, implements missing Objective-C methods and supplies WebKit fallbacks. **Sound is unavailable.** The recovery dialog uses a CSS checkbox and omits a decorative glyph. This result covers the tested timer workflow. Global shortcuts, GPU acceleration, scheduling and notifications remain unverified. See the [experiment notes](docs/feasibility.md#acceptance-test-for-deephud) for details.
+
 ## Bring an application
 
 `inspect` reads a file or unpacked macOS bundle without executing it. `plan` checks the selected slice, runtime prerequisites, recipe identity and embedded architecture mismatches. Neither command creates a Darling prefix. A successful plan means prerequisites were found. Compatibility still requires execution.
 
 ```sh
 bun mac.ts inspect ./DeepHUD.app
-bun mac.ts plan ./DeepHUD.app --arch arm64 --recipe recipes/deephud.json
-bun mac.ts run ./DeepHUD.app --arch arm64 --recipe recipes/deephud.json
+bun mac.ts plan ./DeepHUD.app --recipe recipes/deephud.json
+bun mac.ts run ./DeepHUD.app --recipe recipes/deephud.json
+bun mac.ts test ./DeepHUD.app --recipe recipes/deephud.json
 ```
 
-The last command is for an ARM64 Linux host with a matching app and Darling installation. Use `--arch x86_64` on an Intel host with the Intel release. The adapter invokes [`darling exec`](https://github.com/darlinghq/darling/blob/master/src/startup/darling.c) on the main executable. This is a foreground launch, without Launch Services. [`DPREFIX`](https://docs.darlinghq.org/darling-prefix.html) is separate per recipe or executable, build and CPU. Use `--prefix ./app-state` for an explicit location. Lookup order is an explicit `DARLING_BIN`, the managed installation, then `darling` on PATH. External launchers inherit the calling environment and manage their own server, with prefixes under `$XDG_STATE_HOME/mac-runner/prefixes` by default.
+Use a trusted bundle matching the Linux CPU. Omit `--recipe` on a local file to try a direct launch without compatibility changes. The adapter invokes [`darling exec`](https://github.com/darlinghq/darling/blob/master/src/startup/darling.c) on the main executable. This is a foreground launch, without Launch Services. [`DPREFIX`](https://docs.darlinghq.org/darling-prefix.html) is separate per recipe or executable, build and CPU. Use `--prefix ./app-state` for an explicit interactive location. Lookup order is an explicit `DARLING_BIN`, the managed installation, then `darling` on PATH. External launchers inherit the calling environment and manage their own server, with prefixes under `$XDG_STATE_HOME/mac-runner/prefixes` by default.
 
-[The AAPT2 recipe](recipes/aapt2.json) demonstrates automated checks. Each has an argument array, expected exit status, optional `stdoutContains` or `stderrContains`, and optional `timeoutMs` (15 seconds by default). Checks share a fresh working directory. The [DeepHUD recipe](recipes/deephud.json) verifies identity and prints a manual checklist. Manual steps never count as automated passes.
+[The AAPT2 recipe](recipes/aapt2.json) demonstrates automated checks. Each has an argument array, expected exit status, optional `stdoutContains` or `stderrContains`, and optional `timeoutMs` (15 seconds by default). Checks share a fresh working directory. The DeepHUD recipe selects a built-in workflow by name. Recipes cannot specify custom host commands or libraries. Manual checklists never count as automated passes.

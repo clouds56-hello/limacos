@@ -8,8 +8,8 @@ The developer runner owns app discovery, architecture selection, per-app setup, 
 
 | Layer | Implemented locally | Next evidence needed |
 | --- | --- | --- |
-| Developer workflow | Bun CLI, JSON recipes, pinned Darling setup, persistent app prefixes, prepared Linux runners, exit codes and saved test evidence | Reproduce a desktop interaction in a fresh prefix |
-| macOS API compatibility | Rust probe for reviewed inputs and a controlled GUI. Unmodified AAPT2 produced identical resources under the probe and Darling | Verify a third-party bundle, visible UI and working callbacks |
+| Developer workflow | Bun CLI, JSON recipes, pinned Darling setup, persistent app prefixes, prepared Linux runners, exit codes and saved test evidence | Repeat the two-launch DeepHUD test on another Linux system |
+| macOS API compatibility | Rust probe for reviewed inputs and a controlled GUI. Unmodified AAPT2 produced identical resources under the probe and Darling | Intel DeepHUD with its compatibility library passed mouse, tray and session recovery checks. Test further Tauri bundles separately |
 | CPU | Native x86_64, [QEMU Linux user mode](https://www.qemu.org/docs/master/user/main.html) for the ARM64 probe, and full ARM64 Linux under QEMU for Darling | Native ARM64 Linux, then the reverse direction on that machine |
 | Application distribution | No dependency on Xcode for these tests | App linking, signing, notarization and target-device checks remain distinct |
 
@@ -44,12 +44,12 @@ Both routes passed the [six cases](../experiments/macho/aapt2-reference.json), i
 ## What to build next
 
 1. **Check physical ARM64 Linux.** Run `bun mac.ts test aapt2 --runtime darling --arch native` on hardware and compare with the recorded output hashes.
-2. **Test an unmodified GUI bundle.** Use macOS VLC as an upstream control if needed, then [DeepHUD](https://github.com/hktjayaranga/deephud) as the first Tauri target. The project publishes ARM64 and Intel Mac builds plus a Linux reference with checksums. A timer exposes state changes we can measure. Keep the application files unchanged.
+2. **Test the ARM64 desktop.** The CLI guest omits WebKit and lacks a desktop stack. First test native ARM64 Darling with the ARM64 DeepHUD release. Compare the same timer and recovery transitions.
 3. **Use each failure to choose the next fix.** Record the first missing library, symbol, selector or service. Reduce it to a small regression test. Prefer a fix in the shared runtime where practical. Evaluate [Cider](https://github.com/overby-me/cider) if its Rust kernel emulation and Wayland backend are a better fit. Its maintainers describe GUI support as early. Review GPL and per-component licenses before incorporating either codebase.
 
 ### Acceptance test for DeepHUD
 
-Both macOS archives matched the [v1.0.0 release checksums](https://github.com/hktjayaranga/deephud/releases/expanded_assets/v1.0.0). Static inspection found `com.deepworkhud.desktop` in both release plists. The [recipe](../recipes/deephud.json) uses this identifier because the [base Tauri configuration](https://github.com/hktjayaranga/deephud/blob/v1.0.0/src-tauri/tauri.conf.json) names a different bundle. Each archive contains one Mach-O executable with an `LC_MAIN` entry point and direct dependencies on AppKit and WebKit. GUI execution remains unverified.
+Both macOS archives matched the [v1.0.0 release checksums](https://github.com/hktjayaranga/deephud/releases/expanded_assets/v1.0.0). Static inspection found `com.deepworkhud.desktop` in both release plists. The [recipe](../recipes/deephud.json) uses this identifier because the [base Tauri configuration](https://github.com/hktjayaranga/deephud/blob/v1.0.0/src-tauri/tauri.conf.json) names a different bundle. Each archive contains one Mach-O executable with an `LC_MAIN` entry point and direct dependencies on AppKit and WebKit. The Intel app passed the desktop test on x86_64 Linux. ARM64 has passed archive and bundle inspection.
 
 | Release archive | CPU | Mach-O minimum macOS | Main executable SHA-256 |
 | --- | --- | --- | --- |
@@ -58,11 +58,24 @@ Both macOS archives matched the [v1.0.0 release checksums](https://github.com/hk
 
 DeepHUD v1.0.0 has several launch dependencies. Its [configuration](https://github.com/hktjayaranga/deephud/blob/v1.0.0/src-tauri/tauri.conf.json) requests a transparent, always-on-top, borderless window and preloads SQLite. Its [Rust setup](https://raw.githubusercontent.com/hktjayaranga/deephud/v1.0.0/src-tauri/src/lib.rs) propagates errors from tray creation and then starts a scheduler. A tray failure can therefore stop startup before we see the timer. The tray's Start / Pause item also gives us a way to test a Rust event reaching the web UI.
 
-- Pin [v1.0.0](https://github.com/hktjayaranga/deephud/releases/tag/v1.0.0), verify the package checksums, and extract the matching ARM64 or Intel `.app`. Its [release workflow](https://raw.githubusercontent.com/hktjayaranga/deephud/v1.0.0/.github/workflows/release.yml) targets ARM64 and Intel macOS, plus x86_64 Linux. Keep the original bundle for comparison.
-- Run `bun mac.ts inspect ./DeepHUD.app`. Check the main executable and embedded code for a matching macOS slice, minimum OS, library paths and fixup format. Record the bundle version, binary hashes, Linux host details and Darling revision.
-- Use a disposable unprivileged Linux account with a fresh [Darling prefix](https://docs.darlinghq.org/darling-prefix.html). Its [shell can see host files](https://docs.darlinghq.org/darling-shell.html). Keep secrets and signing keys away from the runtime.
-- Start the bundle executable with `bun mac.ts run ./DeepHUD.app --recipe recipes/deephud.json`. Capture the first rendered timer, start it, observe two ticks, pause from the tray, confirm that the time stops, resume, save a setting, quit and relaunch. Compare state transitions and saved settings to the Linux release. A window with blank content fails.
-- Preserve logs and screenshots at the first failure. Track tray actions and shortcuts separately so those failures are distinguishable from WebKit startup and Rust message handling.
+### What changed for this release
+
+The Intel executable reached its menu bar under stock Darling. It did not paint the timer. A small WebKit test could render HTML independently. A stack trace from the app showed synchronous drawing through `NSWindow` during window ordering. That path re-entered tao's drawing callback while the event handler was locked.
+
+The [compatibility library](../experiments/darling/deephud.m) defers that redraw by one run-loop turn. It supplies missing menu, cursor, inspector and resize behavior and stores input locale and animation hints. The animation properties follow [WebKit's declarations](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/PAL/pal/spi/cocoa/QuartzCoreSPI.h). Darling still controls actual frame timing, and the library does not enforce input locale restrictions.
+
+The WebKit build lacks the audio constructor that the app uses on startup. A document-start script supplies a constructor when absent, and unsupported playback rejects with `NotSupportedError`. Reopening a saved session also exposed crashes while rendering a decorative arrow and a native checkbox. The script hides the decorative glyph and styles the existing input with CSS. The app still owns its HTML, JavaScript, timer logic, tray callbacks and storage.
+
+The runner checks the exact release and executable hash, builds the library into a private prefix, then sets `DYLD_INSERT_LIBRARIES` for that launch only. The library checks the process name. No release files are edited. This is an opt-in workaround for this app and Darling build. A custom recipe cannot select a dylib path.
+
+### What the desktop test verifies
+
+1. On a private Xvfb display and session bus, the [worker](../runner/desktop-worker.ts) finds the real DeepHUD window and looks up the tray's enabled actions by their labels. It sends a mouse click to Start and requires two changes in the shapes of the timer digits.
+2. It uses the D-Bus menu to pause and verifies the digits stay fixed for 2.1 seconds. It resumes, checks that the digits advance, pauses again and switches to compact mode.
+3. The worker waits for the paused timer and compact setting to reach WebKit's local storage before choosing Quit. This matters because the resize can finish before the setting is written. The [runner](../runner/desktop.ts) checks the store read-only after Darling shuts down.
+4. It reopens the same prefix on a fresh display and bus, clicks Resume in the [recovery dialog](../experiments/darling/evidence/recovery.png), observes the [compact timer](../experiments/darling/evidence/recovered.png) advancing and pauses it. After the second clean exit, the saved elapsed time must be greater than the first one.
+
+Only the app window and redacted report are retained. This test uses fixed release dimensions and the default light theme in a disposable user profile. It exercises the tray through its menu service, without testing how a particular Linux desktop draws tray icons. Interactive Darling launches can [access host files](https://docs.darlinghq.org/darling-shell.html). Keep credentials outside this environment.
 
 ### Why these workloads differ
 
@@ -83,4 +96,4 @@ Keep execution, building, signing and distribution as distinct tests. The first 
 | macOS release signing | Evaluate Rust's [rcodesign](https://github.com/indygreg/apple-platform-rs/tree/main/apple-codesign) against a test bundle. Treat signature creation, Developer ID identity, [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and macOS launch policy as separate checks. No credentials or signing services were used here. |
 | iOS | A simulator image and a device executable can both be arm64 while targeting different runtimes. A physical development test needs an appropriate [App ID, certificate, registered device and provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/). [App Store Connect requirements](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a) are an additional constraint. The Linux desktop tests establish no iOS compatibility. |
 
-Revisit general cross-building after an unmodified GUI app completes a meaningful interaction.
+With the first GUI interaction verified, the next build question is whether a locally linked Rust executable can pass the same checks as a released macOS CLI.

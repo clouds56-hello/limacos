@@ -2,11 +2,12 @@
   "id": "deephud",
   "bundleId": "com.deepworkhud.desktop",
   "version": "1.0.0",
+  "compatibility": "deephud",
   "manual": [
     "Confirm that the timer and tray menu appear.",
     "Start the timer and wait for two ticks.",
     "Pause from the tray and confirm that the displayed time stops.",
-    "Resume, change a setting, quit and reopen with the same prefix.",
-    "Confirm that the setting survived relaunch."
+    "Resume, pause again, switch to compact mode, quit and reopen with the same prefix.",
+    "Resume the saved session and confirm that compact mode and elapsed time survived relaunch."
   ]
 }

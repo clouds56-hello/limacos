@@ -19,6 +19,7 @@ export type Recipe = {
   bundleId?: string;
   version?: string;
   sha256?: string;
+  compatibility?: "deephud";
   checks?: Check[];
   manual?: string[];
 };
@@ -35,13 +36,17 @@ function strings(value: unknown): value is string[] {
 // Ingredients are data only. No command strings or hooks run on the host.
 export function readRecipe(path: string): Recipe {
   const recipe: unknown = JSON.parse(readFileSync(path, "utf8"));
-  fields(recipe, ["id", "bundleId", "version", "sha256", "checks", "manual"]);
+  fields(recipe, ["id", "bundleId", "version", "sha256", "checks", "manual", "compatibility"]);
   assert.ok(typeof recipe.id === "string" && /^[a-z0-9][a-z0-9-]{0,62}$/.test(recipe.id), "Invalid recipe ID");
   for (const key of ["bundleId", "version", "sha256"]) {
     if (key in recipe) assert.ok(typeof recipe[key] === "string" && recipe[key], "Expected " + key);
   }
   if ("sha256" in recipe) assert.match(recipe.sha256 as string, /^[a-f0-9]{64}$/);
   if ("manual" in recipe) assert.ok(strings(recipe.manual) && recipe.manual.length, "Invalid manual checklist");
+  if ("compatibility" in recipe) {
+    assert.ok(recipe.compatibility === "deephud" && recipe.id === "deephud" && !("checks" in recipe),
+      "Unknown compatibility profile or conflicting checks");
+  }
   if ("checks" in recipe) {
     assert.ok(Array.isArray(recipe.checks) && recipe.checks.length, "Empty checks");
     const names = new Set();

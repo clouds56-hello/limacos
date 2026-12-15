@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
+import { join } from "node:path";
 import { inspect } from "./experiments/macho/inspect";
 import { architectures, chooseArch, doctor, type Health } from "./runner/platform";
 import { prepare } from "./runner/prepare";
 import { setupDarling } from "./runner/darling";
 import { setupArmGuest } from "./runner/arm-guest";
+import { deepHudPath, setupDeepHud } from "./runner/deephud";
 import { buildProbe } from "./runner/probe";
 import { execute } from "./runner/launch";
 import { plan, resolveTarget, type Plan } from "./runner/plan";
@@ -17,6 +19,7 @@ const help = `Run Mac applications and compatibility checks on Linux
 
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup deephud [--arch native|both] [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
@@ -24,12 +27,12 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts test [target] [options] [--artifacts directory]
 
 Targets
-  aapt2, counter, a local Mach-O executable or a macOS .app directory
+  aapt2, counter, deephud, a local Mach-O executable or a macOS .app directory
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
   --arch      arm64 | x86_64 | native | auto | both (plan, test, setup or prepare)
-  --from      install pinned Darling archives offline from a local directory
+  --from      install pinned archives offline from a local directory
   --vm        include pinned Linux boot files for the ARM64 AAPT2 guest
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
@@ -103,22 +106,27 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
   if (mode === "setup") {
-    if (input !== "darling" || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
-      throw new Error("Expected setup darling [--arch native|both] [--from directory]");
+    if ((input !== "darling" && input !== "deephud") || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
+      throw new Error("Expected setup darling or setup deephud");
     }
+    if (input !== "darling" && values.vm) throw new Error("--vm is for setup darling");
     const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
     if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
     const result = forDisplay({
       ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
+      apps: input === "deephud" ? await setupDeepHud(archs, values.from) : undefined,
     });
     if (values.json) print(result);
     else for (const entry of result.builds) {
       console.log((entry.reused ? "Verified" : "Installed") + " Darling " + result.build + "  " + entry.arch);
     }
     if (!values.json && result.boot) console.log("Verified ARM64 Linux boot files");
+    if (!values.json) for (const app of result.apps ?? []) {
+      console.log((app.reused ? "Verified" : "Installed") + " DeepHUD " + app.release + "  " + app.arch);
+    }
     return 0;
   }
-  if (values.from !== undefined || values.vm) throw new Error("--from and --vm are for setup darling");
+  if (values.from !== undefined || values.vm) throw new Error("--from and --vm are for setup");
   if (mode === "prepare") {
     if (!input || values.recipe || values.prefix || values.runtime) {
       throw new Error("Expected prepare <new-directory> [--arch both] [--cli-only]");
@@ -155,11 +163,24 @@ export async function main(argv: string[]): Promise<number> {
   if (!name) throw new Error("Provide an executable, a bundle or a built-in target");
   const group = mode === "test" && (name === "all" || name === "cli");
   if (group && values.recipe) throw new Error("A recipe needs one test target");
-  const recipe = values.recipe ? readRecipe(values.recipe) : undefined;
+  const recipe = values.recipe ? readRecipe(values.recipe)
+    : name === "deephud" ? readRecipe(join(root, "recipes/deephud.json")) : undefined;
   const health = doctor();
   const suites = group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
   const jobs: Job[] = [];
   for (const suite of suites) {
+    if (suite === "deephud") {
+      for (const arch of chooseArch(values.arch ?? "native", [...architectures], health.host)) {
+        const path = deepHudPath(arch);
+        if (!await Bun.file(join(path, "Contents/Info.plist")).exists()) {
+          throw new Error("Run bun mac.ts setup deephud --arch " + arch);
+        }
+        const target = await resolveTarget(path);
+        const selected = plan(target, arch, health, mode, { runtime, recipe, prefix: values.prefix });
+        jobs.push({ target, plan: selected, recipe });
+      }
+      continue;
+    }
     const target = await resolveTarget(suite);
     const matrix = mode === "test" && !target.file && target.suite && target.suite !== "hello" && !recipe && runtime !== "darling";
     const built = architectures.filter(arch => bundle?.builds[arch]);
@@ -186,6 +207,7 @@ export async function main(argv: string[]): Promise<number> {
   if (jobs.length !== 1) throw new Error("run needs one architecture. Use test for a matrix");
   const selected = jobs[0].plan;
   if (selected.missing.length) throw new Error(selected.missing.join("\n"));
+  if (selected.compatibility) console.error("DeepHUD compatibility enabled. Audio playback is unavailable.");
   for (const step of selected.manual ?? []) console.error("[ ] " + diagnostic(step));
   const runner = selected.runtime === "probe"
     ? buildProbe(health.platforms.find(p => p.arch === selected.arch)!, jobs[0].target.suite === "counter")

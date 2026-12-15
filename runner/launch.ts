@@ -4,6 +4,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { installation, verifyDarling } from "./darling";
+import { prepareDeepHud } from "./deephud";
 import { armGuest, runArmGuest } from "./arm-guest";
 import { packagedAapt, sha256 } from "./probe";
 import { capture, temporary } from "./process";
@@ -54,6 +55,8 @@ export function withPrefix<T>(prefix: string, fn: (alias: string) => T): T {
 
 function withDarling<T>(plan: Plan, runner: string[], fn: (env: NodeJS.ProcessEnv) => T): T {
   const prefix = plan.prefix!;
+  if (!prefix) throw new Error("Darling requires a prefix");
+  if (plan.compatibility && !plan.managedBuild) throw new Error("Compatibility requires managed Darling");
   if (!plan.managedBuild) {
     mkdirSync(prefix, { recursive: true, mode: 0o700 });
     return fn({ ...process.env, DPREFIX: prefix });
@@ -74,7 +77,9 @@ function withDarling<T>(plan: Plan, runner: string[], fn: (env: NodeJS.ProcessEn
     }
     let completed = false;
     try {
-      const result = fn(env);
+      const launchEnv = plan.compatibility === "deephud"
+        ? { ...env, DYLD_INSERT_LIBRARIES: prepareDeepHud(runtime, prefix) } : env;
+      const result = fn(launchEnv);
       completed = true;
       return result;
     } finally {
