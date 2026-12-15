@@ -1,12 +1,12 @@
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync,
+  existsSync, mkdirSync, mkdtempSync, renameSync, rmSync,
 } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "../experiments/macho/inspect";
 import { type ManagedDarling } from "./darling";
 import { obtain, runnerHome, type Asset } from "./download";
 import { capture } from "./process";
-import { root } from "./runtime";
+import { compileGuest, libraryDirectory } from "./compat";
 import type { Arch } from "./platform";
 
 const release = "1.0.0";
@@ -80,26 +80,11 @@ export function deepHudRequirements(runtime: ManagedDarling | undefined, automat
 // Only the managed prefix receives this library. Never install into a
 // symlinked host directory, the shared runtime or the application itself.
 export function prepareDeepHud(runtime: ManagedDarling, prefix: string) {
-  let directory = realpathSync(prefix);
-  for (const part of ["usr", "local", "lib"]) {
-    directory = join(directory, part);
-    if (!existsSync(directory)) mkdirSync(directory, { mode: 0o755 });
-    if (!lstatSync(directory).isDirectory()) throw new Error("Unsafe DeepHUD library directory");
-  }
+  const directory = libraryDirectory(prefix);
   const stage = mkdtempSync(join(directory, ".compat-"));
   const name = "mac-runner-deephud.dylib";
   try {
-    const commands = [
-      ["clang", "-target", runtime.arch + "-apple-macos11.0", "-fblocks", "-nostdinc", "-O2", "-Wall", "-Wextra",
-        "-c", join(root, "experiments/darling/deephud.m"), "-o", "compat.o"],
-      ["ld64.lld", "-dylib", "-install_name", "@rpath/" + name, "-arch", runtime.arch,
-        "-platform_version", "macos", "11.0", "15.5", "-no_fixup_chains", "-syslibroot", runtime.system,
-        "-L" + join(runtime.system, "usr/lib"), "-lSystem.B", "-lobjc.A", "-o", name, "compat.o"],
-    ];
-    for (const cmd of commands) {
-      const result = capture(cmd, stage, { PATH: process.env.PATH, HOME: stage }, undefined, 60_000);
-      if (result.status !== 0) throw new Error("DeepHUD compatibility build failed. " + result.stderr.toString().slice(-1024));
-    }
+    compileGuest(runtime, stage, "deephud.m", name, ["-dylib", "-install_name", "@rpath/" + name], "11.0");
     renameSync(join(stage, name), join(directory, name));
     return "/usr/local/lib/" + name;
   } finally {

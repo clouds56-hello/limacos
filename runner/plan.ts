@@ -5,6 +5,7 @@ import { inspect } from "../experiments/macho/inspect";
 import { architectures, type Arch, type Health } from "./platform";
 import { macAaptHash, probeInputs } from "./probe";
 import { runnerHome } from "./download";
+import { graphicsHome } from "./graphics";
 import { deepHudRequirements, isDeepHud } from "./deephud";
 import { isRipgrep, ripgrepPath } from "./ripgrep";
 import type { Recipe } from "./recipe";
@@ -14,6 +15,7 @@ type Inventory = Awaited<ReturnType<typeof inspect>>;
 
 export type Target = {
   name: string;
+  metal?: boolean;
   suite?: Suite;
   archs: string[];
   file?: string;
@@ -22,6 +24,7 @@ export type Target = {
 };
 
 export async function resolveTarget(name: string): Promise<Target> {
+  if (name === "metal") return { name, metal: true, archs: [...architectures] };
   if (name === "aapt2" || name === "counter" || name === "hello") {
     return {
       name, suite: name, archs: name === "hello" ? ["x86_64"] : [...architectures],
@@ -58,6 +61,14 @@ export function plan(
   const bundleId = info && "bundleId" in info ? info.bundleId : undefined;
   const version = info && "version" in info ? info.version : undefined;
   const deepHud = recipe?.compatibility === "deephud" && isDeepHud(info, arch);
+  if (target.metal) {
+    if (recipe) missing.push("The Metal test has its own checks");
+    if (runtime !== "darling" || !health.managed || !existsSync(graphicsHome(arch))) {
+      missing.push("Metal needs managed Darling and Mesa. Unset DARLING_BIN and run bun mac.ts setup metal");
+    }
+    missing.push(...["clang", "ld64.lld"].filter(tool => !Bun.which(tool)));
+    notes.push("Copies 4096 bytes with a Metal blit encoder on Mesa software Vulkan");
+  }
   const ripgrep = isRipgrep(target.sha256, arch);
   if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
     missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
@@ -88,7 +99,7 @@ export function plan(
   if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
   if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
   if (mode === "test" && recipe && !recipe.checks && !deepHud) missing.push("Manual recipe. Use run and follow the checklist");
-  if (mode === "test" && !recipe && !ripgrep && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
+  if (mode === "test" && !recipe && !ripgrep && !target.metal && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }
   if (target.suite === "aapt2" && !target.file) missing.push(...health.missing.aapt2);
@@ -131,7 +142,7 @@ export function plan(
       missing.push("No verified Darling translator for " + arch + " on " + health.host);
     }
     const state = process.env.XDG_STATE_HOME || join(homedir(), ".local/state");
-    const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? "app";
+    const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? (target.metal ? "metal" : "app");
     const base = managed ? join(runnerHome(), "prefixes", managed.build) : join(state, "mac-runner", "prefixes");
     prefix = resolve(options.prefix ?? join(base, key, arch));
     if (deepHud && mode === "test") prefix = undefined;
@@ -146,7 +157,7 @@ export function plan(
     standaloneVm: guest && standalone ? true : undefined,
     managedBuild: managed?.build,
     runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : managed?.sha256,
-    file: target.file, sha256: target.sha256, recipe: recipe?.id, compatibility: recipe?.compatibility,
+    file: target.file, sha256: target.sha256, recipe: recipe?.id, compatibility: recipe?.compatibility, metal: target.metal,
     manual: recipe?.manual, missing, notes,
   };
 }

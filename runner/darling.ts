@@ -52,7 +52,7 @@ export function verifyDarling(directory: string, arch: Arch) {
     }
   }
   verifyHash(join(system, "usr/lib/dyld"), dyld);
-  const frameworks = ["AppKit", "WebKit"].filter(name =>
+  const frameworks = ["AppKit", "WebKit", "Metal", "MetalPerformanceShaders"].filter(name =>
     existsSync(join(system, "System/Library/Frameworks", name + ".framework", name)));
   return { build, arch, launcher, system, sha256: pin.launcher, frameworks };
 }

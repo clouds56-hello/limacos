@@ -48,6 +48,13 @@ export function runTests(jobs: Job[], health: Health, destination?: string) {
       }
       if (plan.compatibility === "deephud") {
         verifyDeepHud(plan, runner, item, dir);
+      } else if (plan.metal) {
+        const result = withLaunch(plan, runner, launch => capture(launch.cmd, launch.env.HOME!, launch.env, undefined, 60_000));
+        const expected = "Metal blit completed. Matched 4096 bytes.";
+        if (result.status !== 0 || result.stdout.toString().trim() !== expected) {
+          throw new Error("Metal exited with " + result.status + ". " + result.stdout + result.stderr.toString().slice(-512));
+        }
+        item.checks.push(expected, "Software Vulkan and Darling exited cleanly");
       } else if (recipe) {
         if (plan.vm) {
           checkRecipe(recipe, (cwd, cases, timeouts) => virtualCli(plan, cwd, cases, [], timeouts).cases, item, dir);

@@ -51,6 +51,19 @@ test("a missing translator blocks the requested architecture without retrying an
   expect(plan(target, "x86_64", host, "test").missing).toEqual([]);
 });
 
+test("Metal requires an installed native managed runtime and its own checks", async () => {
+  const host = mockHost("x86_64");
+  const metal = await resolveTarget("metal");
+  const native = plan(metal, "x86_64", host, "test");
+  expect(native).toMatchObject({ runtime: "darling", metal: true });
+  expect(native.missing.join()).toContain("setup metal");
+  const other = plan(metal, "arm64", host, "test", { vm: true });
+  expect(other.vm).toBeUndefined();
+  expect(other.missing.join()).toContain("No verified Darling translator");
+  const overrides = plan(metal, "x86_64", host, "test", { recipe: { id: "other" }, runtime: "probe" });
+  expect(overrides.missing.join()).toContain("own checks");
+});
+
 test("text fixtures and exact output checks use byte equality in native and batched recipes", () => {
   temporary(dir => {
     const file = join(dir, "test.json");

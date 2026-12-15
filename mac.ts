@@ -6,6 +6,7 @@ import { inspect } from "./experiments/macho/inspect";
 import { architectures, chooseArch, doctor, hostArch, type Health } from "./runner/platform";
 import { prepare } from "./runner/prepare";
 import { setupDarling } from "./runner/darling";
+import { setupGraphics } from "./runner/graphics";
 import { setupArmGuest } from "./runner/arm-guest";
 import { buildRust } from "./runner/build";
 import { verifyFile } from "./runner/signature";
@@ -23,6 +24,7 @@ const help = `Run Mac applications and compatibility checks on Linux
 
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup metal [--arch native|both] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
@@ -34,7 +36,7 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts test [target] [options] [--artifacts directory]
 
 Targets
-  aapt2, counter, ripgrep, deephud, a local Mach-O executable or a macOS .app directory
+  aapt2, counter, metal, ripgrep, deephud, a local Mach-O executable or a macOS .app directory
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
@@ -136,14 +138,15 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   if (mode === "setup") {
-    if (!["darling", "deephud", "ripgrep"].includes(input) || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
-      throw new Error("Expected setup darling, setup ripgrep or setup deephud");
+    if (!["darling", "metal", "deephud", "ripgrep"].includes(input) || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
+      throw new Error("Expected setup darling, metal, ripgrep or deephud");
     }
-    if (input === "deephud" && values.vm) throw new Error("--vm supports CLI apps only");
+    if (["deephud", "metal"].includes(input) && values.vm) throw new Error("--vm supports CLI apps only");
     const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
     if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
     const result = forDisplay({
       ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
+      graphics: input === "metal" ? archs.map(arch => setupGraphics(arch, values.from)) : undefined,
       apps: input === "deephud" ? await setupDeepHud(archs, values.from)
         : input === "ripgrep" ? setupRipgrep(hostArch(), archs, values.from) : undefined,
     });
@@ -152,6 +155,7 @@ export async function main(argv: string[]): Promise<number> {
       console.log((entry.reused ? "Verified" : "Installed") + " Darling " + result.build + "  " + entry.arch);
     }
     if (!values.json && result.boot) console.log("Verified ARM64 Linux boot files");
+    if (!values.json) for (const build of result.graphics ?? []) console.log("Verified " + build.version + "  " + build.arch);
     if (!values.json) for (const app of result.apps ?? []) {
       console.log((app.reused ? "Verified " : "Installed ") + app.name + " " + app.release + "  " + app.system + " " + app.arch);
     }

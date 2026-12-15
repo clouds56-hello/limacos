@@ -153,6 +153,19 @@ The test uses a fresh prefix, private display and private session bus. It clicks
 
 The [DeepHUD profile](recipes/deephud.json) enables a [compatibility library](experiments/darling/deephud.m) built against the pinned Darling runtime. It adjusts window drawing, implements missing Objective-C methods and supplies WebKit fallbacks. **Sound is unavailable.** The recovery dialog uses a CSS checkbox and omits a decorative glyph. This result covers the tested timer workflow. Global shortcuts, GPU acceleration, scheduling and notifications remain unverified. See the [experiment notes](docs/feasibility.md#acceptance-test-for-deephud) for details.
 
+## Check Metal with software Vulkan
+
+```sh
+bun mac.ts setup metal
+bun mac.ts test metal
+```
+
+This builds a [macOS Objective-C program](experiments/darling/metal.m) with Clang and `ld64.lld`. On Intel Linux it created a Metal queue, copied 4,096 bytes between two buffers, compared the result byte for byte and quit cleanly. A device count alone cannot detect a broken queue or a crash at shutdown.
+
+The pinned [Darling Metal](https://github.com/darlinghq/darling-metal) build uses [Indium](https://github.com/darlinghq/indium) and expects the LLVM 21 shared library. The runner selects Mesa's CPU Vulkan driver explicitly. This test needs no display or physical GPU. The hardware driver here completed the copy and then exited with status 138. Hardware acceleration remains unverified.
+
+Setup needs `bsdtar` and extracts a [pinned set of libraries](runner/graphics.ts) from Ubuntu 26.04 packages into private storage. It runs no package scripts. Use a recent glibc Linux desktop with compatible libstdc++, libxml2.so.16, libffi, libbsd, libtinfo, libdrm, libdisplay-info.so.3, XCB and Wayland client libraries. When available, `ldd` checks for missing dependencies at launch. Allow roughly 50 MB in downloads and 160 MB unpacked per CPU, in addition to Darling. Use `--arch both` at setup to stage both sets. Execution currently needs a matching Linux CPU.
+
 ## Bring an application
 
 `inspect` reads a file or unpacked macOS bundle without executing it. `plan` checks the selected slice, runtime prerequisites, recipe identity and embedded architecture mismatches. Neither command creates a Darling prefix. A successful plan means prerequisites were found. Compatibility still requires execution.

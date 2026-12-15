@@ -3,7 +3,9 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { installation, verifyDarling } from "./darling";
+import { installation, verifyDarling, type ManagedDarling } from "./darling";
+import { compileGuest } from "./compat";
+import { softwareMetal } from "./graphics";
 import { prepareDeepHud } from "./deephud";
 import { isRipgrep } from "./ripgrep";
 import { armGuest, runArmGuest } from "./arm-guest";
@@ -54,10 +56,10 @@ export function withPrefix<T>(prefix: string, fn: (alias: string) => T): T {
   }
 }
 
-function withDarling<T>(plan: Plan, runner: string[], fn: (env: NodeJS.ProcessEnv) => T): T {
+function withDarling<T>(plan: Plan, runner: string[], fn: (env: NodeJS.ProcessEnv, runtime?: ManagedDarling) => T): T {
   const prefix = plan.prefix!;
   if (!prefix) throw new Error("Darling requires a prefix");
-  if (plan.compatibility && !plan.managedBuild) throw new Error("Compatibility requires managed Darling");
+  if ((plan.compatibility || plan.metal) && !plan.managedBuild) throw new Error("Compatibility requires managed Darling");
   if (!plan.managedBuild) {
     mkdirSync(prefix, { recursive: true, mode: 0o700 });
     return fn({ ...process.env, DPREFIX: prefix });
@@ -80,7 +82,7 @@ function withDarling<T>(plan: Plan, runner: string[], fn: (env: NodeJS.ProcessEn
     try {
       const launchEnv = plan.compatibility === "deephud"
         ? { ...env, DYLD_INSERT_LIBRARIES: prepareDeepHud(runtime, prefix) } : env;
-      const result = fn(launchEnv);
+      const result = fn(launchEnv, runtime);
       completed = true;
       return result;
     } finally {
@@ -105,8 +107,14 @@ export function withLaunch<T>(
     return fn({ cmd: runner, env, input });
   }
 
-  return withDarling(plan, runner, env => {
-    const launch = (path: string) => fn({ cmd: [...runner, "exec", path], env });
+  return withDarling(plan, runner, (env, runtime) => {
+    const launch = (...args: string[]) => fn({ cmd: [...runner, "exec", ...args], env });
+    if (plan.metal && runtime) {
+      return temporary(dir => {
+        compileGuest(runtime, dir, "metal.m", "metal", ["-framework", "Foundation", "-framework", "Metal"]);
+        return launch(...softwareMetal(plan.arch, plan.prefix!, join(dir, "metal")));
+      });
+    }
     if (plan.file) {
       if (plan.sha256 && sha256(readFileSync(plan.file)) !== plan.sha256) throw new Error("Guest changed after inspection");
       return launch(plan.file);
