@@ -6,6 +6,7 @@ import { runnerHome } from "../setup/download";
 import { buildFlutter } from "../build/flutter";
 import { buildIOS } from "../build/ios";
 import { plan, resolveTarget } from "../profiles/plan";
+import { preflight } from "../profiles/dependencies";
 import { architectures, chooseArch, doctor, type Arch } from "../core/platform";
 import type { Recipe } from "../profiles/recipe";
 import { verifyFile } from "../build/signature";
@@ -64,6 +65,7 @@ export async function checkProject(input: string, recipe: Recipe, options: Check
       const selected = plan(target, arch, health, "test", { recipe, runtime: "darling", vm });
       return { target, recipe, plan: selected };
     });
+    preflight(jobs, health);
     return runTests(jobs, health, options.artifacts, verification);
   } finally {
     rmSync(scratch, { recursive: true, force: true });

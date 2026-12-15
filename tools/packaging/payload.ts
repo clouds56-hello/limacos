@@ -9,7 +9,7 @@ import type { Health } from "../core/platform";
 import { temporary } from "../core/process";
 import { checkBundle, root, verifyElf } from "../core/runtime";
 import { verifyButterfly } from "../profiles/butterfly";
-import type { Plan, Target } from "../profiles/plan";
+import { appRoot, type Plan, type Target } from "../profiles/plan";
 import { installation, runtimePins, verifyDarling, type ManagedDarling } from "../setup/darling";
 import { fileHash, verifyHash } from "../setup/download";
 import { addFenceWait, nativeGraphics } from "../setup/graphics";
@@ -107,14 +107,6 @@ function adapter(directory: string, runtime: ManagedDarling, plan: Plan, file: s
     graphics(directory, runtime, true);
     return withFlutter(runtime, prefix, save, profile === "flutter" ? file : undefined);
   });
-}
-
-export function appRoot(target: Target) {
-  const info = target.inventory;
-  if (!target.file || !info || !("bundleId" in info)) return;
-  const suffix = "/" + info.main.name;
-  if (!target.file.endsWith(suffix)) throw new Error("Unexpected bundle layout");
-  return target.file.slice(0, -suffix.length);
 }
 
 function direct(directory: string, target: Target, plan: Plan, transient: boolean): Route {

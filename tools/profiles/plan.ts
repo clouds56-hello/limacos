@@ -14,6 +14,7 @@ import { isDeepHud } from "./deephud";
 import { isButterfly } from "./butterfly";
 import { isRipgrep, ripgrepPath } from "./ripgrep";
 import type { Recipe } from "./recipe";
+import type { DependencyCheck } from "./dependencies";
 
 export type Suite = "hello" | "aapt2" | "counter";
 
@@ -28,6 +29,14 @@ export type Target = {
   sha256?: string;
   inventory?: Inventory;
 };
+
+export function appRoot(target: Target) {
+  const info = target.inventory;
+  if (!target.file || !info || !("bundleId" in info)) return;
+  const suffix = "/" + info.main.name;
+  if (!target.file.endsWith(suffix)) throw new Error("Unexpected bundle layout");
+  return target.file.slice(0, -suffix.length);
+}
 
 export async function resolveTarget(name: string): Promise<Target> {
   if (name === "metal") return { name, metal: true, archs: [...architectures] };
@@ -52,6 +61,17 @@ export async function resolveTarget(name: string): Promise<Target> {
 export type Runtime = "probe" | "darling";
 export type Mode = "plan" | "stage" | "run" | "test";
 
+export function recipeMismatches(target: Target, recipe: Recipe | undefined) {
+  const info = target.inventory;
+  const bundleId = info && "bundleId" in info ? info.bundleId : undefined;
+  const version = info && "version" in info ? info.version : undefined;
+  const missing: string[] = [];
+  if (recipe?.bundleId && recipe.bundleId !== bundleId) missing.push("Expected bundle " + recipe.bundleId);
+  if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
+  if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
+  return missing;
+}
+
 export function plan(
   target: Target, arch: Arch, health: Health, mode: Mode,
   options: { runtime?: Runtime; recipe?: Recipe; prefix?: string; vm?: boolean } = {},
@@ -65,7 +85,6 @@ export function plan(
   const info = target.inventory;
   const selected = info?.main.slices.find(s => s.arch === arch);
   const bundleId = info && "bundleId" in info ? info.bundleId : undefined;
-  const version = info && "version" in info ? info.version : undefined;
   const profile = recipe?.compatibility;
   const window = recipe?.window;
   const uikit = profile === "uikit";
@@ -185,9 +204,7 @@ export function plan(
     }
   }
 
-  if (recipe?.bundleId && recipe.bundleId !== bundleId) missing.push("Expected bundle " + recipe.bundleId);
-  if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
-  if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
+  missing.push(...recipeMismatches(target, recipe));
   if (mode === "test" && recipe && !recipe.checks && !matchesProfile && !window) missing.push("Manual recipe. Use run and follow the checklist");
   if (mode === "test" && !recipe && !ripgrep && !target.metal && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
@@ -250,5 +267,5 @@ export function plan(
   };
 }
 
-export type Plan = ReturnType<typeof plan>;
+export type Plan = ReturnType<typeof plan> & { dependencies?: DependencyCheck };
 export type Job = { plan: Plan; target: Target; recipe?: Recipe };

@@ -8,9 +8,9 @@ import { launcher } from "../build/linux";
 import type { Arch, Health } from "../core/platform";
 import { temporary } from "../core/process";
 import { verifyElf } from "../core/runtime";
-import type { Job, Plan } from "../profiles/plan";
+import { appRoot, type Job, type Plan } from "../profiles/plan";
 import { fileHash, runnerHome } from "../setup/download";
-import { appRoot, payload, type Route } from "./payload";
+import { payload, type Route } from "./payload";
 
 type Build = { launch: Route; files: Record<string, string> };
 type RunFiles = { input?: string; collect?: string[]; artifacts?: string };

@@ -1,4 +1,5 @@
 import type { Health } from "../core/platform";
+import { dependencyLine, dependencyProblem, type Dependencies } from "../profiles/dependencies";
 import type { Plan } from "../profiles/plan";
 import type { runTests, Verification } from "../testing/test";
 
@@ -21,11 +22,13 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts build <Flutter project> --flutter --bundle-id <id> [--output name.app] [--arch both]
   bun mac.ts build <Cargo project> --platform ios|ios-simulator --bundle-id <id> [--resources dir] [--output name.app]
   bun mac.ts verify-signature <file|bundle.app> [--json]
-  bun mac.ts inspect <file|bundle.app>
+  bun mac.ts inspect <file|bundle.app> [--deps] [--arch both]
+  bun mac.ts deps <file|bundle.app|butterfly|deephud|ripgrep|aapt2> [--arch both] [--recipe file] [--json]
   bun mac.ts plan <target> [options]
   bun mac.ts stage <target> --output <new-directory> [options]
   ./mac [run] [--arch native|arm64|x86_64] [--vm] [-- guest arguments...]  (in a staged directory)
   ./mac --verify
+  ./mac deps <Mach-O file> [--root directory] [--arch arm64|x86_64] [--system directory]
   bun mac.ts run <target> [options] [-- guest arguments...]
   bun mac.ts test [target] [options] [--artifacts directory]
 
@@ -34,7 +37,10 @@ Targets
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
-  --arch      arm64 | x86_64 | native | auto | both (plan, stage, test, setup, check, build or prepare)
+  --arch      arm64 | x86_64 | native | auto | both
+  --deps      include resolved dependency graphs in inspect output
+  --system    guest filesystem to check with deps (defaults to managed Darling when available)
+  --framework-path  inspect an existing override directory with deps
   --platform  macos (default) | ios (ARM64 UIKit subset) | ios-simulator (build only)
   --from      install pinned archives offline from a local directory
   --vm        include ARM64 guest assets at setup or use the VM for ARM64 runs and tests
@@ -60,6 +66,7 @@ Examples
   bun mac.ts check examples/ios-app --recipe recipes/trail-kit.json
   bun mac.ts run "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json
   bun mac.ts test --arch both --artifacts ./results
+  bun mac.ts deps butterfly --arch both
   bun mac.ts plan ./DeepHUD.app --recipe recipes/deephud.json`;
 
 export function showHealth(h: Health) {
@@ -80,12 +87,42 @@ export function showHealth(h: Health) {
   }
 }
 
+export function showDependencies(report: Dependencies) {
+  console.log(report.arch + "  " + report.entry);
+  console.log("  " + dependencyLine(report.summary));
+  if (report.entryStatus !== "resolved") console.log("  Entry " + report.entryStatus);
+  if (report.profileWarning) console.log("  Skipped planned overrides. " + report.profileWarning);
+  if (!report.systemChecked) console.log("  Guest libraries unchecked. Supply --system or install managed Darling");
+  for (const image of report.images) {
+    console.log("  " + image.path);
+    let system = 0;
+    for (const dep of image.dependencies) {
+      if (dep.target?.startsWith("system/") && dep.name.startsWith("system/")) {
+        system++;
+        continue;
+      }
+      const kind = dep.kind === "load" ? (dep.required ? "" : "optional ") : dep.kind + " ";
+      const detail = dep.target ? dep.status + " " + dep.name + " -> " + dep.target : dependencyProblem(image.path, dep);
+      console.log("    " + kind + detail);
+    }
+    if (system) console.log("    " + system + " system imports resolved");
+  }
+  for (const file of report.embeddedOnly) {
+    console.log("  Embedded only  " + file.path + (file.hasSlice ? "" : " (no " + report.arch + " slice)"));
+  }
+}
+
 export function showPlan(p: Plan) {
   console.log((p.missing.length ? "BLOCKED" : "PLAN") + "  " + p.name + "  " + p.arch + " on " + p.host);
   console.log("  Runtime " + p.runtime + (p.translator ? " via " + p.translator : ""));
   if (p.file) console.log("  File " + p.file);
   if (p.sha256) console.log("  SHA-256 " + p.sha256);
   if (p.prefix) console.log("  DPREFIX " + p.prefix);
+  if (p.dependencies) {
+    console.log("  " + dependencyLine(p.dependencies));
+    for (const path of p.dependencies.plannedOverrides) console.log("  Planned wrapper  " + path);
+    for (const warning of p.dependencies.warnings) console.log("  " + warning);
+  }
   for (const line of [...p.notes, ...p.missing]) console.log("  " + line);
   for (const step of p.manual ?? []) console.log("  [ ] " + step);
 }

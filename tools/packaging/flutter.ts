@@ -13,6 +13,13 @@ const frameworks = [
   ["Network", "network.c", "8c9a1422132543a015072ae619a1dd18b3bd019b33544b0ae297d2a4c5844084"],
 ];
 
+// Model all three links a wrapper exposes to DYLD_FRAMEWORK_PATH.
+export const flutterFrameworks = frameworks.flatMap(([name]) => [
+  name + ".framework/Versions/A/" + name,
+  name + ".framework/Versions/Current/" + name,
+  name + ".framework/" + name,
+]);
+
 // Give a private, thin copy of a pinned Darling framework its own identity.
 // The wrapper re-exports that copy and adds just the missing symbols. A flat
 // namespace would also bind AppKit to the FreeType bundled with PDFium.

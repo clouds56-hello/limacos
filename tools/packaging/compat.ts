@@ -53,12 +53,14 @@ export function compileGuest(runtime: ManagedDarling, stage: string, source: str
 
 // The iOS executable stays intact. Only this invocation gets a local UIKit
 // framework. Darling's own AppKit supplies the window and the UIFont class.
+export const uiKitFramework = "UIKit.framework/UIKit";
+
 export function withUIKit<T>(runtime: ManagedDarling, prefix: string, fn: (settings: string[]) => T): T {
   if (runtime.arch !== "arm64") throw new Error("UIKit requires ARM64 Darling");
   const stage = mkdtempSync(join(libraryDirectory(prefix), ".uikit-"));
   try {
     mkdirSync(join(stage, "UIKit.framework"));
-    compileGuest(runtime, stage, "uikit/UIKit.m", "UIKit.framework/UIKit", [
+    compileGuest(runtime, stage, "uikit/UIKit.m", uiKitFramework, [
       "-dylib", "-install_name", "/System/Library/Frameworks/UIKit.framework/UIKit",
       "-compatibility_version", "1.0", "-current_version", "1.0",
       "-reexport_framework", "AppKit", "-framework", "Foundation",

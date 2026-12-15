@@ -7,6 +7,7 @@ export function parse(argv: string[]) {
     args: separator < 0 ? argv : argv.slice(0, separator), allowPositionals: true,
     options: {
       help: { type: "boolean", short: "h" }, json: { type: "boolean" },
+      deps: { type: "boolean" }, system: { type: "string" }, "framework-path": { type: "string" },
       arch: { type: "string" }, runtime: { type: "string" }, recipe: { type: "string" },
       prefix: { type: "string" }, artifacts: { type: "string" },
       input: { type: "string" }, collect: { type: "string", multiple: true },

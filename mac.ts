@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { realpathSync } from "node:fs";
 import { parse } from "./tools/cli/arguments";
 import { build } from "./tools/cli/build";
 import { help, print, showHealth, showReport } from "./tools/cli/output";
@@ -28,6 +29,11 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error("Expected stage <target> --output <new-directory> [--arch both] [--vm] [--recipe file]. Set --prefix at launch");
   }
   if (values.output !== undefined && mode !== "build" && mode !== "stage") throw new Error("--output is for build or stage");
+  if (values.deps && mode !== "inspect") throw new Error("--deps is for inspect");
+  const analyze = mode === "deps" || (mode === "inspect" && values.deps);
+  if (!analyze && (values.system !== undefined || values["framework-path"] !== undefined)) {
+    throw new Error("--system and --framework-path are for deps or inspect --deps");
+  }
   const buildFlags = [values.bin, values["bundle-id"], values.resources, values.tauri, values.flutter, values.platform];
   if (mode !== "build" && buildFlags.some(v => v !== undefined)) {
     throw new Error("--bin, --bundle-id, --tauri, --flutter, --platform and --resources are for build");
@@ -44,6 +50,13 @@ export async function main(argv: string[]): Promise<number> {
   if (mode === "build" || mode === "verify-signature") return build(mode, input, values);
   if (mode === "setup") return setup(input, values);
   if (values.from !== undefined) throw new Error("--from is for setup");
+  if (analyze) {
+    if (!input || values.prefix !== undefined || values.runtime !== undefined || values["cli-only"] ||
+      values.system === "" || values["framework-path"] === "") {
+      throw new Error("Expected a dependency target, optional architecture, recipe and search directories");
+    }
+    return targets("deps", values.deps ? realpathSync(input) : input, values, []);
+  }
   if (values.vm && !["run", "test", "plan", "stage"].includes(mode)) throw new Error("--vm is for setup, plan, stage, run or test");
   if (mode === "prepare") {
     if (!input || values.recipe || values.prefix || values.runtime) {
