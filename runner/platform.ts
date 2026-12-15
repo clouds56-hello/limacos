@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { checkBundle, packaged, root } from "./runtime";
+import { discoverDarling } from "./darling";
 
 export const architectures = ["arm64", "x86_64"] as const;
 export type Arch = typeof architectures[number];
@@ -80,15 +81,18 @@ export function guiRequirements() {
 
 export function doctor() {
   const archs = architectures.map(probePlatform);
+  const { launcher, managed, error: darlingError } = discoverDarling(hostArch());
   return {
     host: hostArch(),
+    managed, darlingError,
     platforms: archs,
     tools: {
       rust: packaged ? "prepared runtime" : output("rustc", "--version"), bun: Bun.version,
-      darling: Bun.which(process.env.DARLING_BIN ?? "darling"),
+      darling: launcher,
       qemu: archs.filter(p => p.translator).map(p => output(p.translator!, "--version").split("\n")[0]),
     },
     missing: {
+      darling: managed && !Bun.which("flock") ? ["flock (util-linux)"] : [],
       aapt2: [...(existsSync(jar) ? [] : ["Apktool JAR at " + jar]), ...(!Bun.which("unzip") ? ["unzip"] : [])],
       counter: packaged ? [] : guiRequirements(),
       inspect: ["llvm-otool", "llvm-lipo", "plistutil"].filter(name => !Bun.which(name)),
@@ -98,4 +102,5 @@ export function doctor() {
 }
 
 export type Platform = ReturnType<typeof probePlatform>;
-export type Health = ReturnType<typeof doctor>;
+type Doctor = ReturnType<typeof doctor>;
+export type Health = Omit<Doctor, "managed" | "darlingError"> & Partial<Pick<Doctor, "managed" | "darlingError">>;

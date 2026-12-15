@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { probeDir as root, hostArch, type Arch } from "../../runner/platform";
 import { packagedAapt, sha256 } from "../../runner/probe";
 import { capture, temporary, type Evidence } from "../../runner/process";
+import type { Launch } from "../../runner/recipe";
 
 export type Suite = "hello" | "aapt2" | "counter";
 
@@ -106,6 +107,23 @@ function checkAapt(ctx: Context, live: boolean, file?: string) {
   assert.ok(report.trace.startsWith(arch + ", " + expected[0] + " text bytes intact, 218 import slots, 20 initializers\nLC_MAIN at " + expected[1] + "\n"), report.trace);
   report.checks.push(arch + " entry, import slots, initializers and intact text segment");
 
+  compareAapt(ctx, live, (args, cwd) => run([...probe, ...args], cwd, darwin));
+}
+
+export function verifyDarlingAapt(launch: Launch, arch: Arch, report: Evidence, artifacts: string | undefined,
+  live: boolean, inputSha256: string) {
+  report.inputSha256 = inputSha256;
+  temporary(scratch => {
+    const ctx = context(arch, [], scratch, report, artifacts);
+    compareAapt(ctx, live, (args, cwd) =>
+      capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000));
+  });
+}
+
+// Keep the resource workload identical across backends. Only the probe
+// exposes loader traces and enforces the embedded input allowlist.
+function compareAapt(ctx: Context, live: boolean, execute: (args: string[], cwd: string) => ReturnType<typeof capture>) {
+  const { scratch, run, result: report } = ctx;
   // The Linux build in the JAR is x86_64 only. A native ARM64 machine
   // should never need Intel emulation just to check its own binaries.
   const baseline: {
@@ -128,7 +146,7 @@ function checkAapt(ctx: Context, live: boolean, file?: string) {
   }
   assert.equal(baseline.steps.length, 6);
   for (const {args, status, stderrSha256} of baseline.steps) {
-    const guest = run([...probe, ...args], guestDir, darwin);
+    const guest = execute(args, guestDir);
     assert.equal(guest.status, status, guest.stderr.toString());
     assert.equal(guest.stdout.length, 0);
     assert.equal(sha256(guest.stderr), stderrSha256, guest.stderr.toString());

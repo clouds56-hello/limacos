@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { inspect } from "./experiments/macho/inspect";
 import { architectures, chooseArch, doctor, type Health } from "./runner/platform";
 import { prepare } from "./runner/prepare";
+import { setupDarling } from "./runner/darling";
 import { buildProbe } from "./runner/probe";
 import { execute } from "./runner/launch";
 import { plan, resolveTarget, type Plan } from "./runner/plan";
@@ -14,6 +15,7 @@ import { runTests, type Job } from "./runner/test";
 const help = `Run Mac applications and compatibility checks on Linux
 
   bun mac.ts doctor [--json]
+  bun mac.ts setup darling [--arch native|both] [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
@@ -25,11 +27,12 @@ Targets
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
-  --arch      arm64 | x86_64 | native | auto | both (plan, test or prepare)
+  --arch      arm64 | x86_64 | native | auto | both (plan, test, setup or prepare)
+  --from      install pinned Darling archives offline from a local directory
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
   --prefix    Darling prefix directory (default per app and CPU)
-  --json      machine-readable output for doctor, plan, test or prepare
+  --json      machine-readable output for doctor, setup, plan, test or prepare
   --artifacts save reports and test outputs in a fresh subdirectory
 
 Examples
@@ -45,8 +48,10 @@ function showHealth(h: Health) {
       + (p.prepared ? (p.prepared.window ? "  (prepared)" : "  (CLI-only)") : ""));
     if (p.missing.length) console.log("  Needs " + p.missing.join(", "));
   }
-  console.log("Darling  " + (h.tools.darling ?? "missing, required for third-party apps"));
+  console.log("Darling  " + (h.managed ? h.managed.build + "  " + h.managed.arch + "  " + h.managed.frameworks.join(" ")
+    : h.darlingError ?? h.tools.darling ?? "missing, use bun mac.ts setup darling"));
   for (const [group, deps] of Object.entries(h.missing)) {
+    if (group === "darling" && !deps.length) continue;
     console.log(group.padEnd(12) + (deps.length ? "needs " + deps.join(", ") : "prerequisites found"));
   }
 }
@@ -83,6 +88,7 @@ export async function main(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h" }, json: { type: "boolean" },
       arch: { type: "string" }, runtime: { type: "string" }, recipe: { type: "string" },
       prefix: { type: "string" }, artifacts: { type: "string" },
+      from: { type: "string" },
       "cli-only": { type: "boolean" },
     },
   });
@@ -92,6 +98,19 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error("Only run accepts extra guest arguments after --");
   }
   if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
+  if (mode === "setup") {
+    if (input !== "darling" || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
+      throw new Error("Expected setup darling [--arch native|both] [--from directory]");
+    }
+    const archs = chooseArch(values.arch ?? "native", [...architectures]);
+    const result = forDisplay(setupDarling(archs, values.from));
+    if (values.json) print(result);
+    else for (const entry of result.builds) {
+      console.log((entry.reused ? "Verified" : "Installed") + " Darling " + result.build + "  " + entry.arch);
+    }
+    return 0;
+  }
+  if (values.from !== undefined) throw new Error("--from is for setup darling");
   if (mode === "prepare") {
     if (!input || values.recipe || values.prefix || values.runtime) {
       throw new Error("Expected prepare <new-directory> [--arch both] [--cli-only]");
@@ -124,7 +143,7 @@ export async function main(argv: string[]): Promise<number> {
   // happen to pass validation. Explicit requests are always enforced.
   const bundle = packaged ? readBundle(root) : undefined;
   const cliOnly = bundle && !Object.values(bundle.builds).some(b => b?.renderer);
-  const name = input ?? (mode === "test" ? (cliOnly ? "cli" : "all") : "");
+  const name = input ?? (mode === "test" ? (runtime === "darling" ? "aapt2" : cliOnly ? "cli" : "all") : "");
   if (!name) throw new Error("Provide an executable, a bundle or a built-in target");
   const group = mode === "test" && (name === "all" || name === "cli");
   if (group && values.recipe) throw new Error("A recipe needs one test target");
@@ -134,7 +153,7 @@ export async function main(argv: string[]): Promise<number> {
   const jobs: Job[] = [];
   for (const suite of suites) {
     const target = await resolveTarget(suite);
-    const matrix = mode === "test" && !target.file && target.suite && target.suite !== "hello" && !recipe;
+    const matrix = mode === "test" && !target.file && target.suite && target.suite !== "hello" && !recipe && runtime !== "darling";
     const built = architectures.filter(arch => bundle?.builds[arch]);
     const soleBuild = built.length === 1 ? built[0] : undefined;
     const choice = values.arch ?? (soleBuild && target.suite && !target.file && runtime !== "darling"

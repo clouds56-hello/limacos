@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { verify } from "../experiments/macho/checks";
+import { verify, verifyDarlingAapt } from "../experiments/macho/checks";
 import { withLaunch } from "./launch";
 import { buildProbe } from "./probe";
 import { evidence, type Evidence } from "./process";
@@ -48,7 +48,11 @@ export function runTests(jobs: Job[], health: Health, destination?: string) {
         withLaunch(plan, runner, launch => checkRecipe(recipe, launch, item, dir));
       } else {
         const live = health.host === "x86_64" && !health.missing.aapt2.length;
-        verify(target.suite!, arch, runner, item, dir, target.file, live);
+        if (runtime === "darling" && target.suite === "aapt2") {
+          withLaunch(plan, runner, launch => verifyDarlingAapt(launch, arch, item, dir, live, target.sha256!));
+        } else {
+          verify(target.suite!, arch, runner, item, dir, target.file, live);
+        }
         // Compare only the deterministic built-in workflows. User recipes
         // can legitimately print a CPU name or other architecture-specific data.
         const prior = results.find(r => r.name === plan.name && r.status === "passed" && r.arch !== arch);

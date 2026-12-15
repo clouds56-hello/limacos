@@ -66,6 +66,23 @@ bun ./runtime/mac.ts test --artifacts ./results
 
 The prepared directory needs no Cargo, Rust compiler or C++ compiler. Bun, compatible Linux libraries, Qt for the counter, and the selected translation tools must be available on the destination. Supply the app separately. The directory contains no third-party Mac app, Darling, QEMU, sysroot or SDK. For a smaller command-line setup use `prepare ./runtime-arm --arch arm64 --cli-only` and `bun ./runtime-arm/mac.ts test aapt2 --arch arm64`.
 
+## Install the pinned Darling runtime
+
+Use [Darling](https://github.com/darlinghq/darling) when you need its loader, services and frameworks. The installer uses the [14 December nightly](https://downloads.darlinghq.org/#/nightly/) `20261214-f201526a82`. This step needs GNU tar, xz and curl. Use an ordinary Linux account with `flock` from util-linux and working Unix credential sockets.
+
+```sh
+bun mac.ts setup darling
+bun mac.ts doctor
+bun mac.ts test aapt2 --runtime darling --arch native --artifacts ./results
+bun mac.ts test aapt2 --runtime darling --recipe recipes/aapt2.json
+```
+
+The first test runs six cases including invalid resources, then checks the six compiled files and ZIP against the same reference as the Rust probe. Both commands passed on Intel Linux. The `run` and `test` commands never install a runtime. `setup` verifies [pinned archive digests](runner/darling.ts), strips privileged file modes, and stages each Linux build before publishing it. Later launches recheck the launcher, server, loader and dyld. These checks cover selected files. Keep the entire runtime directory trusted.
+
+Default storage is `.mac-runner` beside `mac.ts`. Set `MAC_RUNNER_HOME` to share an installation between checkouts. Budget roughly 300 MB of downloads and 1.6 GB each for the unpacked runtime and each initialized prefix. Save the files in `downloads` for offline installs, since upstream may rotate nightly builds. Use `setup darling --arch both --from ./archives` with the pinned `darling-20261214-f201526a82-{macho,host-x86_64,host-arm64}.tar.xz` files. The default setup only needs the shared archive and the native Linux archive.
+
+Managed launches use Darling's non-root mode, a dedicated home and an exclusive lock on the prefix. The runner stops that prefix's server after the command. It keeps the files for the next run. Use a new `--prefix` for a clean experiment and keep other Darling processes off it.
+
 ## Bring an application
 
 `inspect` reads a file or unpacked macOS bundle without executing it. `plan` checks the selected slice, runtime prerequisites, recipe identity and embedded architecture mismatches. Neither command creates a Darling prefix. A successful plan means prerequisites were found. Compatibility still requires execution.
@@ -76,8 +93,6 @@ bun mac.ts plan ./DeepHUD.app --arch arm64 --recipe recipes/deephud.json
 bun mac.ts run ./DeepHUD.app --arch arm64 --recipe recipes/deephud.json
 ```
 
-The last command is for an ARM64 Linux host with a matching app and Darling installation. Use `--arch x86_64` on an Intel host with the Intel release. The adapter invokes [`darling exec`](https://github.com/darlinghq/darling/blob/master/src/startup/darling.c) on the main executable. This is a foreground launch, without Launch Services. Select a specific launcher with `DARLING_BIN`. [`DPREFIX`](https://docs.darlinghq.org/darling-prefix.html) defaults to a per-recipe or per-binary directory under `$XDG_STATE_HOME/mac-runner/prefixes`, with a separate directory per CPU. Use `--prefix ./app-state` for an explicit location.
+The last command is for an ARM64 Linux host with a matching app and Darling installation. Use `--arch x86_64` on an Intel host with the Intel release. The adapter invokes [`darling exec`](https://github.com/darlinghq/darling/blob/master/src/startup/darling.c) on the main executable. This is a foreground launch, without Launch Services. [`DPREFIX`](https://docs.darlinghq.org/darling-prefix.html) is separate per recipe or executable, build and CPU. Use `--prefix ./app-state` for an explicit location. Lookup order is an explicit `DARLING_BIN`, the managed installation, then `darling` on PATH. External launchers inherit the calling environment and manage their own server, with prefixes under `$XDG_STATE_HOME/mac-runner/prefixes` by default.
 
 [The AAPT2 recipe](recipes/aapt2.json) demonstrates automated checks. Each has an argument array, expected exit status, optional `stdoutContains` or `stderrContains`, and optional `timeoutMs` (15 seconds by default). Checks share a fresh working directory. The [DeepHUD recipe](recipes/deephud.json) verifies identity and prints a manual checklist. Manual steps never count as automated passes.
-
-Darling was unavailable on this machine. The launcher contract was tested with a local argument recorder. Running the same AAPT2 recipe under real Darling, followed by an independently released Tauri bundle, is the next integration test.

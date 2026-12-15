@@ -18,7 +18,7 @@ function mockHost(host: Arch): Health {
       linkerKey: "cc", vendor: null, prepared: undefined, missing: [],
     })),
     tools: { rust: "", bun: Bun.version, darling: "darling", qemu: [] },
-    missing: { aapt2: [], counter: [], inspect: [], hello: [] },
+    missing: { aapt2: [], counter: [], inspect: [], hello: [], darling: [] },
   };
 }
 

@@ -4,6 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import { inspect } from "../experiments/macho/inspect";
 import { architectures, type Arch, type Health } from "./platform";
 import { macAaptHash, probeInputs } from "./probe";
+import { runnerHome } from "./download";
 import type { Recipe } from "./recipe";
 import type { Suite } from "../experiments/macho/checks";
 
@@ -72,7 +73,7 @@ export function plan(
   if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
   if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
   if (mode === "test" && recipe && !recipe.checks) missing.push("Manual recipe. Use run and follow the checklist");
-  if (mode === "test" && !recipe && (!target.suite || runtime !== "probe")) {
+  if (mode === "test" && !recipe && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }
   if (target.suite === "aapt2" && !target.file) missing.push(...health.missing.aapt2);
@@ -81,6 +82,7 @@ export function plan(
 
   let prefix: string | undefined;
   let translator: string | null = null;
+  const managed = runtime === "darling" ? health.managed : undefined;
   if (runtime === "probe") {
     if (options.prefix) missing.push("Prefixes apply to Darling only");
     if (!known) missing.push("Probe accepts only its pinned binaries");
@@ -93,20 +95,24 @@ export function plan(
     if (target.suite === "hello") missing.push(...health.missing.hello);
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
-    if (!health.tools.darling) missing.push("Darling launcher with exec support");
+    missing.push(...health.missing.darling);
+    if (!health.tools.darling) missing.push(health.darlingError ?? "Darling launcher with exec support. Run bun mac.ts setup darling");
     if (arch !== health.host) {
       missing.push("No verified Darling translator for " + arch + " on " + health.host);
     }
     const state = process.env.XDG_STATE_HOME || join(homedir(), ".local/state");
     const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? "app";
-    prefix = resolve(options.prefix ?? join(state, "mac-runner", "prefixes", key, arch));
+    const base = managed ? join(runnerHome(), "prefixes", managed.build) : join(state, "mac-runner", "prefixes");
+    prefix = resolve(options.prefix ?? join(base, key, arch));
+    if (managed) notes.push("Managed Darling " + managed.build + ", unprivileged mode");
     notes.push("Darling selects the slice at launch. Cross-CPU Darling launches are disabled");
     if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");
   }
 
   return {
     name: target.name, host: health.host, arch, runtime, translator, prefix,
-    runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : undefined,
+    managedBuild: managed?.build,
+    runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : managed?.sha256,
     file: target.file, sha256: target.sha256, recipe: recipe?.id,
     manual: recipe?.manual, missing, notes,
   };
