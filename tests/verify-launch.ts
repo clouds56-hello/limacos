@@ -51,6 +51,12 @@ function verify(work: string, vm: boolean) {
   const probe = stage("aapt2", "probe");
   const counter = stage("counter", "counter");
   for (const cpu of architectures) {
+    const analysis = probe.run(["deps", join(probe.moved, cpu, "program"), "--arch", cpu]);
+    const graph = JSON.parse(analysis.stdout.toString());
+    assert.equal(graph.arch, cpu);
+    assert.equal(graph.entry, "app/program");
+    assert.equal(graph.summary.requiredFailures, 0);
+    assert.ok(graph.summary.unchecked > 0 && !graph.systemChecked);
     const version = probe.run(["run", "--arch", cpu, "--", "version"]);
     assert.equal(sha256(version.stderr), reference.steps[0].stderrSha256);
     const images = join(work, cpu);

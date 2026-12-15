@@ -18,6 +18,7 @@ test("verification requires the requested CPUs, the same signed build and matchi
       results: ["arm64", "x86_64"].map(arch => ({
         arch, runtime: "darling", managedBuild: "build", translator: arch === "arm64" ? "qemu" : null,
         vm: arch === "arm64" ? "linux-arm64" : undefined, name: "Color Notes.app", recipe: "color-notes",
+        dependencies: { systemChecked: true, resolved: 4, requiredFailures: 0, unchecked: 0, plannedOverrides: [] },
         status: "passed", missing: [], checks: ["Rendered"], outputs: { [file]: hash }, sha256: hash, elapsedMs: 1,
       })),
     };
@@ -37,6 +38,11 @@ test("verification requires the requested CPUs, the same signed build and matchi
     expect(() => verify({ ...report, results: [arm] })).toThrow();
     expect(() => verify({ ...report, results: [intel, intel] })).toThrow();
     expect(() => verify({ ...report, results: [{ ...arm, translator: null }, intel] })).toThrow();
+    expect(() => verify({ ...report, results: [{ ...arm, dependencies: undefined }, intel] })).toThrow("dependency");
+    const broken = { ...arm, dependencies: { ...arm.dependencies, requiredFailures: 1 } };
+    expect(() => verify({ ...report, results: [broken, intel] })).toThrow("import");
+    const override = { ...arm, dependencies: { ...arm.dependencies, plannedOverrides: ["override/UIKit.framework/UIKit"] } };
+    expect(() => verify({ ...report, results: [override, intel] })).toThrow("framework");
     expect(() => verify({ ...report, verification: undefined })).toThrow("signature");
     expect(() => verify({ ...report, results: [{ ...arm, sha256: sha256("different") }, intel] })).toThrow("build");
     expect(() => verify({ ...report, results: [{ ...arm, outputs: { "../outside": hash } }, intel] })).toThrow("path");

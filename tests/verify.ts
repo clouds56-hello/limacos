@@ -3,7 +3,7 @@
 // runs through the public CLI. Run one VM at a time and keep every report.
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileHash } from "../tools/setup/download";
 import { diagnostic } from "../tools/core/privacy";
 import { root } from "../tools/core/runtime";
@@ -60,6 +60,19 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
     if (!probe) {
       assert.ok(job.managedBuild);
       assert.equal(job.vm, job.arch === "arm64" ? "linux-arm64" : undefined);
+      if (name !== "metal") {
+        const imports = job.dependencies;
+        assert.ok(imports?.systemChecked && imports.resolved > 0, "Missing managed dependency check");
+        assert.equal(imports.requiredFailures + imports.unchecked, 0, "Unresolved required import");
+        const desktop = name === "butterfly" || name === "flutter";
+        const planned = desktop ? ["Metal", "MetalPerformanceShaders", ...(name === "butterfly" ? ["Network"] : [])]
+          : name === "ios" ? ["UIKit"] : [];
+        assert.deepEqual(imports.plannedOverrides.map(path => basename(path)), planned, "Unexpected framework overrides");
+        if (desktop) {
+          assert.equal(imports.images, name === "butterfly" ? 4 : 2, "Unexpected linked images");
+          assert.equal(imports.embeddedOnly, name === "butterfly" ? 5 : 1, "Unexpected extra embedded images");
+        }
+      }
     }
     if (project) assert.equal(job.sha256, report.verification!.sha256, "Tested a different build");
     const files = Object.entries(job.outputs);
