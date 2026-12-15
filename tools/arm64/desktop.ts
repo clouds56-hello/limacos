@@ -13,7 +13,7 @@ export type DesktopProgram = { profile: Desktop; file: string; sha256: string };
 // The same window and tray checks run inside the disposable VM. The worker
 // starts the original app with guest-local paths and receives a fresh prefix.
 // Neither a native display socket nor the host application's path is forwarded.
-export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input: string, scratch: string) {
+export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input: string, scratch: string, live = false) {
   const uikit = app.profile === "uikit";
   const base = uikit ? dirname(app.file) : dirname(dirname(dirname(app.file)));
   const built = app.profile === "window" || app.profile === "tauri" || app.profile === "flutter" || uikit;
@@ -24,11 +24,13 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
   const dir = join(input, bundle);
   cpSync(base, dir, { recursive: true, verbatimSymlinks: true });
   verifyHash(join(dir, executable), app.sha256);
-  const worker = join(input, "worker");
-  for (const name of ["testing/desktop-worker.ts", "core/process.ts", "core/runtime.ts",
-    "testing/frame.ts", "testing/canvas.ts", "testing/timer.ts", "testing/window.ts"]) {
-    mkdirSync(dirname(join(worker, name)), { recursive: true });
-    copyFileSync(join(import.meta.dir, "..", name), join(worker, name));
+  if (!live) {
+    const worker = join(input, "worker");
+    for (const name of ["testing/desktop-worker.ts", "core/process.ts", "core/runtime.ts",
+      "testing/frame.ts", "testing/canvas.ts", "testing/timer.ts", "testing/window.ts"]) {
+      mkdirSync(dirname(join(worker, name)), { recursive: true });
+      copyFileSync(join(import.meta.dir, "..", name), join(worker, name));
+    }
   }
   if (built && verifyBundle(dir).mobile !== (uikit ? "ios" : undefined)) throw new Error("Unexpected app platform");
   if (app.profile === "window") return ["darling", "exec", join("/input", bundle, executable)];

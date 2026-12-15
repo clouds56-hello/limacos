@@ -170,6 +170,8 @@ For the translated test alone use `--arch arm64 --vm` at setup and `--vm` at tes
 
 ### Open a live ARM64 window
 
+The [Rust session supervisor](crates/guest-session) starts the app, finds its window and runs the guest display client. Interactive guests carry no JavaScript worker or Bun executable. Only automated desktop tests add those tools. From source, build the supervisor with the same ARM64 Linux Rust target or nightly fallback as the probe. A full `prepare --arch both` package includes the compiled supervisor.
+
 On an Intel Linux desktop you can interact with the translated app. Complete its normal `--vm` setup first. For this mode also install a C++17 compiler (`c++`), `pkg-config`, Qt 6 Widgets development files and X11 and Xtst development headers. These additional dependencies apply only to interactive runs.
 
 ```sh

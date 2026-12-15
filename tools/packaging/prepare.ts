@@ -3,6 +3,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { compileProbe } from "../build/probe";
+import { guestSession } from "../build/linux";
 import { checkBundle, packaged, root, verifyElf, type Bundle } from "../core/runtime";
 import type { Arch, Health } from "../core/platform";
 
@@ -58,6 +59,11 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
         build.renderer = verifyElf(view, health.host);
       }
       bundle.builds[arch] = build;
+    }
+    if (window && archs.includes("arm64") && health.host === "x86_64") {
+      const session = join(staging, "libexec/arm64/mac-runner-session");
+      copyFileSync(guestSession(), session);
+      bundle.guestSession = verifyElf(session, "arm64");
     }
     writeFileSync(join(staging, "runtime.lock.json"), JSON.stringify(bundle, null, 2) + "\n");
     for (const arch of archs) checkBundle(staging, health.host, arch);

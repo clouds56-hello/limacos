@@ -23,6 +23,7 @@
 #define HOME "/guest"
 #define APP "/input/program"
 #define WORKER "/input/worker/testing/desktop-worker.ts"
+#define SESSION "/usr/bin/mac-runner-session"
 #define VIEWER "/usr/bin/mac-runner-display"
 #define MAX_DATA 65536
 #define MAX_ARGS 128
@@ -128,8 +129,12 @@ static int output_count(void) {
     return count;
 }
 
-// Only the runner's desktop profiles provide WORKER. Xvfb and the session
-// bus live inside this disposable VM. Nothing connects to the host display.
+// Tests supply the automation worker. Interactive images contain the native
+// session supervisor. Xvfb and the session bus both live inside the VM.
+static int has_desktop(void) {
+    return access(SESSION, X_OK) == 0 || access(WORKER, R_OK) == 0;
+}
+
 static void start_display(void) {
     if (setenv("DISPLAY", ":1", 1) || setenv("LANG", "C.UTF-8", 1) ||
         setenv("XDG_CACHE_HOME", HOME, 1) || setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1) ||
@@ -153,13 +158,18 @@ static int run_case(unsigned index, const char *file, int desktop) {
     unsigned char data[MAX_DATA];
     size_t size = read_file(file, data, sizeof(data));
     char *argv[MAX_ARGS + 5] = {"darling", "exec", APP};
+    unsigned first = 3;
     if (desktop) {
         argv[0] = "dbus-run-session";
         argv[1] = "--";
-        argv[2] = "bun";
-        argv[3] = WORKER;
+        if (access(SESSION, X_OK) == 0) {
+            argv[2] = SESSION;
+        } else {
+            argv[2] = "bun";
+            argv[3] = WORKER;
+            first = 4;
+        }
     }
-    unsigned first = desktop ? 4 : 3;
     unsigned count = first;
     // Four little-endian bytes followed by the argument vector.
     unsigned timeout;
@@ -192,7 +202,7 @@ static int workload(void) {
         setenv("XDG_RUNTIME_DIR", HOME, 1) || setenv("DPREFIX", HOME "/prefix", 1) ||
         setenv("DARLING_NONROOT", "1", 1) || setenv("TZ", "UTC", 1) || setenv("LANG", "C", 1))
         fail("guest environment");
-    int desktop = access(WORKER, R_OK) == 0;
+    int desktop = has_desktop();
     if (desktop) start_display();
     if (run((char *[]){"cp", "-R", "/input/work", "work", NULL}, 0, 0) || chdir("work"))
         fail("work directory");
@@ -259,7 +269,7 @@ static int boot(void) {
     write_file("/etc/passwd", "root:x:0:0:root:/root:/bin/sh\nguest:x:1000:1000:guest:" HOME ":/bin/sh\n");
     write_file("/etc/group", "root:x:0:\nguest:x:1000:\n");
     write_file("/etc/hosts", "127.0.0.1 localhost\n");
-    if (access(WORKER, R_OK) == 0) {
+    if (has_desktop()) {
         if (!access(VIEWER, X_OK)) {
             // Only grant the guest account access to this dedicated port.
             const char *port = "/dev/vport0p1";

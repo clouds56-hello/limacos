@@ -37,6 +37,8 @@ After the corresponding setup above, use `bun mac.ts check examples/rust-app --r
 
 To verify a full installation on Intel Linux, run `bun tests/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 24 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow tens of minutes for the guests.
 
+Full ARM64 window packages include a native Linux guest session supervisor. The Bun worker in the guest is used only for automated desktop tests. Interactive runs use the compiled supervisor and the private display client.
+
 ## ARM64 iOS development test
 
 On Intel Linux, use the Rust, Clang, LLVM, inspection and ARM64 VM prerequisites above. The included Trail Kit sample uses a Rust static library, an Objective-C delegate and one signed text asset. Its output name sets the window title.

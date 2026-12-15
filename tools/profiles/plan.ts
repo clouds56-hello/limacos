@@ -112,7 +112,7 @@ export function plan(
     if (runtime !== "darling") missing.push("Desktop compatibility requires Darling");
     if (mode === "test" && options.prefix) missing.push("The desktop test always uses a fresh prefix");
     if (guest) {
-      missing.push(...desktopRequirements(profile, managed, false), ...armGraphicsRequirements(profile));
+      missing.push(...desktopRequirements(profile, managed, false), ...armGraphicsRequirements(profile, Boolean(viewer)));
       if (profile === "deephud" && !Bun.which("llvm-lipo")) missing.push("llvm-lipo");
       if (profile === "deephud" && !existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup deephud --vm");
       if (!viewer) notes.push("Headless desktop test in the ARM64 guest. Use run --vm for a live window");
@@ -145,7 +145,7 @@ export function plan(
       notes.push("Flutter development bundle with Skia on software Vulkan. MPS image scaling is unavailable");
     }
     if (guest) {
-      missing.push(...desktopRequirements(desktop, managed, false), ...armGraphicsRequirements(desktop));
+      missing.push(...desktopRequirements(desktop, managed, false), ...armGraphicsRequirements(desktop, Boolean(viewer)));
       if (!existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup desktop --vm");
     } else if (arch === health.host && (mode !== "run" || profile)) {
       missing.push(...desktopRequirements(desktop, managed, mode !== "run"));

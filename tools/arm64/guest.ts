@@ -224,7 +224,7 @@ export function runArmGuest(
     }
     let launch: string[] = [];
     if (Buffer.isBuffer(program)) writeFileSync(join(input, "program"), program, { mode: 0o755 });
-    else launch = stageDesktop(runtime, program, input, scratch);
+    else launch = stageDesktop(runtime, program, input, scratch, Boolean(viewer));
     writeFileSync(join(input, "outputs"), outputs.map(name => name + "\n").join(""));
     for (const [index, values] of cases.entries()) {
       const args = [...values, ...launch];
@@ -240,7 +240,7 @@ export function runArmGuest(
     copyFileSync(baseImage(runtime, guest.initrd, desktop === "deephud" || desktop === "tauri"),
       boot, constants.COPYFILE_FICLONE);
     chmodSync(boot, 0o600);
-    if (graphics || desktop) addArmGraphics(scratch, guest.compiler, desktop);
+    if (graphics || desktop) addArmGraphics(scratch, guest.compiler, desktop, Boolean(viewer));
     if (viewer) buildDisplayClient(scratch, guest.compiler);
     addArchive(boot, scratch, ["entry", graphics || desktop ? "usr" : libs, ...(desktop ? ["etc"] : [])]);
     addArchive(boot, scratch, ["input"], "1000:1000");
