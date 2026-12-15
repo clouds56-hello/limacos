@@ -1,6 +1,6 @@
 {
   "id": "deephud",
-  "bundleId": "com.deepworkhud.app",
+  "bundleId": "com.deepworkhud.desktop",
   "version": "1.0.0",
   "manual": [
     "Confirm that the timer and tray menu appear.",

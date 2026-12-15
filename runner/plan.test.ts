@@ -71,6 +71,12 @@ test("a CPU match alone cannot qualify an iOS simulator image for macOS", () => 
   expect(plan(target, "arm64", mockHost("arm64"), "run").missing.join()).toContain("iOS Simulator");
 });
 
+test("the DeepHUD recipe matches the plists shipped in both v1.0.0 macOS archives", () => {
+  // The base Tauri configuration uses a different identifier from the release plists.
+  const recipe = readRecipe(join(import.meta.dir, "../recipes/deephud.json"));
+  expect(recipe).toMatchObject({ bundleId: "com.deepworkhud.desktop", version: "1.0.0" });
+});
+
 test("a checklist, a mismatched bundle ID or an incorrect hash cannot pass automated checks", async () => {
   const host = mockHost("x86_64");
   const target = await resolveTarget("aapt2");

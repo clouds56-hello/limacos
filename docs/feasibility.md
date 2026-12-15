@@ -36,10 +36,17 @@ The counter tests calls in both directions across the guest ABI. Only widget des
 ## What to build next
 
 1. **Benchmark [Darling](https://github.com/darlinghq/darling).** Pin a revision, set `DARLING_BIN` and run `bun mac.ts test aapt2 --runtime darling --arch native --recipe recipes/aapt2.json` on each Linux host. Darling already tackles Mach-O loading, Mach services and Apple framework compatibility. The [3 December project report](https://blog.darlinghq.org/2026/12/03/steam-webkit-and-the-road-to-mac-os-9/) demonstrates macOS VLC and a rendering WebKit build. It also notes build-time constraints for WebKit in CI. Confirm the chosen build includes WebKit. The [June release](https://github.com/darlinghq/darling/releases/tag/v0.1.20260608) predates that report. These are upstream results.
-2. **Test an unmodified GUI bundle.** Use macOS VLC as an upstream control if needed, then [DeepHUD](https://github.com/hktjayaranga/deephud) as the first Tauri target. The project lists Intel Mac and Linux downloads with checksums. A timer exposes state changes we can measure. Keep the application files unchanged.
+2. **Test an unmodified GUI bundle.** Use macOS VLC as an upstream control if needed, then [DeepHUD](https://github.com/hktjayaranga/deephud) as the first Tauri target. The project publishes ARM64 and Intel Mac builds plus a Linux reference with checksums. A timer exposes state changes we can measure. Keep the application files unchanged.
 3. **Use each failure to choose the next fix.** Record the first missing library, symbol, selector or service. Reduce it to a small regression test. Prefer a fix in the shared runtime where practical. Evaluate [Cider](https://github.com/overby-me/cider) if its Rust kernel emulation and Wayland backend are a better fit. Its maintainers describe GUI support as early. Review GPL and per-component licenses before incorporating either codebase.
 
 ### Acceptance test for DeepHUD
+
+Both macOS archives matched the [v1.0.0 release checksums](https://github.com/hktjayaranga/deephud/releases/expanded_assets/v1.0.0). Static inspection found `com.deepworkhud.desktop` in both release plists. The [recipe](../recipes/deephud.json) uses this identifier because the [base Tauri configuration](https://github.com/hktjayaranga/deephud/blob/v1.0.0/src-tauri/tauri.conf.json) names a different bundle. Each archive contains one Mach-O executable with an `LC_MAIN` entry point and direct dependencies on AppKit and WebKit. GUI execution remains unverified.
+
+| Release archive | CPU | Mach-O minimum macOS | Main executable SHA-256 |
+| --- | --- | --- | --- |
+| `DeepHUD_aarch64.app.tar.gz` | arm64 | 11.0 | `a0ce867d34187e7804e1e495306049e98bae8d3f1e193c504c97a5b4936bd323` |
+| `DeepHUD_x64.app.tar.gz` | x86_64 | 10.13 | `e5cbaa7d9e52c5a3bde8d129119a7957b4dd2246c21053f59e6151b17d73aa59` |
 
 DeepHUD v1.0.0 has several launch dependencies. Its [configuration](https://github.com/hktjayaranga/deephud/blob/v1.0.0/src-tauri/tauri.conf.json) requests a transparent, always-on-top, borderless window and preloads SQLite. Its [Rust setup](https://raw.githubusercontent.com/hktjayaranga/deephud/v1.0.0/src-tauri/src/lib.rs) propagates errors from tray creation and then starts a scheduler. A tray failure can therefore stop startup before we see the timer. The tray's Start / Pause item also gives us a way to test a Rust event reaching the web UI.
 
