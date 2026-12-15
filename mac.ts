@@ -12,6 +12,7 @@ import { butterflyPath, isButterfly, setupButterfly } from "./runner/butterfly";
 import { setupArmGuest } from "./runner/arm-guest";
 import { buildRust } from "./runner/build";
 import { buildFlutter } from "./runner/flutter-build";
+import { buildIOS } from "./runner/ios-build";
 import { setupFlutter } from "./runner/flutter-sdk";
 import { verifyBundle } from "./runner/app";
 import { verifyFile } from "./runner/signature";
@@ -26,7 +27,7 @@ import { diagnostic, forDisplay } from "./runner/privacy";
 import { packaged, readBundle, root } from "./runner/runtime";
 import { runTests, type Job } from "./runner/test";
 
-const help = `Run Mac applications and compatibility checks on Linux
+const help = `Build and test macOS and selected iOS applications on Linux
 
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
@@ -42,6 +43,7 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts build <Cargo project> --bundle-id <id> [--resources dir] [--output name.app] [--arch both]
   bun mac.ts build <Tauri project> --tauri [--output name.app] [--arch both]
   bun mac.ts build <Flutter project> --flutter --bundle-id <id> [--output name.app] [--arch both]
+  bun mac.ts build <Cargo project> --platform ios|ios-simulator --bundle-id <id> [--resources dir] [--output name.app]
   bun mac.ts verify-signature <file|bundle.app> [--json]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
@@ -49,19 +51,20 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts test [target] [options] [--artifacts directory]
 
 Targets
-  aapt2, counter, metal, ripgrep, deephud, butterfly, a local Mach-O executable or a macOS .app directory
+  aapt2, counter, metal, ripgrep, deephud, butterfly, a local Mach-O executable or a .app directory
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
-  --arch      arm64 | x86_64 | native | auto | both (plan, test, setup or prepare)
+  --arch      arm64 | x86_64 | native | auto | both (plan, test, setup, build or prepare)
+  --platform  macos (default) | ios (ARM64 UIKit subset) | ios-simulator (build only)
   --from      install pinned archives offline from a local directory
   --vm        include ARM64 guest assets at setup or use the VM for ARM64 checks
   --bin       select a Rust binary target for build
   --output    destination file or new app directory for build
-  --bundle-id build and ad hoc sign a macOS application with this identifier
+  --bundle-id build and ad hoc sign an application with this identifier
   --tauri     build a windowed Tauri app with its local frontend and tauri.conf.json
   --flutter   build a release Flutter widget app from pubspec.yaml and lib/main.dart
-  --resources copy plain files into the signed application's Resources directory
+  --resources copy plain files into Resources on macOS or Assets on iOS
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
   --prefix    Darling prefix directory (default per app and CPU)
@@ -124,7 +127,7 @@ export async function main(argv: string[]): Promise<number> {
       arch: { type: "string" }, runtime: { type: "string" }, recipe: { type: "string" },
       prefix: { type: "string" }, artifacts: { type: "string" },
       from: { type: "string" }, vm: { type: "boolean" },
-      bin: { type: "string" }, output: { type: "string" },
+      bin: { type: "string" }, output: { type: "string" }, platform: { type: "string" },
       "bundle-id": { type: "string" }, resources: { type: "string" }, tauri: { type: "boolean" },
       "cli-only": { type: "boolean" }, flutter: { type: "boolean" },
     },
@@ -135,9 +138,9 @@ export async function main(argv: string[]): Promise<number> {
     throw new Error("Only run accepts extra guest arguments after --");
   }
   if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
-  const buildFlags = [values.bin, values.output, values["bundle-id"], values.resources, values.tauri, values.flutter];
+  const buildFlags = [values.bin, values.output, values["bundle-id"], values.resources, values.tauri, values.flutter, values.platform];
   if (mode !== "build" && buildFlags.some(v => v !== undefined)) {
-    throw new Error("--output, --bin, --bundle-id, --tauri, --flutter and --resources are for build");
+    throw new Error("--output, --bin, --bundle-id, --tauri, --flutter, --platform and --resources are for build");
   }
   if (mode === "build" || mode === "verify-signature") {
     if (!input || values.from !== undefined || values.vm || values.prefix || values.recipe || values.runtime ||
@@ -145,15 +148,24 @@ export async function main(argv: string[]): Promise<number> {
       throw new Error("Expected " + mode + (mode === "build" ? " <project> [--arch both]" : " <file>"));
     }
     const identifier = values["bundle-id"];
+    const platform = values.platform ?? "macos";
+    if (platform !== "macos" && platform !== "ios" && platform !== "ios-simulator") {
+      throw new Error("Expected --platform macos, ios or ios-simulator");
+    }
+    if (platform !== "macos" && (!identifier || values.tauri || values.flutter || values.bin !== undefined)) {
+      throw new Error("iOS needs --bundle-id and a Rust staticlib with src/main.m. Omit --bin, --tauri and --flutter");
+    }
     if (values.flutter && (!identifier || values.tauri || values.bin !== undefined || values.resources !== undefined)) {
       throw new Error("Use --flutter with --bundle-id and specify assets in pubspec.yaml. Rust options are unavailable");
     }
     if (values.resources !== undefined && ((!identifier && !values.tauri) || !values.resources)) {
       throw new Error("--resources needs a directory and --bundle-id or --tauri");
     }
-    const archs = chooseArch(values.arch ?? "both", [...architectures]);
+    const archs = chooseArch(values.arch ?? (platform === "ios" ? "arm64" : "both"),
+      platform === "ios" ? ["arm64"] : [...architectures]);
     const report = forDisplay(mode === "verify-signature"
       ? (lstatSync(input).isDirectory() ? verifyBundle(input) : verifyFile(input))
+      : platform !== "macos" ? buildIOS(input, archs, platform, identifier!, values.output, values.resources)
       : values.flutter ? await buildFlutter(input, archs, identifier!, values.output)
       : buildRust(input, archs, values.bin, values.output, identifier !== undefined || values.tauri
         ? { identifier, resources: values.resources, tauri: values.tauri } : undefined));
@@ -161,6 +173,8 @@ export async function main(argv: string[]): Promise<number> {
     else {
       if ("output" in report) console.log("Built " + report.output);
       if (report.signature === "ad hoc (rcodesign)") {
+        if (report.mobile === "ios") console.log("ARM64 iOS device target for compatibility tests. No provisioning profile");
+        if (report.mobile === "ios-simulator") console.log("iOS Simulator target. Build and verification only");
         console.log("Verified bundle " + report.identifier + " and " + report.resourceCount + " resources");
         for (const lib of report.frameworks ?? []) {
           console.log("Verified " + lib.name + ".framework  " + lib.slices.map(s => s.arch).join(", ") +
@@ -309,6 +323,7 @@ export async function main(argv: string[]): Promise<number> {
   if (selected.missing.length) throw new Error(selected.missing.join("\n"));
   if (selected.compatibility === "deephud") console.error("DeepHUD compatibility enabled. Audio playback is unavailable.");
   if (selected.compatibility === "tauri") console.error("Tauri compatibility enabled. Exclusive fullscreen is unsupported.");
+  if (selected.compatibility === "uikit") console.error("Experimental UIKit subset using AppKit under Darling.");
   if (selected.compatibility === "butterfly") console.error("Butterfly uses Skia on software Vulkan. MPS image scaling is unavailable.");
   if (selected.compatibility === "flutter") console.error("Flutter uses Skia on software Vulkan. MPS image scaling is unavailable.");
   for (const step of selected.manual ?? []) console.error("[ ] " + diagnostic(step));

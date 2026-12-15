@@ -152,15 +152,31 @@ The signer seals both versioned frameworks and the parent bundle. Verification c
 
 [Orbit Atlas](../experiments/flutter-app) reads the binary asset manifest and a JSON file before drawing the first world. The [test](../recipes/orbit-atlas.json) checks six states with ten RGB samples each on [ARM64](../experiments/flutter-app/evidence/arm64) and [Intel](../experiments/flutter-app/evidence/x86_64). It checks Next, Previous, wrapping to the last item, and Quit. Rebuilding from a fresh offline installation produced identical files. The sample exercises a release widget app with local data. It has no plugin registration, custom fonts, asset variants or project-specific native code.
 
+### iOS device and simulator targets
+
+We built [Trail Kit](../experiments/ios-app) for three Rust targets on Linux. The [Rust iOS guide](https://doc.rust-lang.org/rustc/platform-support/apple-ios.html) describes the normal SDK-based toolchain. This narrower experiment uses a `no_std` static library and builds `core` from Rust sources. Clang compiles a manually declared Objective-C interface. The [builder](../runner/ios-build.ts) creates temporary [LLVM text stubs](https://llvm.org/doxygen/TextStub_8cpp_source.html) for a short list of symbols. LLD records the iOS system library and framework names. The stubs contain no implementations and stay out of the app.
+
+| Target | Mach-O platform | Local result |
+| --- | --- | --- |
+| `aarch64-apple-ios` | iOS (2) | Signed, verified and executed in the translated ARM64 Linux guest |
+| `aarch64-apple-ios-sim` | iOS Simulator (7) | Linked and verified as one slice of the simulator app |
+| `x86_64-apple-ios` | iOS Simulator (7) | Linked and verified as the other simulator slice |
+
+The flat bundles contain a main executable, `Info.plist`, `Assets` and `_CodeSignature/CodeResources`. The [verifier](../runner/signature.ts) checks the CPU, entry command, iOS 14 deployment target and platform of every signed slice against the [bundle metadata](../runner/app.ts). Tests rejected cross-labelled device and simulator binaries, extra files and changes to the executable, metadata, resource seal or route file. Rebuilding each target under the same app name produced byte-identical files.
+
+The [UIKit adapter](../experiments/darling/UIKit.m) supplies a small [UIApplicationMain](https://developer.apple.com/documentation/uikit/uiapplicationmain%28_%3A_%3A_%3A_%3A%29-1yub7) entry point and calls the app's own [delegate](https://developer.apple.com/documentation/uikit/uiapplicationdelegate). Darling provides Foundation, an AppKit event loop, drawing and mouse input. The guest loads the temporary framework for this launch only. The signed executable stays unchanged. The app loads its route through NSBundle, creates one view hierarchy and registers target-action callbacks. The [recipe](../recipes/trail-kit.json) observed seven [window states](../experiments/ios-app/evidence/arm64) with 98 pixel checks. The fixture closes through an explicit development-only exit action.
+
+This demonstrates the subset above on Linux. The adapter lacks scenes, Auto Layout, gestures, platform services and a full UIKit lifecycle. A simulator probe stopped in dyld because a simulator root was missing. The runner now rejects simulator execution even on a CPU that matches the file. It requires a verified device app and an explicit UIKit window recipe for the experimental path. No iOS image was used.
+
 ## Later stages
 
 Keep execution, building, signing and distribution as distinct tests.
 
 | Stage | Feasibility and next decision |
 | --- | --- |
-| Rust cross-compilation | The universal macOS CLI built and ran. A separate static library experiment also produced archives for arm64 iOS devices and both simulator CPUs. Final iOS app linking and execution need further work. See the [Rust iOS guide](https://doc.rust-lang.org/rustc/platform-support/apple-ios.html). |
+| Rust cross-compilation | The universal macOS CLI and GUI apps built and ran. The iOS experiment supports a Rust core and a small Objective-C host. Additional APIs and Rust dependencies need individual tests. |
 | SDK and build tools | Keep the base runtime independent of proprietary SDKs and simulator images. Apple's [Xcode and Apple SDKs Agreement](https://www.apple.com/legal/sla/docs/xcode.pdf) restricts hardware and separate SDK use under its standard terms. Review the applicable terms and component licenses before distributing tools or relying on SDK extraction. [xtool](https://github.com/xtool-org/xtool) is relevant to iOS build research, but its [Linux setup](https://github.com/xtool-org/xtool/blob/main/Documentation/xtool.docc/Installation-Linux.md) has SDK dependencies. |
 | macOS release signing | [rcodesign](https://github.com/indygreg/apple-platform-rs/tree/main/apple-codesign) produced local ad hoc signatures. Developer ID identity, [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and macOS launch policy remain separate checks. No credentials or signing services were used here. |
-| iOS | A simulator image and a device executable can both be arm64 while targeting different runtimes. A physical development test needs an appropriate [App ID, certificate, registered device and provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/). [App Store Connect requirements](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a) are an additional constraint. The Linux desktop tests establish no iOS compatibility. |
+| iOS | A physical development test needs an appropriate [App ID, certificate, registered device and provisioning profile](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/). [App Store Connect requirements](https://developer.apple.com/support/upcoming-requirements/requirement-20260428a) are an additional constraint. Device acceptance and Apple simulator execution remain untested. |
 
 The next application-level questions are testing plugin behavior and identifying which iOS application services can be exercised on Linux.

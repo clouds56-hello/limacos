@@ -4,7 +4,8 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { installation, verifyDarling, type ManagedDarling } from "./darling";
-import { compileGuest, prepareTauri } from "./compat";
+import { compileGuest, prepareTauri, withUIKit } from "./compat";
+import { verifyBundle } from "./app";
 import { softwareMetal } from "./graphics";
 import { verifyButterfly } from "./butterfly";
 import { withFlutter } from "./flutter";
@@ -117,6 +118,13 @@ export function withLaunch<T>(
     }
     if (plan.file) {
       if (plan.sha256 && sha256(readFileSync(plan.file)) !== plan.sha256) throw new Error("Guest changed after inspection");
+      if (plan.compatibility === "uikit" && runtime) {
+        const file = plan.file;
+        const app = verifyBundle(dirname(file));
+        if (app.mobile !== "ios" || app.sha256 !== plan.sha256) throw new Error("iOS bundle changed after inspection");
+        return withUIKit(runtime, plan.prefix!, settings =>
+          launch(join(plan.prefix!, "usr/bin/env"), ...settings, "/Volumes/SystemRoot" + file));
+      }
       if ((plan.compatibility === "butterfly" || plan.compatibility === "flutter") && runtime) {
         const file = plan.file;
         if (plan.compatibility === "butterfly") verifyButterfly(file);

@@ -4,7 +4,7 @@ import { verifyBundle } from "./app";
 import type { Desktop } from "./arm-graphics";
 import type { ManagedDarling } from "./darling";
 import { verifyButterfly } from "./butterfly";
-import { compileGuest, prepareTauri } from "./compat";
+import { compileGuest, prepareTauri, withUIKit } from "./compat";
 import { verifyHash } from "./download";
 import { withFlutter } from "./flutter";
 
@@ -14,12 +14,13 @@ export type DesktopProgram = { profile: Desktop; file: string; sha256: string };
 // starts the original app with guest-local paths and receives a fresh prefix.
 // Neither a native display socket nor the host application's path is forwarded.
 export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input: string, scratch: string) {
-  const base = dirname(dirname(dirname(app.file)));
-  const built = app.profile === "window" || app.profile === "tauri" || app.profile === "flutter";
+  const uikit = app.profile === "uikit";
+  const base = uikit ? dirname(app.file) : dirname(dirname(dirname(app.file)));
+  const built = app.profile === "window" || app.profile === "tauri" || app.profile === "flutter" || uikit;
   const bundle = built ? basename(base) : app.profile === "deephud" ? "DeepHUD.app" : "butterfly.app";
   const executable = relative(base, app.file);
   const name = built ? verifyBundle(base).executable : app.profile;
-  if (executable !== "Contents/MacOS/" + name) throw new Error("Unexpected desktop executable");
+  if (executable !== (uikit ? name : "Contents/MacOS/" + name)) throw new Error("Unexpected desktop executable");
   const dir = join(input, bundle);
   cpSync(base, dir, { recursive: true, verbatimSymlinks: true });
   verifyHash(join(dir, executable), app.sha256);
@@ -28,7 +29,7 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
   for (const name of ["desktop-worker.ts", "process.ts", "runtime.ts", "frame.ts", "canvas.ts", "timer.ts", "window.ts"]) {
     copyFileSync(join(import.meta.dir, name), join(worker, name));
   }
-  if (built) verifyBundle(dir);
+  if (built && verifyBundle(dir).mobile !== (uikit ? "ios" : undefined)) throw new Error("Unexpected app platform");
   if (app.profile === "window") return ["darling", "exec", join("/input", bundle, executable)];
   const prefix = join(scratch, "build");
   mkdirSync(prefix);
@@ -38,6 +39,7 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
     });
     return ["darling", "exec", "/guest/prefix/usr/bin/env", ...settings, join("/Volumes/SystemRoot/input", bundle, executable)];
   };
+  if (app.profile === "uikit") return withUIKit(runtime, prefix, finish);
   if (app.profile === "flutter") return withFlutter(runtime, prefix, finish, join(dir, executable));
   if (app.profile === "butterfly") {
     verifyButterfly(join(dir, executable));

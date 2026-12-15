@@ -20,7 +20,7 @@ type Package = {
   dependencies: { name: string }[];
 };
 
-function command(cmd: string[], cwd: string, env: NodeJS.ProcessEnv) {
+export function command(cmd: string[], cwd: string, env: NodeJS.ProcessEnv) {
   const result = capture(cmd, cwd, env, undefined, 900_000);
   if (result.status !== 0) throw new Error(basename(cmd[0]) + " failed. " + result.stderr.toString().slice(-4096));
   return result.stdout.toString();
@@ -28,9 +28,10 @@ function command(cmd: string[], cwd: string, env: NodeJS.ProcessEnv) {
 
 // rust-src includes the standard library's dependency sources. If a project
 // has other offline dependencies, combine them without changing Cargo config.
-function buildStdArgs(library: string, dependencies: boolean, workspace: string, cache: string, env: NodeJS.ProcessEnv) {
+export function buildStdArgs(library: string, dependencies: boolean, workspace: string, cache: string,
+  env: NodeJS.ProcessEnv, components = "std,panic_abort") {
   let vendor = join(library, "vendor");
-  const flags = ["-Zbuild-std=std,panic_abort"];
+  const flags = ["-Zbuild-std=" + components];
   if (!existsSync(vendor)) return flags;
   if (dependencies) {
     // Resolve the lockfile offline before choosing a stable source directory.
@@ -98,20 +99,13 @@ export function tauriId(dir: string, expected?: string) {
   return config.identifier as string;
 }
 
-export function buildRust(project: string, archs: Arch[], bin?: string, output?: string, app?: AppOptions) {
+export function cargoProject(project: string, tools: string[]) {
   const input = realpathSync(project);
   const manifest = statSync(input).isDirectory() ? join(input, "Cargo.toml") : input;
   if (!existsSync(manifest) || basename(manifest) !== "Cargo.toml") throw new Error("Expected a Cargo project or Cargo.toml");
   const cwd = dirname(manifest);
-  const tools = ["cargo", "rustc", "ld64.lld", ...(archs.length > 1 ? ["llvm-lipo"] : []),
-    ...(app?.tauri ? ["clang", "llvm-ar"] : [])];
-  const missing = tools.filter(tool => !Bun.which(tool));
+  const missing = ["cargo", "rustc", "ld64.lld", ...tools].filter(tool => !Bun.which(tool));
   if (missing.length) throw new Error("Rust build needs " + missing.join(", "));
-  // The Linux executables differ, but both archives use the same universal
-  // Mach-O libraries. Cross-linking needs only one verified installation.
-  const installed = (["x86_64", "arm64"] as const).find(arch => existsSync(installation(arch)));
-  if (!installed) throw new Error("Run setup darling for the target libraries");
-  const runtime = verifyDarling(installation(installed), installed);
   const env = { ...process.env, RUSTUP_AUTO_INSTALL: "0", CARGO_NET_OFFLINE: "true" };
   const sysroot = command(["rustc", "+nightly", "--print", "sysroot"], cwd, env).trim();
   const library = join(sysroot, "lib/rustlib/src/rust/library");
@@ -120,6 +114,18 @@ export function buildRust(project: string, archs: Arch[], bin?: string, output?:
     "cargo", "+nightly", "metadata", "--format-version=1", "--offline", "--no-deps",
   ], cwd, env));
   const current = data.packages.filter(p => p.manifest_path === manifest);
+  const cache = join(runnerHome(), "cargo", sha256(data.workspace_root).slice(0, 16));
+  const paths: [string, string][] = [
+    [homedir(), "user"], [sysroot, "rust"], [process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "cargo"],
+    [data.workspace_root, "workspace"], [cwd, "project"], [cache, "build"],
+  ];
+  return { env, cwd, current, data, cache, paths, library };
+}
+
+export function buildRust(project: string, archs: Arch[], bin?: string, output?: string, app?: AppOptions) {
+  const { env, cwd, current, data, cache, paths, library } = cargoProject(project, [
+    ...(archs.length > 1 ? ["llvm-lipo"] : []), ...(app?.tauri ? ["clang", "llvm-ar"] : []),
+  ]);
   const bins = (current.length ? current : data.packages).flatMap(p => p.targets.map(t => ({ ...t, version: p.version })))
     .filter(t => t.kind.includes("bin") && (bin === undefined || bin === t.name));
   if (bins.length !== 1) throw new Error("Choose a single Cargo binary with --bin <name>");
@@ -144,7 +150,11 @@ export function buildRust(project: string, archs: Arch[], bin?: string, output?:
     // A rebuild may replace a previous runner build, never unrelated data.
     try { verifyFile(destination); } catch { throw new Error("Choose a new --output file. Existing file is not a runner build"); }
   }
-  const cache = join(runnerHome(), "cargo", sha256(data.workspace_root).slice(0, 16));
+  // The Linux executables differ, but both archives use the same universal
+  // Mach-O libraries. Cross-linking needs only one verified installation.
+  const installed = (["x86_64", "arm64"] as const).find(arch => existsSync(installation(arch)));
+  if (!installed) throw new Error("Run setup darling for the target libraries");
+  const runtime = verifyDarling(installation(installed), installed);
   mkdirSync(cache, { recursive: true, mode: 0o700 });
   mkdirSync(dirname(destination), { recursive: true });
   const scratch = mkdtempSync(join(dirname(destination), ".rust-build-"));
@@ -154,10 +164,7 @@ export function buildRust(project: string, archs: Arch[], bin?: string, output?:
     const signatures = new Map<Arch, string>();
     for (const arch of archs) {
       const target = (arch === "arm64" ? "aarch64" : "x86_64") + "-apple-darwin";
-      const flags = crossFlags(runtime.system, [
-        [homedir(), "user"], [sysroot, "rust"], [process.env.CARGO_HOME ?? join(homedir(), ".cargo"), "cargo"],
-        [data.workspace_root, "workspace"], [cwd, "project"], [cache, "build"],
-      ], !!app?.tauri);
+      const flags = crossFlags(runtime.system, paths, !!app?.tauri);
       const output = command(["cargo", "+nightly", "build", "--offline", "--release", "--target", target,
         "--bin", name, "--message-format=json-render-diagnostics", ...std,
         ...(app?.tauri ? ["--features", "tauri/custom-protocol"] : [])], cwd, {

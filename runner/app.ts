@@ -4,7 +4,7 @@ import {
 import { dirname, join } from "node:path";
 import type { Arch } from "./platform";
 import { sha256 } from "./runtime";
-import { verifyAdHoc } from "./signature";
+import { verifyAdHoc, type IOSPlatform } from "./signature";
 import { signStagedBundle } from "./signing";
 
 export type AppInfo = { identifier: string; name: string; executable: string; version: string };
@@ -15,12 +15,16 @@ const header = '<?xml version="1.0" encoding="UTF-8"?>\n' +
 
 // The builder emits a small, deterministic development bundle. Limit the
 // verifier to this exact format. It is not a general plist or codesign parser.
-export function metadata({ identifier, name, executable, version }: AppInfo, layout?: "flutter" | "framework") {
+export function metadata({ identifier, name, executable, version }: AppInfo, layout?: "flutter" | "framework" | IOSPlatform) {
   if (identifier.length > 255 || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(identifier)) {
     throw new Error("Expected a dot-separated --bundle-id with letters, digits and hyphens");
   }
   if (!/^[A-Za-z0-9_][A-Za-z0-9_. -]*$/.test(name) || !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(executable) ||
       !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Unsupported app name, executable or version");
+  const mobile = layout === "ios" || layout === "ios-simulator";
+  if (mobile && ["assets", "_codesignature", "contents"].includes(executable.toLowerCase())) {
+    throw new Error("Reserved iOS executable name");
+  }
   const values = {
     CFBundleName: name,
     CFBundleExecutable: executable,
@@ -28,13 +32,18 @@ export function metadata({ identifier, name, executable, version }: AppInfo, lay
     CFBundlePackageType: layout === "framework" ? "FMWK" : "APPL",
     CFBundleVersion: "1",
     CFBundleShortVersionString: version,
-    LSMinimumSystemVersion: layout ? "12.0" : "11.0",
+    [mobile ? "MinimumOSVersion" : "LSMinimumSystemVersion"]: mobile ? "14.0" : layout ? "12.0" : "11.0",
   };
   const pairs = Object.entries(values).map(([k, v]) => "\t<key>" + k + "</key>\n\t<string>" + v + "</string>\n");
-  return Buffer.from(header + pairs.join("") + "\t<key>NSHighResolutionCapable</key>\n\t<true/>\n</dict>\n</plist>\n");
+  const device = layout === "ios" ? "iPhoneOS" : "iPhoneSimulator";
+  const extra = mobile
+    ? "\t<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>" + device + "</string>\n\t</array>\n" +
+      "\t<key>UIDeviceFamily</key>\n\t<array>\n\t\t<integer>1</integer>\n\t</array>\n\t<key>LSRequiresIPhoneOS</key>\n"
+    : "\t<key>NSHighResolutionCapable</key>\n";
+  return Buffer.from(header + pairs.join("") + extra + "\t<true/>\n</dict>\n</plist>\n");
 }
 
-function parseMetadata(data: Buffer, flutter: boolean): AppInfo {
+function parseMetadata(data: Buffer, layout?: "flutter" | IOSPlatform): AppInfo {
   const xml = data.toString();
   function value(key: string) {
     const match = new RegExp("<key>" + key + "</key>\\s*<string>([^<]+)</string>").exec(xml);
@@ -43,7 +52,7 @@ function parseMetadata(data: Buffer, flutter: boolean): AppInfo {
   }
   const result = { name: value("CFBundleName"), identifier: value("CFBundleIdentifier"),
     executable: value("CFBundleExecutable"), version: value("CFBundleShortVersionString") };
-  if (!metadata(result, flutter ? "flutter" : undefined).equals(data)) throw new Error("Expected a runner-generated Info.plist");
+  if (!metadata(result, layout).equals(data)) throw new Error("Expected a runner-generated Info.plist");
   return result;
 }
 
@@ -89,7 +98,7 @@ export function resourceFiles(root: string, subdir = ""): string[] {
 // rcodesign 0.29.0 always emits the same rules for this layout. Reconstruct
 // both resource tables from disk, including exact filenames, in byte order.
 // The SHA-1 entries are legacy compatibility data. Every asset needs SHA-256.
-export function checkResources(root: string, seal: Buffer, frameworks: FrameworkProof[] = []) {
+export function checkResources(root: string, seal: Buffer, frameworks: FrameworkProof[] = [], mobileInfo?: Buffer) {
   const legacy: string[] = [];
   const modern: string[] = [];
   // The parent seal records the first slice's cdhash as data and a designated
@@ -105,18 +114,25 @@ export function checkResources(root: string, seal: Buffer, frameworks: Framework
   const files = resourceFiles(root);
   for (const file of files) {
     const data = readFileSync(join(root, file));
-    const key = "\t\t<key>Resources/" + file + "</key>\n";
+    const key = "\t\t<key>" + (mobileInfo ? "Assets/" : "Resources/") + file + "</key>\n";
     const sha1 = new Bun.CryptoHasher("sha1").update(data).digest("base64");
     const strong = new Bun.CryptoHasher("sha256").update(data).digest("base64");
     legacy.push(key + "\t\t<data>\n\t\t" + sha1 + "\n\t\t</data>\n");
     modern.push(key + "\t\t<dict>\n\t\t\t<key>hash2</key>\n\t\t\t<data>\n\t\t\t" + strong +
       "\n\t\t\t</data>\n\t\t</dict>\n");
   }
+  // A flat iOS bundle also lists Info.plist in its legacy file table.
+  // The full SHA-256 digest is covered by the first special code slot.
+  if (mobileInfo) {
+    const hash = new Bun.CryptoHasher("sha1").update(mobileInfo).digest("base64");
+    legacy.push("\t\t<key>Info.plist</key>\n\t\t<data>\n\t\t" + hash + "\n\t\t</data>\n");
+  }
   function table(name: string, entries: string[]) {
     return "\t<key>" + name + "</key>\n" + (entries.length ? "\t<dict>\n" + entries.join("") + "\t</dict>\n" : "\t<dict/>\n");
   }
   const prefix = Buffer.from(header + table("files", legacy) + table("files2", modern));
-  const rules = "b14584e98dd1435d656ebf06896258eb3414575e407fddf3364404e70922905d";
+  const rules = mobileInfo ? "764e860473c1a91542ebfc65860d00e2512795fd6616e652f68545760d9c698a"
+    : "b14584e98dd1435d656ebf06896258eb3414575e407fddf3364404e70922905d";
   if (!seal.subarray(0, prefix.length).equals(prefix) || sha256(seal.subarray(prefix.length)) !== rules) {
     throw new Error("Bundle resource hashes or rules do not match");
   }
@@ -174,20 +190,26 @@ function frameworkProof(parent: string, name: "App" | "FlutterMacOS") {
 type FrameworkProof = ReturnType<typeof frameworkProof>;
 
 export function verifyBundle(app: string) {
-  directory(app, ["Contents"]);
-  const contents = join(app, "Contents");
-  const flutter = directory(contents).includes("Frameworks");
-  directory(contents, [...(flutter ? ["Frameworks"] : []), "Info.plist", "MacOS", "Resources", "_CodeSignature"]);
+  const flat = directory(app).includes("Info.plist");
+  if (!flat) directory(app, ["Contents"]);
+  const contents = flat ? app : join(app, "Contents");
+  const flutter = !flat && directory(contents).includes("Frameworks");
   const infoFile = join(contents, "Info.plist");
   regular(infoFile);
   const info = readFileSync(infoFile);
-  const { identifier, executable, version } = parseMetadata(info, flutter);
-  directory(join(contents, "MacOS"), [executable]);
-  const file = join(contents, "MacOS", executable);
+  const simulator = info.includes("<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>iPhoneSimulator</string>");
+  const mobile = flat ? simulator ? "ios-simulator" : "ios" : undefined;
+  const { identifier, executable, version } = parseMetadata(info, flutter ? "flutter" : mobile);
+  if (flat) directory(app, ["Assets", "Info.plist", "_CodeSignature", executable].sort());
+  else {
+    directory(contents, [...(flutter ? ["Frameworks"] : []), "Info.plist", "MacOS", "Resources", "_CodeSignature"]);
+    directory(join(contents, "MacOS"), [executable]);
+  }
+  const file = join(contents, flat ? "" : "MacOS", executable);
   if (!(regular(file).mode & 0o111)) throw new Error("Bundle executable lost its executable permission");
   const data = readFileSync(file);
   const resources = codeResources(contents);
-  const slices = verifyAdHoc(data, { identifier, info, resources });
+  const slices = verifyAdHoc(data, { identifier, info, resources, mobile });
   let frameworks: FrameworkProof[] | undefined;
   if (flutter) {
     const parent = join(contents, "Frameworks");
@@ -198,30 +220,32 @@ export function verifyBundle(app: string) {
       throw new Error("Framework CPUs do not match the application");
     }
   }
-  const resourceCount = checkResources(join(contents, "Resources"), resources, frameworks);
-  return { signature: "ad hoc (rcodesign)" as const, identifier, executable, version, resourceCount,
+  const resourceCount = checkResources(join(contents, flat ? "Assets" : "Resources"), resources, frameworks, flat ? info : undefined);
+  return { signature: "ad hoc (rcodesign)" as const, identifier, executable, version, resourceCount, mobile,
     sha256: sha256(data), infoSha256: sha256(info), resourcesSha256: sha256(resources), slices, frameworks };
 }
 
-export function createBundle(host: Arch, app: string, executable: string, info: AppInfo, resources?: string) {
+export function createBundle(host: Arch, app: string, executable: string, info: AppInfo, resources?: string, mobile?: IOSPlatform) {
   const files = resources ? resourceFiles(resources) : [];
-  const contents = join(app, "Contents");
+  const contents = mobile ? app : join(app, "Contents");
+  const assets = join(contents, mobile ? "Assets" : "Resources");
+  const plist = metadata(info, mobile);
   mkdirSync(app);
-  mkdirSync(join(contents, "MacOS"), { recursive: true });
-  mkdirSync(join(contents, "Resources"));
-  writeFileSync(join(contents, "Info.plist"), metadata(info));
-  const program = join(contents, "MacOS", info.executable);
+  if (!mobile) mkdirSync(join(contents, "MacOS"), { recursive: true });
+  mkdirSync(assets);
+  writeFileSync(join(contents, "Info.plist"), plist);
+  const program = join(contents, mobile ? "" : "MacOS", info.executable);
   copyFileSync(executable, program);
   chmodSync(program, 0o755);
   for (const file of files) {
-    const target = join(contents, "Resources", file);
+    const target = join(assets, file);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(join(resources!, file), target);
     chmodSync(target, 0o644);
   }
   signStagedBundle(host, app);
   const result = verifyBundle(app);
-  if (result.identifier !== info.identifier || result.executable !== info.executable ||
+  if (result.mobile !== mobile || result.identifier !== info.identifier || result.executable !== info.executable ||
       result.resourceCount !== files.length || result.version !== info.version) throw new Error("Signed app metadata changed");
   return result;
 }

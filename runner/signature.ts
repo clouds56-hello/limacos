@@ -16,11 +16,14 @@ function cpu(type: number): Arch {
   throw new Error("Expected a 64-bit Intel or ARM Mach-O executable");
 }
 
+export type IOSPlatform = "ios" | "ios-simulator";
+
 export type BundleSeal = {
   identifier: string;
   info: Buffer;
   resources: Buffer;
   framework?: "App" | "FlutterMacOS";
+  mobile?: IOSPlatform;
 };
 
 // The release engine retains its hardened runtime flag, SDK version and
@@ -73,12 +76,23 @@ function verifySlice(data: Buffer, bundle?: BundleSeal) {
   let offset = 32;
   let blob = 0;
   let length = 0;
+  let platform = 0;
+  let minOS = 0;
+  let main = false;
   for (let i = 0; i < count; i++) {
     requireFormat(offset + 8 <= end, "Truncated command");
     const command = data.readUInt32LE(offset);
     const size = data.readUInt32LE(offset + 4);
     requireFormat(size >= 8 && size % 8 === 0 && offset + size <= end, "Bad command size");
-    if (command === 0x1d) { // LC_CODE_SIGNATURE
+    if (command === 0x32) { // LC_BUILD_VERSION
+      requireFormat(!platform && size >= 24 && data.readUInt32LE(offset + 8) !== 0 &&
+        size === 24 + 8 * data.readUInt32LE(offset + 20), "Invalid build version");
+      platform = data.readUInt32LE(offset + 8);
+      minOS = data.readUInt32LE(offset + 12);
+    } else if (command === 0x80000028) { // LC_MAIN
+      requireFormat(!main && size === 24, "Invalid entry point command");
+      main = true;
+    } else if (command === 0x1d) { // LC_CODE_SIGNATURE
       requireFormat(!blob && size === 16, "Multiple or malformed signature commands");
       blob = data.readUInt32LE(offset + 8);
       length = data.readUInt32LE(offset + 12);
@@ -87,6 +101,11 @@ function verifySlice(data: Buffer, bundle?: BundleSeal) {
     offset += size;
   }
   requireFormat(offset === end && blob, "No embedded signature");
+  if (bundle?.mobile) {
+    requireFormat(main && minOS === 0x000e0000 &&
+      (bundle.mobile === "ios" ? platform === 2 && arch === "arm64" : platform === 7),
+      "iOS bundle and executable target differ");
+  } else if (bundle) requireFormat(platform === 1, "Expected a macOS bundle");
   const cd = directory(data.subarray(blob), bundle);
   const engine = bundle?.framework === "FlutterMacOS";
   requireFormat(cd.readUInt32BE(0) === 0xfade0c02 && cd.readUInt32BE(4) === cd.length &&

@@ -28,4 +28,19 @@ bun mac.ts run aapt2 --arch arm64 -- version
 - To check both desktop CPUs from Intel Linux, run `bun mac.ts setup deephud --arch both --vm` and `bun mac.ts test deephud --arch both --artifacts ./results`. Repeat with `butterfly`. For ARM64 only, use `--arch arm64 --vm` in setup and `--vm` in test. The VM needs the ARM64 prerequisites above, Clang, `ld64.lld`, LLVM tools and `bsdtar`. Allow 8 GiB guest RAM, about 2 GiB for both cached images and 2 GiB temporary disk per job. The guest uses an isolated X display and a private session bus. Interactive windows need the native CPU.
 - Setup accepts `--from ./archives` for offline installation. Retain the pinned downloads directory including the guest Linux packages and ARM64 Bun zip. The VM uses its own copies of the runtime libraries. The ARM64 DeepHUD profile adapts WebKit thread storage and the ARM64 Butterfly profile allows longer Vulkan fence waits during software shader compilation.
 
+## ARM64 iOS development test
+
+On Intel Linux, use the Rust, Clang, LLVM, inspection and ARM64 VM prerequisites above. The included Trail Kit sample uses a Rust static library, an Objective-C delegate and one signed text asset. Its output name sets the window title.
+
+```sh
+bun mac.ts setup signing
+bun mac.ts build experiments/ios-app --platform ios --bundle-id org.example.trail-kit \
+  --resources experiments/ios-app/assets --output "./Trail Kit.app"
+bun mac.ts verify-signature "./Trail Kit.app"
+bun mac.ts setup desktop --arch arm64 --vm
+bun mac.ts test "./Trail Kit.app" --vm --recipe recipes/trail-kit.json --artifacts ./results
+```
+
+The device executable uses a small UIKit adapter on Darling. It supports one window, a view controller, views, labels and simple buttons. Use `--platform ios-simulator` with a new output directory to build and verify both simulator CPUs. Simulator execution is unsupported. These ad hoc signatures provide no device provisioning or Apple approval.
+
 Supply the third-party guest apps and system dependencies separately. Use trusted inputs on a disposable account. Binary checksums detect changes to local executables. The package provides no sandbox or publisher verification.

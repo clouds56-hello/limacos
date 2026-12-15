@@ -1,8 +1,10 @@
-# Mac application runner for Linux
+# macOS and iOS application runner for Linux
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
 **Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested three universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application) and [Flutter](#build-a-flutter-widget-application). Physical ARM64 hardware remains untested.
+
+**Experimental iOS support.** [Trail Kit](#build-and-test-an-arm64-ios-application) runs its signed ARM64 device executable with a small UIKit adapter in the Linux guest. Both iOS Simulator CPU targets build and pass local signature checks. Simulator execution and device installation are separate, untested steps.
 
 [Runtime design and next milestones](docs/feasibility.md) · [Reproduction and prerequisites](experiments/macho/README.md) · [Test recipes](recipes)
 
@@ -214,6 +216,38 @@ Setup adds [pinned Flutter 3.50.3 files](runner/flutter-sdk.ts), including the L
 
 This [builder](runner/flutter-build.ts) accepts a small release subset. Use a Dart 3 `pubspec.yaml` with the Flutter SDK as the only runtime dependency, `lib/main.dart`, local Dart sources under `lib` and optional individual asset filenames. Use a new output directory. The [AppKit host](experiments/darling/flutter/host.m) creates a 520 × 340 window titled with the output name and CPU. The [verifier](runner/app.ts) additionally checks the two versioned frameworks, their links, resource hashes, code pages and references from the enclosing signature. Plugins, fonts supplied by the app, Material icons, resolution variants, custom native hosts, Impeller and hot reload are outside this subset.
 
+## Build and test an ARM64 iOS application
+
+[Trail Kit](experiments/ios-app) is a packing checklist. Its Objective-C delegate loads the route from a sealed text file. Rust handles selections and progress. The [test](recipes/trail-kit.json) clicks items out of order, completes the list, removes a jacket, resets the list and clicks Close. It checks 14 RGB samples in each of seven states and requires exit code 0.
+
+| Empty | Two items | All packed |
+| --- | --- | --- |
+| ![Trail Kit after launch](experiments/ios-app/evidence/arm64/empty.png) | ![Map and rain jacket selected](experiments/ios-app/evidence/arm64/jacket.png) | ![Trail Kit ready to go](experiments/ios-app/evidence/arm64/ready.png) |
+
+On Intel Linux, install [the ARM64 guest prerequisites](#run-arm64-darling-on-intel-linux), Rust nightly with `rust-src`, Clang, `ld64.lld`, `llvm-lipo`, `llvm-otool`, `plistutil` and `bsdtar`. Only the test needs the guest and Darling. Use new output directories.
+
+```sh
+bun mac.ts setup signing
+bun mac.ts build experiments/ios-app --platform ios --bundle-id org.example.trail-kit \
+  --resources experiments/ios-app/assets --output "./dist/Trail Kit.app"
+bun mac.ts inspect "./dist/Trail Kit.app"
+bun mac.ts verify-signature "./dist/Trail Kit.app"
+bun mac.ts setup desktop --arch arm64 --vm
+bun mac.ts test "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json --artifacts ./results
+```
+
+The [builder](runner/ios-build.ts) expects a single Rust `staticlib` using `core` and an Objective-C entry point at `src/main.m`. It targets iOS 14 and links only the declared subset of libSystem, libobjc, Foundation and UIKit. The test launches the original device binary with a temporary [UIKit adapter](experiments/darling/UIKit.m) backed by Darling's AppKit. The adapter supports one fixed window, a controller, views, labels and basic buttons. The window title uses the signed app name and CPU. Keep the output name and the recipe title in sync.
+
+To build and verify both iOS Simulator architectures, change the platform and destination.
+
+```sh
+bun mac.ts build experiments/ios-app --platform ios-simulator --bundle-id org.example.trail-kit \
+  --resources experiments/ios-app/assets --output "./dist/Trail Kit Simulator.app"
+bun mac.ts verify-signature "./dist/Trail Kit Simulator.app"
+```
+
+The runner blocks simulator launch. The ad hoc signatures check local integrity only. No Apple simulator runtime, provisioning profile, device, Apple SDK or distribution credentials were used. See the [experiment and its limits](docs/feasibility.md#ios-device-and-simulator-targets).
+
 ## Test a released Tauri application
 
 ```sh
@@ -284,7 +318,7 @@ The [compatibility library](experiments/darling/flutter) selects Flutter's Skia 
 
 ## Bring an application
 
-`inspect` reads a file or unpacked macOS bundle without executing it. `plan` checks the selected slice, runtime prerequisites, recipe identity and embedded architecture mismatches. Neither command creates a Darling prefix. A successful plan means prerequisites were found. Compatibility still requires execution.
+`inspect` reads a file, a macOS bundle or a flat iOS app directory without executing it. `plan` checks the selected slice, runtime prerequisites, recipe identity and embedded architecture mismatches. Neither command creates a Darling prefix. A successful plan means prerequisites were found. Compatibility still requires execution.
 
 ```sh
 bun mac.ts inspect ./DeepHUD.app

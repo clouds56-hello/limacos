@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ManagedDarling } from "./darling";
 import { capture } from "./process";
 import { root } from "./runtime";
@@ -11,9 +11,9 @@ export function desktopRequirements(profile: Desktop,
   const tools = profile === "window" ? [] : ["clang", "ld64.lld"];
   const flutter = profile === "butterfly" || profile === "flutter";
   const frameworks = flutter ? ["AppKit", "Metal", "MetalPerformanceShaders"]
-    : profile === "window" ? ["AppKit"] : ["AppKit", "WebKit"];
+    : profile === "window" || profile === "uikit" ? ["AppKit"] : ["AppKit", "WebKit"];
   if (!runtime) missing.push("Desktop compatibility needs managed Darling. Unset DARLING_BIN and run setup " +
-    (profile === "window" || profile === "tauri" ? "desktop" : profile));
+    (profile === "window" || profile === "tauri" || profile === "uikit" ? "desktop" : profile));
   else missing.push(...frameworks.filter(name => !runtime.frameworks.includes(name)));
   if (flutter) tools.push("llvm-lipo");
   if (profile === "flutter") tools.push("llvm-nm", "llvm-otool");
@@ -48,6 +48,24 @@ export function compileGuest(runtime: ManagedDarling, stage: string, source: str
   for (const cmd of commands) {
     const result = capture(cmd, stage, { PATH: process.env.PATH, HOME: stage }, undefined, 60_000);
     if (result.status !== 0) throw new Error("Could not build " + source + ". " + result.stderr.toString().slice(-1024));
+  }
+}
+
+// The iOS executable stays intact. Only this invocation gets a local UIKit
+// framework. Darling's own AppKit supplies the window and the UIFont class.
+export function withUIKit<T>(runtime: ManagedDarling, prefix: string, fn: (settings: string[]) => T): T {
+  if (runtime.arch !== "arm64") throw new Error("UIKit requires ARM64 Darling");
+  const stage = mkdtempSync(join(libraryDirectory(prefix), ".uikit-"));
+  try {
+    mkdirSync(join(stage, "UIKit.framework"));
+    compileGuest(runtime, stage, "UIKit.m", "UIKit.framework/UIKit", [
+      "-dylib", "-install_name", "/System/Library/Frameworks/UIKit.framework/UIKit",
+      "-compatibility_version", "1.0", "-current_version", "1.0",
+      "-reexport_framework", "AppKit", "-framework", "Foundation",
+    ], "14.0", ["-Werror"]);
+    return fn(["DYLD_FRAMEWORK_PATH=/usr/local/lib/" + basename(stage)]);
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
   }
 }
 

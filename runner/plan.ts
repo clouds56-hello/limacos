@@ -66,6 +66,8 @@ export function plan(
   const version = info && "version" in info ? info.version : undefined;
   const profile = recipe?.compatibility;
   const window = recipe?.window;
+  const uikit = profile === "uikit";
+  const flat = !!(info && "flat" in info && info.flat);
   const matchesProfile = profile === "deephud" ? isDeepHud(info, arch) : profile === "butterfly" && isButterfly(info, arch);
   const ripgrep = isRipgrep(target.sha256, arch);
   const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
@@ -110,8 +112,17 @@ export function plan(
   }
   if (window) {
     const desktop = profile ?? "window";
-    if (runtime !== "darling" || !target.file || !bundleId) missing.push("Window tests need a macOS .app and Darling");
+    if (runtime !== "darling" || !target.file || !bundleId) missing.push("Window tests need a .app and Darling");
     if (mode === "test" && options.prefix) missing.push("The window test always uses a fresh prefix");
+    if (uikit) {
+      const imports = selected?.dylibs.map(d => basename(d.name)) ?? [];
+      if (!imports.includes("UIKit") || !imports.includes("Foundation")) missing.push("Expected UIKit and Foundation imports");
+      if (!flat || selected?.platform !== "iOS" || arch !== "arm64") {
+        missing.push("The UIKit profile requires a flat ARM64 iOS device app");
+      }
+      if (health.host === "x86_64" && !options.vm) missing.push("Use test --vm for ARM64 iOS apps on Intel Linux");
+      notes.push("Experimental UIKit subset using AppKit in Darling. No Apple device or simulator services");
+    }
     if (profile === "tauri") {
       const imports = selected?.dylibs.map(d => basename(d.name)) ?? [];
       if (!imports.includes("WebKit") || !imports.includes("AppKit")) missing.push("Expected WebKit and AppKit imports");
@@ -133,11 +144,13 @@ export function plan(
     }
     if (guest || profile) {
       try {
-        const app = verifyBundle(dirname(dirname(dirname(target.file!))));
-        if (app.sha256 !== target.sha256 || app.identifier !== bundleId) throw new Error("Bundle mismatch");
+        const app = verifyBundle(uikit ? dirname(target.file!) : dirname(dirname(dirname(target.file!))));
+        if (app.sha256 !== target.sha256 || app.identifier !== bundleId || app.executable !== basename(target.file!) ||
+          app.mobile !== (uikit ? "ios" : undefined)) throw new Error("Bundle mismatch");
         if (Boolean(app.frameworks) !== (profile === "flutter")) throw new Error("Wrong Flutter profile");
       } catch {
-        missing.push(profile === "flutter" ? "The Flutter profile needs a verified app from build --flutter" :
+        missing.push(uikit ? "The UIKit profile needs a verified app from build --platform ios" :
+          profile === "flutter" ? "The Flutter profile needs a verified app from build --flutter" :
           profile === "tauri" ? "The Tauri profile needs a verified app from build --tauri" :
           "The ARM64 window test needs a verified app from build --bundle-id");
       }
@@ -145,7 +158,11 @@ export function plan(
     if (mode !== "run") notes.push("Checks " + window.steps.length + " window states on a private display");
   }
   if (!target.archs.includes(arch)) missing.push("No " + arch + " slice in " + target.name);
-  if (selected?.platform && selected.platform !== "macOS") {
+  if (selected?.platform === "iOS Simulator") {
+    missing.push("Running this build requires an iOS Simulator runtime. Only building and verification are supported");
+  } else if (!uikit && (flat || selected?.platform === "iOS")) {
+    missing.push("iOS requires a signed ARM64 device app with a UIKit window recipe");
+  } else if (selected?.platform && selected.platform !== "macOS" && !uikit) {
     missing.push("Platform is " + selected.platform + ". A macOS slice is required");
   }
   if (selected && !selected.entry) missing.push("No executable entry point");

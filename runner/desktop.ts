@@ -93,6 +93,7 @@ export function verifyDesktop(plan: Plan, runner: string[], report: Evidence, ar
         if (artifacts) writeFileSync(join(artifacts, file), images[i]);
       }
       if (test) {
+        if (plan.compatibility === "uikit") report.checks.push("Launched the ARM64 iOS device executable with the UIKit adapter");
         if (plan.compatibility === "flutter") report.checks.push("Flutter used the Skia Metal renderer");
         for (const step of test.steps) report.checks.push(step.name + " matched " + step.pixels.length + " RGB samples");
         report.checks.push("Quit by mouse and exited with status 0");

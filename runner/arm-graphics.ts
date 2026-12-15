@@ -39,7 +39,7 @@ export function armGraphicsRequirements(desktop?: Desktop) {
   const missing = [];
   if (!Bun.which("bsdtar")) missing.push("bsdtar (libarchive)");
   if (archives(desktop).some(({ name }) => !existsSync(join(runnerHome(), "downloads", name)))) {
-    const name = desktop === "window" || desktop === "tauri" ? "desktop" : desktop ?? "metal";
+    const name = desktop === "window" || desktop === "tauri" || desktop === "uikit" ? "desktop" : desktop ?? "metal";
     missing.push("Run bun mac.ts setup " + name + " --arch arm64 --vm");
   }
   return missing;

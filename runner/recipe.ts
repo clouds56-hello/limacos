@@ -22,7 +22,7 @@ export type Recipe = {
   bundleId?: string;
   version?: string;
   sha256?: string;
-  compatibility?: "deephud" | "butterfly" | "tauri" | "flutter";
+  compatibility?: "deephud" | "butterfly" | "tauri" | "flutter" | "uikit";
   window?: WindowTest;
   inputs?: Record<string, string>;
   checks?: Check[];
@@ -54,7 +54,7 @@ export function readRecipe(path: string): Recipe {
   }
   if ("sha256" in recipe) assert.match(recipe.sha256 as string, /^[a-f0-9]{64}$/);
   if ("manual" in recipe) assert.ok(strings(recipe.manual) && recipe.manual.length, "Invalid manual checklist");
-  const development = recipe.compatibility === "tauri" || recipe.compatibility === "flutter";
+  const development = recipe.compatibility === "tauri" || recipe.compatibility === "flutter" || recipe.compatibility === "uikit";
   if ("window" in recipe) {
     assert.ok(recipe.bundleId && (!("compatibility" in recipe) || development) && !("checks" in recipe),
       "A window recipe needs a bundle ID and its own window steps");

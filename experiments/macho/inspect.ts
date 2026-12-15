@@ -1,5 +1,5 @@
 // Static inventory only. Never load or execute the inspected code.
-import { closeSync, openSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { diagnostic, forDisplay } from "../../runner/privacy";
 
@@ -99,20 +99,23 @@ export async function inspect(input: string) {
     }
     return file;
   }
-  const info = bundleFile("Contents", "Info.plist");
+  const flat = existsSync(join(root, "Info.plist"));
+  if (flat && existsSync(join(root, "Contents/Info.plist"))) throw new Error("Ambiguous bundle layout");
+  const info = flat ? bundleFile("Info.plist") : bundleFile("Contents", "Info.plist");
   const plist = JSON.parse(readTool(["plistutil", "-f", "json", "-i", info]));
   const name = plist.CFBundleExecutable;
   if (typeof name !== "string" || !name || name.includes("/") || name === "." || name === "..") {
     throw new Error("Invalid CFBundleExecutable");
   }
-  const path = bundleFile("Contents", "MacOS", name);
+  const path = flat ? bundleFile(name) : bundleFile("Contents", "MacOS", name);
   if (!isMachO(path)) throw new Error("Expected a Mach-O main executable");
   const main = await describe(path, relative(root, path));
   const embedded = [];
   for (const file of [...nested(root)].sort()) {
     if (file !== path) embedded.push(await describe(file, relative(root, file)));
   }
-  return { bundleId: plist.CFBundleIdentifier, version: plist.CFBundleShortVersionString, main, embedded };
+  return { bundleId: plist.CFBundleIdentifier, version: plist.CFBundleShortVersionString, main, embedded,
+    ...(flat ? { flat: true } : {}) };
 }
 
 if (import.meta.main) {

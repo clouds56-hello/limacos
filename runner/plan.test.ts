@@ -115,6 +115,26 @@ test("a CPU match alone cannot qualify an iOS simulator image for macOS", () => 
   expect(plan(target, "arm64", mockHost("arm64"), "run").missing.join()).toContain("iOS Simulator");
 });
 
+test("device builds require the UIKit recipe, a verified flat bundle and the correct platform", () => {
+  const slice = { arch: "arm64", platform: "iOS", entry: "LC_MAIN" as const, minOS: "14.0", sdk: "14.0",
+    chainedFixups: false, signatureCommand: true, objcSections: true, swiftSections: false, undefinedSymbols: 23,
+    dylibs: ["UIKit", "Foundation"].map(name => ({ cmd: "LC_LOAD_DYLIB", name })), rpaths: [] };
+  const inventory = { main: { name: "trail_kit", sha256: "0".repeat(64), slices: [slice] },
+    embedded: [], flat: true, bundleId: "org.example.trail-kit", version: "0.1.0" };
+  const target: Target = { name: "mobile", archs: ["arm64"], inventory };
+  const host = mockHost("arm64");
+  const recipe = readRecipe(join(import.meta.dir, "../recipes/trail-kit.json"));
+  expect(plan(target, "arm64", host, "run").missing.join()).toContain("UIKit window recipe");
+  expect(plan(target, "arm64", host, "test", { recipe }).missing.join()).toContain("verified app");
+  slice.platform = "iOS Simulator";
+  expect(plan(target, "arm64", host, "test", { recipe }).missing.join()).toContain("iOS Simulator runtime");
+  slice.platform = "macOS";
+  slice.dylibs = [{ cmd: "LC_LOAD_DYLIB", name: "AppKit" }];
+  const errors = plan(target, "arm64", host, "test", { recipe }).missing.join();
+  expect(errors).toContain("iOS device app");
+  expect(errors).toContain("UIKit and Foundation");
+});
+
 test("the whole-system Darling guest is independent of user-mode QEMU and the native launcher", async () => {
   const host = mockHost("x86_64");
   host.tools.darling = null;
