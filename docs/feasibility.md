@@ -41,6 +41,12 @@ For the ARM64 test we append the runtime, test inputs and a [small init program]
 
 Both routes passed the [six cases](../experiments/macho/aapt2-reference.json), including failure diagnostics, and produced byte-identical files. The resulting ZIP was 2,744 bytes with SHA-256 `0680cee61b3d5cde69ca7d4cc8c1f386abe21b5d592c57d2ae7b87bf0dc6ba6b`. These results concern resource compilation on one Intel Linux machine. They say nothing about graphics in the VM or native ARM64 hardware.
 
+### Rust executable experiment
+
+The [ripgrep 16.0.0 release archives](https://github.com/BurntSushi/ripgrep/releases/expanded_assets/16.0.0) contain separate ARM64 and Intel macOS binaries. We verified both archives and executables before use. Both binaries depend on libSystem and libiconv. The [comparison](../runner/ripgrep.ts) uses the same upstream Linux release and a fresh directory for each implementation.
+
+Native Intel Darling and the ARM64 guest each returned three matches for the same recursive query with one and four threads. Including hidden and ignored files raised that count to five. A PCRE2 lookahead found one line. No matches returned 1 and a missing file returned 2 with matching diagnostics. Each build identified the same release revision. The version output also reported CPU-specific SIMD features, which we record separately from the deterministic match files.
+
 ## What to build next
 
 1. **Check physical ARM64 Linux.** Run `bun mac.ts test aapt2 --runtime darling --arch native` on hardware and compare with the recorded output hashes.

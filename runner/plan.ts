@@ -1,11 +1,12 @@
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { inspect } from "../experiments/macho/inspect";
 import { architectures, type Arch, type Health } from "./platform";
 import { macAaptHash, probeInputs } from "./probe";
 import { runnerHome } from "./download";
 import { deepHudRequirements, isDeepHud } from "./deephud";
+import { isRipgrep, ripgrepPath } from "./ripgrep";
 import type { Recipe } from "./recipe";
 import type { Suite } from "../experiments/macho/checks";
 
@@ -57,6 +58,10 @@ export function plan(
   const bundleId = info && "bundleId" in info ? info.bundleId : undefined;
   const version = info && "version" in info ? info.version : undefined;
   const deepHud = recipe?.compatibility === "deephud" && isDeepHud(info, arch);
+  const ripgrep = isRipgrep(target.sha256, arch);
+  if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
+    missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
+  }
   if (recipe?.compatibility === "deephud") {
     if (!deepHud) missing.push("DeepHUD compatibility requires the pinned 1.0.0 macOS executable and bundle");
     if (runtime !== "darling") missing.push("DeepHUD requires Darling");
@@ -83,7 +88,7 @@ export function plan(
   if (recipe?.version && recipe.version !== version) missing.push("Expected version " + recipe.version);
   if (recipe?.sha256 && recipe.sha256 !== target.sha256) missing.push("Executable SHA-256 differs from recipe");
   if (mode === "test" && recipe && !recipe.checks && !deepHud) missing.push("Manual recipe. Use run and follow the checklist");
-  if (mode === "test" && !recipe && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
+  if (mode === "test" && !recipe && !ripgrep && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }
   if (target.suite === "aapt2" && !target.file) missing.push(...health.missing.aapt2);
@@ -93,7 +98,7 @@ export function plan(
   let prefix: string | undefined;
   let translator: string | null = null;
   const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
-    && target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)
+    && (ripgrep || (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
   if (runtime === "probe") {
@@ -111,7 +116,7 @@ export function plan(
     missing.push(...guest.missing);
     if (options.prefix) missing.push("The ARM64 VM always uses a disposable prefix");
     notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem",
-      "Use test for the resource suite. Interactive run supports version and --help");
+      "Use test for the full suite. Interactive run supports " + (ripgrep ? "--version" : "version") + " and --help");
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
     missing.push(...health.missing.darling);

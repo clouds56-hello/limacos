@@ -2,10 +2,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { verify, verifyDarlingAapt } from "../experiments/macho/checks";
-import { virtualAapt, withLaunch } from "./launch";
+import { virtualCli, withLaunch } from "./launch";
 import { verifyDeepHud } from "./desktop";
 import { buildProbe } from "./probe";
-import { evidence, type Evidence } from "./process";
+import { capture, evidence, type Evidence } from "./process";
+import { isRipgrep, verifyRipgrep } from "./ripgrep";
 import type { Health } from "./platform";
 import type { Plan, Target } from "./plan";
 import { checkRecipe, type Recipe } from "./recipe";
@@ -49,14 +50,19 @@ export function runTests(jobs: Job[], health: Health, destination?: string) {
         verifyDeepHud(plan, runner, item, dir);
       } else if (recipe) {
         if (plan.vm) {
-          checkRecipe(recipe, (cwd, cases, timeouts) => virtualAapt(plan, cwd, cases, [], timeouts).cases, item, dir);
+          checkRecipe(recipe, (cwd, cases, timeouts) => virtualCli(plan, cwd, cases, [], timeouts).cases, item, dir);
         } else {
           withLaunch(plan, runner, launch => checkRecipe(recipe, launch, item, dir));
         }
       } else {
         const live = health.host === "x86_64" && !health.missing.aapt2.length;
-        if (plan.vm) {
-          verifyDarlingAapt((cwd, cases, outputs) => virtualAapt(plan, cwd, cases, outputs),
+        if (isRipgrep(plan.sha256, arch)) {
+          item.inputSha256 = plan.sha256;
+          verifyRipgrep(health.host, (cwd, cases) => plan.vm ? virtualCli(plan, cwd, cases, []).cases
+            : withLaunch(plan, runner, launch =>
+              cases.map(args => capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000))), item, dir);
+        } else if (plan.vm) {
+          verifyDarlingAapt((cwd, cases, outputs) => virtualCli(plan, cwd, cases, outputs),
             arch, item, dir, live, target.sha256!);
         } else if (runtime === "darling" && target.suite === "aapt2") {
           withLaunch(plan, runner, launch => verifyDarlingAapt(launch, arch, item, dir, live, target.sha256!));

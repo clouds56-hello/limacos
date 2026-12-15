@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 #define HOME "/guest"
-#define APP "/input/aapt2"
+#define APP "/input/program"
 #define MAX_DATA 65536
 #define MAX_ARGS 128
 

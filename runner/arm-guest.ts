@@ -177,7 +177,7 @@ export function runArmGuest(
     const input = join(scratch, "input");
     mkdirSync(input);
     cpSync(work, join(input, "work"), { recursive: true });
-    writeFileSync(join(input, "aapt2"), program, { mode: 0o755 });
+    writeFileSync(join(input, "program"), program, { mode: 0o755 });
     writeFileSync(join(input, "outputs"), outputs.map(name => name + "\n").join(""));
     for (const [index, args] of cases.entries()) {
       const vector = args.map(arg => arg + "\0").join("");

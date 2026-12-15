@@ -61,7 +61,7 @@ export async function setupDeepHud(archs: Arch[], from?: string) {
       }
     }
     if (!isDeepHud(await inspect(destination), arch)) throw new Error("Unexpected DeepHUD installation");
-    apps.push({ arch, reused, release, bundleId, sha256: pin.executable });
+    apps.push({ name: "DeepHUD", system: "macos", arch, reused, release, bundleId, sha256: pin.executable });
   }
   return apps;
 }

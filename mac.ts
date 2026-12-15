@@ -1,12 +1,14 @@
 #!/usr/bin/env bun
 import { parseArgs } from "node:util";
 import { join } from "node:path";
+import { existsSync } from "node:fs";
 import { inspect } from "./experiments/macho/inspect";
-import { architectures, chooseArch, doctor, type Health } from "./runner/platform";
+import { architectures, chooseArch, doctor, hostArch, type Health } from "./runner/platform";
 import { prepare } from "./runner/prepare";
 import { setupDarling } from "./runner/darling";
 import { setupArmGuest } from "./runner/arm-guest";
-import { deepHudPath, setupDeepHud } from "./runner/deephud";
+import { deepHudPath, isDeepHud, setupDeepHud } from "./runner/deephud";
+import { isRipgrep, ripgrepPath, setupRipgrep } from "./runner/ripgrep";
 import { buildProbe } from "./runner/probe";
 import { execute } from "./runner/launch";
 import { plan, resolveTarget, type Plan } from "./runner/plan";
@@ -20,6 +22,7 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts doctor [--json]
   bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--from directory] [--json]
+  bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
@@ -27,13 +30,13 @@ const help = `Run Mac applications and compatibility checks on Linux
   bun mac.ts test [target] [options] [--artifacts directory]
 
 Targets
-  aapt2, counter, deephud, a local Mach-O executable or a macOS .app directory
+  aapt2, counter, ripgrep, deephud, a local Mach-O executable or a macOS .app directory
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
   --arch      arm64 | x86_64 | native | auto | both (plan, test, setup or prepare)
   --from      install pinned archives offline from a local directory
-  --vm        include pinned Linux boot files for the ARM64 AAPT2 guest
+  --vm        include pinned Linux boot files for the ARM64 CLI guest
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
   --prefix    Darling prefix directory (default per app and CPU)
@@ -56,7 +59,7 @@ function showHealth(h: Health) {
   console.log("Darling  " + (h.managed ? h.managed.build + "  " + h.managed.arch + "  " + h.managed.frameworks.join(" ")
     : h.darlingError ?? h.tools.darling ?? "missing, use bun mac.ts setup darling"));
   if (h.armGuest) console.log("ARM64 VM  " + (h.armGuest.missing.length
-    ? "needs " + h.armGuest.missing.join(", ") : "AAPT2 prerequisites found"));
+    ? "needs " + h.armGuest.missing.join(", ") : "CLI prerequisites found"));
   for (const [group, deps] of Object.entries(h.missing)) {
     if (group === "darling" && !deps.length) continue;
     console.log(group.padEnd(12) + (deps.length ? "needs " + deps.join(", ") : "prerequisites found"));
@@ -106,15 +109,16 @@ export async function main(argv: string[]): Promise<number> {
   }
   if (values.artifacts && mode !== "test") throw new Error("--artifacts is for test");
   if (mode === "setup") {
-    if ((input !== "darling" && input !== "deephud") || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
-      throw new Error("Expected setup darling or setup deephud");
+    if (!["darling", "deephud", "ripgrep"].includes(input) || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
+      throw new Error("Expected setup darling, setup ripgrep or setup deephud");
     }
-    if (input !== "darling" && values.vm) throw new Error("--vm is for setup darling");
+    if (input === "deephud" && values.vm) throw new Error("--vm supports CLI apps only");
     const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
     if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
     const result = forDisplay({
       ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
-      apps: input === "deephud" ? await setupDeepHud(archs, values.from) : undefined,
+      apps: input === "deephud" ? await setupDeepHud(archs, values.from)
+        : input === "ripgrep" ? setupRipgrep(hostArch(), archs, values.from) : undefined,
     });
     if (values.json) print(result);
     else for (const entry of result.builds) {
@@ -122,7 +126,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (!values.json && result.boot) console.log("Verified ARM64 Linux boot files");
     if (!values.json) for (const app of result.apps ?? []) {
-      console.log((app.reused ? "Verified" : "Installed") + " DeepHUD " + app.release + "  " + app.arch);
+      console.log((app.reused ? "Verified " : "Installed ") + app.name + " " + app.release + "  " + app.system + " " + app.arch);
     }
     return 0;
   }
@@ -169,13 +173,14 @@ export async function main(argv: string[]): Promise<number> {
   const suites = group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
   const jobs: Job[] = [];
   for (const suite of suites) {
-    if (suite === "deephud") {
+    if (suite === "deephud" || suite === "ripgrep") {
       for (const arch of chooseArch(values.arch ?? "native", [...architectures], health.host)) {
-        const path = deepHudPath(arch);
-        if (!await Bun.file(join(path, "Contents/Info.plist")).exists()) {
-          throw new Error("Run bun mac.ts setup deephud --arch " + arch);
-        }
+        const path = suite === "deephud" ? deepHudPath(arch) : ripgrepPath("macos", arch);
+        if (!existsSync(path)) throw new Error("Run bun mac.ts setup " + suite + " --arch " + arch);
         const target = await resolveTarget(path);
+        if (suite === "deephud" ? !isDeepHud(target.inventory, arch) : !isRipgrep(target.sha256, arch)) {
+          throw new Error("Unexpected installed " + suite + " executable for " + arch);
+        }
         const selected = plan(target, arch, health, mode, { runtime, recipe, prefix: values.prefix });
         jobs.push({ target, plan: selected, recipe });
       }

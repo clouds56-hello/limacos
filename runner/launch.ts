@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { installation, verifyDarling } from "./darling";
 import { prepareDeepHud } from "./deephud";
+import { isRipgrep } from "./ripgrep";
 import { armGuest, runArmGuest } from "./arm-guest";
 import { packagedAapt, sha256 } from "./probe";
 import { capture, temporary } from "./process";
@@ -118,7 +119,7 @@ export function withLaunch<T>(
   });
 }
 
-export function virtualAapt(plan: Plan, cwd: string, cases: string[][], outputs: string[], timeouts?: number[]) {
+export function virtualCli(plan: Plan, cwd: string, cases: string[][], outputs: string[], timeouts?: number[]) {
   const vm = armGuest();
   if (plan.vm !== "linux-arm64" || plan.missing.length || vm.emulator !== plan.translator ||
       !vm.runtime || vm.runtime.sha256 !== plan.runnerSha256) {
@@ -131,12 +132,13 @@ export function virtualAapt(plan: Plan, cwd: string, cases: string[][], outputs:
 
 export function execute(plan: Plan, runner: string[], args: string[]) {
   if (plan.vm) {
-    if (args.length !== 1 || !["version", "--help"].includes(args[0])) {
-      throw new Error("The ARM64 VM supports version and --help. Use test for resource compilation");
+    const version = isRipgrep(plan.sha256, plan.arch) ? "--version" : "version";
+    if (args.length !== 1 || ![version, "--help"].includes(args[0])) {
+      throw new Error("The ARM64 VM supports " + version + " and --help. Use test for the complete workload");
     }
     return temporary(cwd => {
       mkdirSync(join(cwd, "out"));
-      const [result] = virtualAapt(plan, cwd, [args], []).cases;
+      const [result] = virtualCli(plan, cwd, [args], []).cases;
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
       return result.status;

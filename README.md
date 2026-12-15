@@ -85,7 +85,7 @@ Managed launches use Darling's non-root mode, a dedicated home and an exclusive 
 
 ## Run ARM64 Darling on Intel Linux
 
-The optional [QEMU system emulator](https://www.qemu.org/docs/master/system/arm/virt.html) runs ARM64 Linux, Darling and the original macOS AAPT2 in a disposable guest. Its virtual hardware has four CPUs, 5 GiB RAM, a serial console, no network adapter and no host filesystem mount. This path passed the same resource comparison as native Intel Darling. The current workload is limited to pinned AAPT2 inputs. General applications and GUI bundles still require a matching Linux CPU.
+The optional [QEMU system emulator](https://www.qemu.org/docs/master/system/arm/virt.html) runs ARM64 Linux, Darling and a macOS CLI in a disposable guest. Its virtual hardware has four CPUs, 5 GiB RAM, a serial console, no network adapter and no host filesystem mount. This path passed the same AAPT2 and ripgrep comparisons as native Intel Darling. General applications and GUI bundles still require a matching Linux CPU.
 
 ```sh
 bun mac.ts setup darling --arch both --vm
@@ -96,7 +96,20 @@ bun mac.ts run aapt2 --runtime darling --arch arm64 -- version
 
 Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with static libc, and an ARM64 sysroot with libgcc and libstdc++. Use `QEMU_SYSTEM_AARCH64` and `AARCH64_SYSROOT` for custom locations. Allow about 1 GiB for a locally checksummed boot image under `images` and another 1 GiB temporary space per run. For offline setup add [the pinned Debian kernel and initramfs](runner/arm-guest.ts) as `debian-linux` and `debian-initrd.gz` to the directory passed to `--from`. Only the boot files are used. No operating system is installed on disk.
 
-The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. Both built-in checks and `--recipe recipes/aapt2.json` share that job's working directory. The VM accepts no persistent `--prefix` and no files from the host user's current directory. `run` supports `version` and `--help` in this mode. Use `test` for resource compilation. Leave `DARLING_BIN` unset for the managed VM.
+The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. All cases in a job share a working directory. The VM accepts no persistent `--prefix` and no files from the host user's current directory. `run` supports version and help requests in this mode. Use `test` for full workloads. Leave `DARLING_BIN` unset for the managed VM.
+
+## Test a released Rust CLI
+
+```sh
+bun mac.ts setup ripgrep --arch both --vm
+bun mac.ts test ripgrep --arch both --artifacts ./results
+bun mac.ts run ripgrep --arch arm64 -- --version
+bun mac.ts run ripgrep --arch native -- --threads 4 -n Darling README.md
+```
+
+The first two commands target an Intel Linux host with the ARM64 VM prerequisites above. For native use, omit `--arch both --vm` from setup and `--arch both` from test. The [pinned release](runner/ripgrep.ts) uses the [ripgrep 16.0.0 archives](https://github.com/BurntSushi/ripgrep/releases/tag/16.0.0) for the selected macOS CPUs and the Linux host. For offline use add the matching `apple-darwin` and `unknown-linux-musl` archives to the setup directory.
+
+Each test checks the release version and compares single-threaded and parallel searches, hidden and ignored files, missing input, no matches and PCRE2 against Linux. The fixture includes UTF-8 text and a filename with spaces. Matching lines are sorted to account for thread scheduling. Duplicates, line numbers, diagnostic bytes and exit codes must match.
 
 ## Test a released Tauri application
 
