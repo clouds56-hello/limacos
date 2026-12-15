@@ -22,6 +22,7 @@ The standard cross-build path uses an installed Linux Rust target. As an offline
 
 ```sh
 # Once, on a connected build machine if dependencies are missing.
+cargo fetch --locked --manifest-path crates/launcher/Cargo.toml
 cargo fetch --locked --manifest-path crates/macho-probe/Cargo.toml
 rustup target add aarch64-unknown-linux-gnu
 

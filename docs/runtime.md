@@ -1,6 +1,6 @@
 # Prepared Linux runner
 
-This directory carries a tested selection of Linux runners for macOS binaries. Check `runtime.lock.json` for the host CPU and included guests. A prepared directory can move to a compatible glibc Linux machine with the same host CPU. Bun runs the CLI. No Cargo build is needed.
+This developer toolkit includes prebuilt Linux executables, the Bun CLI and test recipes. Check `runtime.lock.json` for the host CPU and included guests. Move the directory as a unit to a compatible glibc Linux machine with the same host CPU. The launcher, guest supervisor and probes in a full package are already compiled.
 
 ```sh
 bun mac.ts doctor
@@ -8,12 +8,51 @@ bun mac.ts test --artifacts ./results
 bun mac.ts run aapt2 --arch arm64 -- version
 ```
 
+## Stage once and launch with Rust
+
+Use `stage` to snapshot one application in a new directory. Run these commands from the toolkit with the prerequisites for the requested CPUs installed.
+
+```sh
+bun mac.ts stage aapt2 --arch both --output dist/aapt
+./dist/aapt/mac --verify
+./dist/aapt/mac --arch arm64 -- version
+```
+
+For a macOS release on x86_64 Linux, use the Darling and VM prerequisites below.
+
+```sh
+bun mac.ts setup ripgrep --arch both --vm
+bun mac.ts stage ripgrep --arch both --vm --output dist/rg
+./dist/rg/mac -- --version
+./dist/rg/mac run --vm --input recipes -- --sort path -n bundleId .
+```
+
+Each staged directory contains `mac`, `launch.json` and the selected CPU directories. Move the entire directory. Launching it requires no Bun, Node, Cargo, compilation, recipe parser or download. `bun mac.ts run` remains available for one-off launches and makes a temporary package. Stage again to pick up new code, assets, compatibility libraries or runtime versions.
+
+| Option | Behavior |
+| --- | --- |
+| `--verify` | Checks the launcher and all staged CPUs without booting or starting the application. Combine with `--arch` to check one CPU |
+| `--arch auto` | Uses the native build when present, otherwise the only staged CPU. Select a specific build with `native`, `arm64` or `x86_64` |
+| `--vm` | Selects an ARM64 Darling VM staged on an Intel host |
+| `--prefix directory` | Overrides native Darling state for this launch. A VM always boots with new state |
+| `--input directory` | Copies regular files and directories, including hidden files, into a CLI VM |
+| `--collect file --artifacts directory` | Copies a named guest file out on success. Repeat `--collect` to retrieve several files |
+| `--` | Forwards the remaining arguments literally to the app |
+
+The launcher resolves package files relative to itself. File arguments and relative prefix paths resolve from the caller's working directory. Native Darling needs an installed runtime. Set `MAC_RUNNER_HOME` to the directory containing `darling` and `prefixes` when running elsewhere. Without an override, `mac` checks for `.mac-runner` in the launch directory and its ancestors. An external Darling package uses `DARLING_BIN` or `darling` on PATH. A standalone file is copied by itself. Use a complete `.app` to include its resources and bundled libraries.
+
+The VM image includes a Linux kernel, Darling, the application and any required adapters. Stage graphics on a headless system with the relevant development libraries installed. Launch live windows with a Linux display and Qt 6 Widgets. Install `qemu-system-aarch64` or set `QEMU_SYSTEM_AARCH64`. For guest CLI runs, leave space in `TMPDIR` for a private working copy of the image. The launcher appends arguments and files there and leaves the staged image untouched.
+
+Use only trusted applications, packages and runtime directories. SHA-256 checks detect changes relative to the manifest. A person who can replace both the manifest and the executable can also replace those checks. A native Darling prefix can access host files. The staged directory may contain the application and third-party runtime files. Review their licenses before sharing.
+
+## Developer prerequisites
+
 - `test` defaults to the CPUs and GUI support declared by this package. Pass `--arch both` to require both CPUs. Missing executables and checksum mismatches fail the requested tests.
 - For AAPT2 use `unzip` and an Apktool 3.0.2 JAR containing the exact builds listed in `crates/macho-probe/fixtures.sha256`. Set `APKTOOL_JAR` to its path. Alternatively, provide a pinned macOS executable directly with `bun mac.ts test ./aapt2 --arch arm64` and install `llvm-otool` and `llvm-lipo`.
 - Intel hello samples require Go with its Mach-O test files. Use `bun mac.ts test aapt2` to run only the resource compiler.
 - Translated ARM64 executions need `qemu-aarch64` and an ARM64 glibc sysroot. Set `AARCH64_SYSROOT` for a custom sysroot location. The reverse direction uses `qemu-x86_64` and `X86_64_SYSROOT` and remains unverified on ARM64 hardware.
 - The counter needs Qt 6 Widgets, Qt Test and the offscreen platform plugin on the host. Use `bun mac.ts run counter` for an interactive Linux desktop window when included.
-- For a trusted external bundle, install `plistutil` and the LLVM tools. Use `bun mac.ts plan ./Example.app` before launch. Install managed Darling with `bun mac.ts setup darling` (curl, GNU tar, xz) and use `bun mac.ts test aapt2 --runtime darling --arch native` to verify it. Managed execution needs an ordinary user, `flock` and working Unix credential sockets. `MAC_RUNNER_HOME` overrides storage under `.mac-runner`. An explicit `DARLING_BIN` selects an unmanaged external launcher instead.
+- For a trusted external bundle, install `plistutil` and the LLVM tools. Use `bun mac.ts plan ./Example.app` before launch. Install managed Darling with `bun mac.ts setup darling` (curl, GNU tar, xz) and use `bun mac.ts test aapt2 --runtime darling --arch native` to verify it. Managed execution needs an ordinary user and working Unix credential sockets. `MAC_RUNNER_HOME` overrides storage under `.mac-runner`. An explicit `DARLING_BIN` selects an unmanaged external launcher.
 - To test AAPT2 on both Darling CPUs from Intel Linux, use `bun mac.ts setup darling --arch both --vm`, then `bun mac.ts test aapt2 --runtime darling --arch both`. The ARM64 guest needs `qemu-system-aarch64`, GNU cpio and find, `aarch64-linux-gnu-gcc`, ARM64 static libc, libgcc and libstdc++. It uses 5 GiB guest RAM, about 470 MiB for the image cache and another 1 GiB temporary disk.
 - For a Rust CLI test, `bun mac.ts setup ripgrep --arch both --vm` installs the two macOS releases and a matching Linux reference. Use `bun mac.ts test ripgrep --arch both` to compare parallel traversal, ignored files, error handling and PCRE2.
 - To search a copy of the recipes with the translated ARM64 binary, use `bun mac.ts run ripgrep --vm --input recipes -- --sort path -n bundleId .`. Only copy trusted data. Hidden files are included. Use regular files and directories, up to 4,096 entries, 32 levels and 64 MiB.
@@ -36,6 +75,8 @@ bun mac.ts run aapt2 --arch arm64 -- version
 After the corresponding setup above, use `bun mac.ts check examples/rust-app --recipe recipes/color-notes.json --artifacts ./results` for a temporary build, signature verification and window test. Add `--arch both` on Intel Linux to test the same universal product on Intel and translated ARM64. The report retains the verification details and test results. Use `build` for a product you want to keep. The sample recipes also cover the Rust CLI, Tauri, Flutter and iOS projects. Only build source code you trust.
 
 To verify a full installation on Intel Linux, run `bun tests/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 24 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow tens of minutes for the guests.
+
+Run `bun tests/verify-launch.ts` on a full two-CPU toolkit to check the staged probe, Qt counter, relocation and rejection of altered files. Add `--vm` on Intel Linux to compare the two ripgrep builds and collect a resource archive from macOS AAPT2. The harness restricts the staged process's executable search path to QEMU.
 
 Full ARM64 window packages include a native Linux guest session supervisor. The Bun worker in the guest is used only for automated desktop tests. Interactive runs use the compiled supervisor and the private display client.
 

@@ -4,14 +4,27 @@
 
 ## Who owns each part
 
-The developer runner owns app discovery, architecture selection, per-app setup, test recipes, prepared runtimes and reports. An operating-system runtime supplies Darwin services and frameworks. CPU translation is a separate capability of each runtime. A translator can execute instructions but cannot supply the missing frameworks.
+The Bun tools inspect projects, select targets, install dependencies, compile compatibility libraries and run automated checks. The Rust launcher owns execution of a staged application. Darling supplies Darwin services and frameworks. CPU translation handles the instruction set separately.
 
 | Layer | Implemented locally | Next evidence needed |
 | --- | --- | --- |
-| Developer workflow | Bun CLI, JSON recipes, pinned Darling setup, persistent app prefixes, prepared Linux runners, exit codes and saved test evidence | Repeat the two-launch DeepHUD test on another Linux system |
+| Developer workflow | Bun CLI, JSON recipes, pinned setup, reusable developer tools and per-app launch directories | Repeat the two-launch DeepHUD test on another Linux system |
+| Launch | Rust host CLI with verified payloads, native Darling prefixes, probe selection, QEMU and guest file transfer | Verify on a physical ARM64 Linux host |
 | macOS API compatibility | Rust probe for reviewed inputs and a controlled GUI. Unmodified AAPT2 produced identical resources under the probe and Darling | Both DeepHUD builds with their compatibility libraries passed mouse, tray and session recovery checks. Test further Tauri bundles separately |
 | CPU | Native x86_64, [QEMU Linux user mode](https://www.qemu.org/docs/master/user/main.html) for the ARM64 probe, and full ARM64 Linux under QEMU for Darling | Native ARM64 Linux, then the reverse direction on that machine |
 | Application builds | Linked, packaged and ad hoc signed universal Rust, Tauri and Flutter applications without Xcode | Publisher identity, notarization and target-device checks remain distinct |
+
+### Launch boundary
+
+The [staging command](../tools/packaging/stage.ts) writes a Linux executable and a versioned manifest beside the selected CPU payloads. A native build carries the app, its required adapters and the expected Darling build and hashes. A VM build carries a kernel, an initramfs and, for a live window, a Qt viewer. A probe build carries its Linux loader and either the reviewed guest or the counter renderer. Staging runs `mac --verify` before publishing the directory.
+
+The [host launcher](../crates/launcher/src/main.rs) reads the manifest beside its own executable. It checks the selected tree, hashes, relative links and ELF CPUs. Native Darling sessions use a private home and an exclusive directory lock. The [VM launcher](../crates/launcher/src/vm) appends a fresh archive of input files and arguments to a temporary copy for CLI runs. The guest can return bytes only for host-selected output names. Application output and exit codes pass back to the caller.
+
+The developer command `run` prepares the same format temporarily. It keeps the original native file in place so relative resources still work. Interactive images use a [Rust supervisor](../crates/guest-session/src/main.rs) and a [native display client](../native/display/client.c). The [automated desktop worker](../tools/testing/desktop-worker.ts) is included only in test images.
+
+The [launch test](../tests/verify-launch.ts) moves the staged directories and restricts executable lookup to QEMU. On Intel Linux, both probe builds ran the resource compiler and counter. Native and translated ripgrep returned identical matches. AAPT2 returned the expected ZIP. A changed payload failed both verification and normal launch. We also exercised all four sample apps through their staged ARM64 viewers and the three macOS samples through native Darling.
+
+We separately cross-compiled the Linux launcher for `aarch64-unknown-linux-gnu`. Under QEMU user mode it verified a staged ARM64 payload, but the nested process exited 127. In a full ARM64 Linux VM we ran the same launcher as an ordinary guest user with two ARM64-only manifests. It verified and ran the AAPT2 probe, then verified managed Darling and ran macOS ripgrep 16.0.0 with NEON. Both commands returned zero. This covered virtual ARM64 Linux. Physical hardware and Intel translation on an ARM64 host still need testing.
 
 ### What actually ran
 

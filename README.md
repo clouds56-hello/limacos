@@ -10,7 +10,7 @@ Run the same development checks against ARM64 and Intel macOS binaries. The runn
 
 ## Try it
 
-Use Bun on Linux. `doctor` shows local dependencies and available CPU paths. The source runner uses Cargo offline with locked dependencies. [Prepare the toolchain](crates/macho-probe/README.md#reproduce) if a build dependency is missing.
+Use Bun on Linux for setup, builds, staging and tests. The [Rust launcher](crates/launcher) runs a staged application without Bun, Node, Cargo or a compiler. `doctor` shows local dependencies and CPU paths. From source, [prepare the toolchain](crates/macho-probe/README.md#reproduce) once. Local builds use locked Cargo dependencies offline.
 
 ```sh
 bun mac.ts doctor
@@ -33,6 +33,46 @@ bun mac.ts run counter --arch arm64
 | ![Counter at 00](crates/macho-probe/evidence/start.png) | ![Counter at 02](crates/macho-probe/evidence/two.png) |
 
 The guest owns the count, button callbacks and layout. A native Qt helper renders widgets. The headless test clicks the buttons, checks `00 → 01 → 02 → 01 → 00` and waits for a guest-initiated quit. This covers a small Objective-C interface.
+
+## Launch without Bun
+
+Stage one trusted application in a new directory. The directory contains a Linux executable named `mac`, a relative `launch.json` manifest and one payload directory per CPU. The launcher selects the native CPU when available. Pass application arguments after `--`.
+
+```sh
+bun mac.ts stage aapt2 --arch both --output dist/aapt
+./dist/aapt/mac --verify
+./dist/aapt/mac --arch arm64 -- version
+./dist/aapt/mac --arch x86_64 -- version
+```
+
+For a real macOS command on x86_64 Linux, install the [ARM64 VM prerequisites](#run-arm64-darling-on-intel-linux) and [ripgrep](#test-a-released-rust-cli) first.
+
+```sh
+bun mac.ts setup ripgrep --arch both --vm
+bun mac.ts stage ripgrep --arch both --vm --output dist/rg
+./dist/rg/mac -- --version
+./dist/rg/mac --vm --input recipes -- --sort path -n bundleId .
+```
+
+For a window, stage the built bundle with its recipe. This example uses the [Trail Kit iOS sample](#build-and-test-an-arm64-ios-application).
+
+```sh
+bun mac.ts stage "./dist/Trail Kit.app" --recipe recipes/trail-kit.json --vm --output dist/trail
+./dist/trail/mac
+```
+
+The existing `bun mac.ts run` command prepares a temporary launch and calls the same Rust executable. A one-off native run uses the original executable and its neighboring resources. A permanent `stage` takes a snapshot. Stage into a new directory after changing the application.
+
+| Selected path | What remains necessary at launch |
+| --- | --- |
+| Native probe | Compatible Linux libraries. The counter also needs Qt |
+| Translated probe | QEMU user mode and the selected Linux sysroot |
+| Native Darling | The configured external launcher or the pinned managed installation. Desktop apps need a display |
+| ARM64 Darling VM | `qemu-system-aarch64` and enough memory and temporary disk. Live windows also need a Linux desktop and Qt 6 Widgets |
+
+The staged host executable targets the Linux CPU used for staging. `--arch` selects the guest. To reuse a managed installation after moving the directory, set `MAC_RUNNER_HOME` to the installation root containing `darling`. By default `mac` looks for `.mac-runner` alongside itself and then in its parent directories. The VM package carries its own guest runtime. Keep these packages local unless you have reviewed the redistribution terms for everything inside.
+
+`--verify` checks all staged CPUs. A launch checks the selected CPU. Checksums detect changes relative to the trusted manifest. Only stage and run trusted code. See the [package guide](docs/runtime.md) for file transfers, prefix selection and troubleshooting.
 
 ## Check a project after each edit
 
@@ -62,14 +102,18 @@ bun tests/verify.ts ./results/full-run
 
 The suite runs 24 jobs sequentially, including each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow tens of minutes for the ARM64 guests. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
 
+Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPUs. It moves the staged packages, limits executable lookup to QEMU and checks that a changed payload fails verification and execution. Add `--vm` to compare both macOS ripgrep builds and verify a resource ZIP collected from ARM64 Darling.
+
 ## Source layout
 
 | Directory | Responsibility |
 | --- | --- |
-| [crates](crates) | Rust executables, including the Mach-O probe |
+| [crates/launcher](crates/launcher) | Rust host CLI, payload verification, Darling sessions, QEMU and file transfer |
+| [crates/guest-session](crates/guest-session) | Rust supervisor for a live ARM64 guest window |
+| [crates/macho-probe](crates/macho-probe) | Rust Mach-O loader for known inputs |
 | [native](native) | Linux guest initialization, X11 display client and Qt viewer |
 | [compat](compat) | macOS and iOS compatibility code for Flutter, Tauri, UIKit, WebKit and Metal |
-| [tools](tools) | Bun CLI, setup, builds, packaging, ARM64 image preparation and test automation |
+| [tools](tools) | Bun modules grouped by CLI, core utilities, setup, build, profiles, packaging, ARM64 image preparation and testing |
 | [recipes](recipes) | Application identity, build options and test cases |
 | [examples](examples) | Rust, Tauri, Flutter and iOS projects |
 | [tests](tests) | End-to-end verification and reference screenshots |
@@ -84,7 +128,7 @@ The project plays the developer-facing role. The [Winetricks](https://github.com
 | --- | --- | --- | --- |
 | x86_64 | arm64 | `qemu-aarch64` runs the ARM64 Linux loader and its Mach-O guest | AAPT2 and counter passed |
 | x86_64 | x86_64 | Native Intel Linux loader | AAPT2, counter and three legacy inputs passed |
-| arm64 | arm64 | Native ARM64 Linux loader | Planned by the CLI, hardware untested |
+| arm64 | arm64 | Native ARM64 Linux loader | [AAPT2 passed in a full ARM64 Linux VM](docs/feasibility.md#launch-boundary). Hardware untested |
 | arm64 | x86_64 | `qemu-x86_64` with an Intel Linux loader and sysroot | Planned by the CLI, hardware untested |
 
 [QEMU user mode](https://www.qemu.org/docs/master/user/main.html) handles CPU translation for the Linux executable. The [Rust loader](crates/macho-probe/src/loader.rs) selects the corresponding Mach-O slice and adapts the Darwin ABI. The probe accepts only [pinned executables](crates/macho-probe/fixtures.sha256) or the embedded counter. This result does not establish arbitrary ARM64 app support under Darling.
@@ -100,7 +144,7 @@ Runner diagnostics, JSON reports and saved recipe logs redact local account name
 
 ## Reuse a runtime
 
-`prepare` writes to a **new** directory. Move it to a compatible Linux machine of the same host architecture. The copied Bun scripts find the local Linux executables and verify their CPU types and SHA-256 hashes against `runtime.lock.json`. Checksums detect accidental changes. Only use a runtime from a trusted source.
+`prepare` creates a reusable developer toolkit in a **new** directory. It includes the Bun commands, precompiled Rust tools, sample projects and test recipes. Move it to a compatible Linux machine of the same host architecture. The CLI verifies executable CPU types and SHA-256 hashes against `runtime.lock.json`. Use `stage` in either the checkout or this toolkit to produce [a Bun-free launch directory](#launch-without-bun).
 
 ```sh
 bun mac.ts prepare ./runtime --arch both
@@ -108,11 +152,11 @@ bun ./runtime/mac.ts doctor
 bun ./runtime/mac.ts test --artifacts ./results
 ```
 
-The prepared directory needs no Cargo, Rust compiler or C++ compiler. Bun, compatible Linux libraries, Qt for the counter, and the selected translation tools must be available on the destination. Supply the app separately. The directory contains no third-party Mac app, Darling, QEMU, sysroot or SDK. For a smaller command-line setup use `prepare ./runtime-arm --arch arm64 --cli-only` and `bun ./runtime-arm/mac.ts test aapt2 --arch arm64`.
+The prebuilt probes work without Cargo or a C++ compiler. Supply Bun for the developer commands, compatible Linux libraries, Qt for the counter and the selected translation tools. Building applications, compiling compatibility libraries and preparing VM images still require their respective toolchains. The toolkit excludes third-party Mac apps, Darling, QEMU, sysroots and SDKs. For a smaller command-line setup use `bun mac.ts prepare ./runtime-arm --arch arm64 --cli-only` and `bun ./runtime-arm/mac.ts test aapt2 --arch arm64`.
 
 ## Install the pinned Darling runtime
 
-Use [Darling](https://github.com/darlinghq/darling) when you need its loader, services and frameworks. The installer uses the [14 December nightly](https://downloads.darlinghq.org/#/nightly/) `20261214-f201526a82`. This step needs GNU tar, xz and curl. Use an ordinary Linux account with `flock` from util-linux and working Unix credential sockets.
+Use [Darling](https://github.com/darlinghq/darling) when you need its loader, services and frameworks. The installer uses the [14 December nightly](https://downloads.darlinghq.org/#/nightly/) `20261214-f201526a82`. This step needs GNU tar, xz and curl. Use an ordinary Linux account with working Unix credential sockets. Rust locks the prefix directly.
 
 ```sh
 bun mac.ts setup darling
