@@ -8,9 +8,9 @@ The developer runner owns app discovery, architecture selection, per-app setup, 
 
 | Layer | Implemented locally | Next evidence needed |
 | --- | --- | --- |
-| Developer workflow | Bun CLI, JSON recipes, persistent app prefixes for Darling, build and reuse the Linux runners, exit codes and saved test evidence | Run one recipe against two real backends |
-| macOS API compatibility | Small Rust probe for reviewed files and a controlled GUI test. Darling adapter tested with a process that records arguments and environment | Real Darling process, unmodified third-party bundle, visible UI and working callbacks |
-| CPU | Native x86_64 and [QEMU Linux user mode](https://www.qemu.org/docs/master/user/main.html) for ARM64 on the same host | Native ARM64 Linux, then the reverse direction on that machine |
+| Developer workflow | Bun CLI, JSON recipes, pinned Darling setup, persistent app prefixes, prepared Linux runners, exit codes and saved test evidence | Reproduce a desktop interaction in a fresh prefix |
+| macOS API compatibility | Rust probe for reviewed inputs and a controlled GUI. Unmodified AAPT2 produced identical resources under the probe and Darling | Verify a third-party bundle, visible UI and working callbacks |
+| CPU | Native x86_64, [QEMU Linux user mode](https://www.qemu.org/docs/master/user/main.html) for the ARM64 probe, and full ARM64 Linux under QEMU for Darling | Native ARM64 Linux, then the reverse direction on that machine |
 | Application distribution | No dependency on Xcode for these tests | App linking, signing, notarization and target-device checks remain distinct |
 
 ### What actually ran
@@ -31,11 +31,19 @@ A Linux process with the target CPU ABI maps each Mach-O image at its preferred 
 
 The counter tests calls in both directions across the guest ABI. Only widget descriptions, button identifiers and synchronization messages cross a pipe to native Qt. No Qt libraries for the translated CPU are required. Qt handles actual offscreen pointer events. The guest supplies the Objective-C action handlers. A general GUI needs a real dynamic loader, Objective-C runtime, AppKit and other services.
 
-**A translator that works for this probe does not automatically work for Darling.** The [Darling December report](https://blog.darlinghq.org/2026/12/03/steam-webkit-and-the-road-to-mac-os-9/) describes experimental Intel-on-ARM64 execution with [FEX](https://github.com/FEX-Emu/FEX). ARM64-on-Intel is the opposite direction and is described there as planned work. The runner requires matching CPU architectures for Darling until there is a tested path for its loader, server, IPC and child processes.
+**The two ARM64 routes have different requirements.** The [Darling December report](https://blog.darlinghq.org/2026/12/03/steam-webkit-and-the-road-to-mac-os-9/) describes experimental Intel-on-ARM64 execution with [FEX](https://github.com/FEX-Emu/FEX). Our ARM64-on-Intel route runs all of Linux under [QEMU system emulation](https://www.qemu.org/docs/master/system/arm/virt.html). Darling's loader, server, IPC and child processes all see the same ARM64 kernel.
+
+### Darling resource experiment
+
+We pinned the [nightly build](https://downloads.darlinghq.org/#/nightly/) `20261214-f201526a82` including a shared universal Mach-O archive and separate Intel and ARM64 Linux executables. Both include AppKit and WebKit. Native tests run in non-root mode with an exclusive prefix lock. A short-lived link for long prefix names keeps the server socket inside Linux's pathname limit.
+
+For the ARM64 test we append the runtime, test inputs and a [small init program](../experiments/darling/init.c) to a [Debian netboot initramfs](https://deb.debian.org/debian/dists/trixie/main/installer-arm64/20250803+deb13u8/images/). Linux supports [concatenated archives](https://www.kernel.org/doc/html/latest/driver-api/early-userspace/buffer-format.html). Pruning unrelated frameworks keeps the boot image under 1 GiB. Init drops to a guest UID before invoking Darling. The runner checks the reported machine type, receives binary output through a serial protocol and verifies frame order, lengths, command statuses and the shutdown marker. It uses local reference names when writing files. Each output stream or file is limited to 64 KiB. The VM has a ten-minute time limit.
+
+Both routes passed the [six cases](../experiments/macho/aapt2-reference.json), including failure diagnostics, and produced byte-identical files. The resulting ZIP was 2,744 bytes with SHA-256 `0680cee61b3d5cde69ca7d4cc8c1f386abe21b5d592c57d2ae7b87bf0dc6ba6b`. These results concern resource compilation on one Intel Linux machine. They say nothing about graphics in the VM or native ARM64 hardware.
 
 ## What to build next
 
-1. **Benchmark [Darling](https://github.com/darlinghq/darling).** Pin a revision, set `DARLING_BIN` and run `bun mac.ts test aapt2 --runtime darling --arch native --recipe recipes/aapt2.json` on each Linux host. Darling already tackles Mach-O loading, Mach services and Apple framework compatibility. The [3 December project report](https://blog.darlinghq.org/2026/12/03/steam-webkit-and-the-road-to-mac-os-9/) demonstrates macOS VLC and a rendering WebKit build. It also notes build-time constraints for WebKit in CI. Confirm the chosen build includes WebKit. The [June release](https://github.com/darlinghq/darling/releases/tag/v0.1.20260608) predates that report. These are upstream results.
+1. **Check physical ARM64 Linux.** Run `bun mac.ts test aapt2 --runtime darling --arch native` on hardware and compare with the recorded output hashes.
 2. **Test an unmodified GUI bundle.** Use macOS VLC as an upstream control if needed, then [DeepHUD](https://github.com/hktjayaranga/deephud) as the first Tauri target. The project publishes ARM64 and Intel Mac builds plus a Linux reference with checksums. A timer exposes state changes we can measure. Keep the application files unchanged.
 3. **Use each failure to choose the next fix.** Record the first missing library, symbol, selector or service. Reduce it to a small regression test. Prefer a fix in the shared runtime where practical. Evaluate [Cider](https://github.com/overby-me/cider) if its Rust kernel emulation and Wayland backend are a better fit. Its maintainers describe GUI support as early. Review GPL and per-component licenses before incorporating either codebase.
 

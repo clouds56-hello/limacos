@@ -71,6 +71,30 @@ test("a CPU match alone cannot qualify an iOS simulator image for macOS", () => 
   expect(plan(target, "arm64", mockHost("arm64"), "run").missing.join()).toContain("iOS Simulator");
 });
 
+test("the whole-system Darling guest is independent of user-mode QEMU and the native launcher", async () => {
+  const host = mockHost("x86_64");
+  host.tools.darling = null;
+  host.platforms[0].missing.push("qemu-aarch64");
+  host.armGuest = {
+    emulator: "qemu-system-aarch64", compiler: "gcc", libraries: [], kernel: "linux", initrd: "initrd",
+    runtime: { build: "vm-test", arch: "arm64", sha256: "a".repeat(64), launcher: "darling",
+      system: "system", frameworks: [] }, missing: [],
+  };
+  const target = await resolveTarget("aapt2");
+  const options = { runtime: "darling" } as const;
+  const route = plan(target, "arm64", host, "test", options);
+  expect(route).toMatchObject({
+    translator: "qemu-system-aarch64", vm: "linux-arm64", managedBuild: "vm-test", missing: [],
+  });
+  expect(route.prefix).toBeUndefined();
+  expect(plan(target, "arm64", host, "run", { ...options, prefix: "local" }).missing.join()).toContain("disposable");
+  expect(plan({ ...target, sha256: "b".repeat(64) }, "arm64", host, "test", options).missing.join())
+    .toContain("No verified Darling translator");
+  host.armGuest.missing.push("missing boot files");
+  expect(plan(target, "arm64", host, "test", options).missing).toEqual(["missing boot files"]);
+  expect(plan(target, "x86_64", host, "test", options).missing.join()).toContain("launcher");
+});
+
 test("the DeepHUD recipe matches the plists shipped in both v1.0.0 macOS archives", () => {
   // The base Tauri configuration uses a different identifier from the release plists.
   const recipe = readRecipe(join(import.meta.dir, "../recipes/deephud.json"));

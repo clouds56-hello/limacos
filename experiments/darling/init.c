@@ -1,0 +1,195 @@
+// PID 1 for the disposable ARM64 Linux guest. The host supplies one verified
+// executable, a working tree and NUL-separated argument vectors in the initrd.
+// Only the guest console connects the two systems. No shell parses the cases.
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define HOME "/guest"
+#define APP "/input/aapt2"
+#define MAX_DATA 65536
+#define MAX_ARGS 128
+
+static void fail(const char *why) {
+    perror(why);
+    _exit(125);
+}
+
+static void write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (!f || fputs(text, f) == EOF || fclose(f) != 0) fail("write guest configuration");
+}
+
+static int wait_child(pid_t child) {
+    if (child < 0) fail("fork");
+    for (;;) {
+        int status;
+        pid_t pid = waitpid(-1, &status, 0);
+        if (pid == -1 && errno != EINTR) fail("wait");
+        if (pid != child) continue; // PID 1 also reaps orphaned processes.
+        if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) {
+            puts("MR1 TIMEOUT");
+            return 124;
+        }
+        return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    }
+}
+
+static void redirect(const char *path, int stream) {
+    int fd = open(path, O_WRONLY | O_TRUNC | O_CREAT | O_NOFOLLOW, 0600);
+    if (fd < 0 || dup2(fd, stream) < 0) fail("redirect");
+    close(fd);
+}
+
+static int run(char *const argv[], int capture, unsigned timeout_ms) {
+    pid_t child = fork();
+    if (child == 0) {
+        if (capture) {
+            redirect(HOME "/stdout", STDOUT_FILENO);
+            redirect(HOME "/stderr", STDERR_FILENO);
+        }
+        if (timeout_ms) {
+            struct itimerval timer = { .it_value = {
+                .tv_sec = timeout_ms / 1000, .tv_usec = (timeout_ms % 1000) * 1000,
+            }};
+            if (setitimer(ITIMER_REAL, &timer, NULL)) fail("guest timer");
+        }
+        execvp(argv[0], argv);
+        fail("exec");
+    }
+    return wait_child(child);
+}
+
+static size_t read_file(const char *path, unsigned char *data, size_t limit) {
+    FILE *f = fopen(path, "rb");
+    if (!f) fail("open guest file");
+    size_t size = fread(data, 1, limit, f);
+    if (ferror(f) || fgetc(f) != EOF || fclose(f)) fail("read guest file or size limit");
+    return size;
+}
+
+// Hex makes stdout, stderr and the small binary resources transparent to
+// the serial console's line discipline. The host rejects incomplete frames.
+static void emit(const char *type, unsigned index, const char *path) {
+    unsigned char data[MAX_DATA];
+    size_t n = read_file(path, data, sizeof(data));
+    printf("MR1 %s %u %zu ", type, index, n);
+    for (size_t i = 0; i < n; ++i) printf("%02x", data[i]);
+    puts("");
+}
+
+static int output_count(void) {
+    DIR *dir = opendir("out");
+    if (!dir && errno == ENOENT) return 0;
+    if (!dir) fail("output directory");
+    int count = 0;
+    struct dirent *item;
+    while ((item = readdir(dir)) != NULL) {
+        if (strcmp(item->d_name, ".") && strcmp(item->d_name, "..")) ++count;
+    }
+    closedir(dir);
+    return count;
+}
+
+static void run_case(unsigned index, const char *file) {
+    unsigned char data[MAX_DATA];
+    size_t size = read_file(file, data, sizeof(data));
+    char *argv[MAX_ARGS + 4] = {"darling", "exec", APP};
+    unsigned count = 3;
+    // Four little-endian bytes followed by the argument vector.
+    unsigned timeout;
+    if (size < sizeof(timeout)) fail("case header");
+    memcpy(&timeout, data, sizeof(timeout));
+    for (size_t i = sizeof(timeout); i < size;) {
+        if (count == MAX_ARGS + 3 || data[size - 1] != 0) fail("argument vector");
+        argv[count++] = (char *)&data[i];
+        i += strlen((char *)&data[i]) + 1;
+    }
+    int status = run(argv, 1, timeout);
+    printf("MR1 CASE %u %d %d\n", index, status, output_count());
+    emit("STDOUT", index, HOME "/stdout");
+    emit("STDERR", index, HOME "/stderr");
+}
+
+static int workload(void) {
+    if (setgroups(0, NULL) || setgid(1000) || setuid(1000) || chdir(HOME)) fail("guest identity");
+    if (clearenv() ||
+        setenv("PATH", "/arm64/bin:/bin:/sbin:/usr/bin:/usr/sbin", 1) ||
+        setenv("HOME", HOME, 1) || setenv("USER", "guest", 1) ||
+        setenv("XDG_RUNTIME_DIR", HOME, 1) || setenv("DPREFIX", HOME "/prefix", 1) ||
+        setenv("DARLING_NONROOT", "1", 1) || setenv("TZ", "UTC", 1) || setenv("LANG", "C", 1))
+        fail("guest environment");
+    if (run((char *[]){"cp", "-R", "/input/work", "work", NULL}, 0, 0) || chdir("work"))
+        fail("work directory");
+    if (run((char *[]){"darling", "--help", NULL}, 1, 0)) fail("prefix setup");
+    int arch = run((char *[]){"darling", "shell", "uname", "-m", NULL}, 1, 0);
+    emit("MACHINE", 0, HOME "/stdout");
+    if (arch) {
+        emit("ERROR", 0, HOME "/stderr");
+        return arch;
+    }
+
+    char path[64];
+    for (unsigned i = 0; ; ++i) {
+        snprintf(path, sizeof(path), "/input/case-%u", i);
+        if (access(path, F_OK)) break;
+        run_case(i, path);
+    }
+    if (run((char *[]){"darling", "shutdown", NULL}, 0, 0)) fail("Darling shutdown");
+
+    FILE *files = fopen("/input/outputs", "r");
+    if (!files) fail("output manifest");
+    char name[256];
+    unsigned index = 0;
+    while (fgets(name, sizeof(name), files)) {
+        name[strcspn(name, "\n")] = 0;
+        emit("FILE", index++, name);
+    }
+    fclose(files);
+    return 0;
+}
+
+static int boot(void) {
+    struct utsname system;
+    if (uname(&system) || strcmp(system.machine, "aarch64")) return 1;
+    if (mount("proc", "/proc", "proc", 0, NULL) || mount("sysfs", "/sys", "sysfs", 0, NULL))
+        return 1;
+    mkdir("/dev/pts", 0755);
+    mkdir("/dev/shm", 01777);
+    if (mount("devpts", "/dev/pts", "devpts", 0, "mode=0620,ptmxmode=0666") ||
+        mount("tmpfs", "/dev/shm", "tmpfs", 0, "mode=1777")) return 1;
+    mkdir("/run", 0755);
+    mkdir("/tmp", 01777);
+    if (chmod("/tmp", 01777) || mkdir(HOME, 0700) || chown(HOME, 1000, 1000)) return 1;
+    write_file("/etc/passwd", "root:x:0:0:root:/root:/bin/sh\nguest:x:1000:1000:guest:" HOME ":/bin/sh\n");
+    write_file("/etc/group", "root:x:0:\nguest:x:1000:\n");
+    write_file("/etc/hosts", "127.0.0.1 localhost\n");
+    pid_t child = fork();
+    if (child == 0) exit(workload());
+    return wait_child(child);
+}
+
+int main(void) {
+    if (getpid() != 1) return 1;
+    if (mount("devtmpfs", "/dev", "devtmpfs", 0, NULL)) return 1;
+    int console = open("/dev/console", O_RDWR);
+    if (console < 0) return 1;
+    for (int fd = 0; fd < 3; ++fd) if (dup2(console, fd) < 0) return 1;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    int status = boot();
+    printf("MR1 END %d\n", status);
+    reboot(RB_POWER_OFF);
+    return 1;
+}

@@ -65,13 +65,18 @@ export function readRecipe(path: string): Recipe {
 }
 
 export type Launch = { cmd: string[]; input?: Buffer; env: NodeJS.ProcessEnv };
+type Batch = (cwd: string, args: string[][], timeouts: number[]) => ReturnType<typeof capture>[];
 
-export function checkRecipe(recipe: Recipe, launch: Launch, report: Evidence, artifacts?: string) {
+export function checkRecipe(recipe: Recipe, launch: Launch | Batch, report: Evidence, artifacts?: string) {
   assert.ok(recipe.checks?.length, "This recipe only describes a manual test");
   const checks = recipe.checks;
   temporary(cwd => {
+    const batch = typeof launch === "function"
+      ? launch(cwd, checks.map(check => check.args), checks.map(check => check.timeoutMs ?? 15_000)) : undefined;
+    if (batch) assert.equal(batch.length, checks.length, "Missing recipe results");
     for (const [index, check] of checks.entries()) {
-      const r = capture([...launch.cmd, ...check.args], cwd, launch.env, launch.input, check.timeoutMs);
+      const r = typeof launch === "function" ? batch![index]
+        : capture([...launch.cmd, ...check.args], cwd, launch.env, launch.input, check.timeoutMs);
       for (const stream of ["stdout", "stderr"] as const) {
         const file = (index + 1) + "." + stream;
         // Match the original bytes below, then publish only sanitized text.

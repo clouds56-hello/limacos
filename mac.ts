@@ -4,6 +4,7 @@ import { inspect } from "./experiments/macho/inspect";
 import { architectures, chooseArch, doctor, type Health } from "./runner/platform";
 import { prepare } from "./runner/prepare";
 import { setupDarling } from "./runner/darling";
+import { setupArmGuest } from "./runner/arm-guest";
 import { buildProbe } from "./runner/probe";
 import { execute } from "./runner/launch";
 import { plan, resolveTarget, type Plan } from "./runner/plan";
@@ -15,7 +16,7 @@ import { runTests, type Job } from "./runner/test";
 const help = `Run Mac applications and compatibility checks on Linux
 
   bun mac.ts doctor [--json]
-  bun mac.ts setup darling [--arch native|both] [--from directory] [--json]
+  bun mac.ts setup darling [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts inspect <file|bundle.app>
   bun mac.ts plan <target> [options]
@@ -29,6 +30,7 @@ Targets
 Options
   --arch      arm64 | x86_64 | native | auto | both (plan, test, setup or prepare)
   --from      install pinned Darling archives offline from a local directory
+  --vm        include pinned Linux boot files for the ARM64 AAPT2 guest
   --runtime   probe | darling (default selects by executable)
   --recipe    JSON file with identity checks and test cases
   --prefix    Darling prefix directory (default per app and CPU)
@@ -50,6 +52,8 @@ function showHealth(h: Health) {
   }
   console.log("Darling  " + (h.managed ? h.managed.build + "  " + h.managed.arch + "  " + h.managed.frameworks.join(" ")
     : h.darlingError ?? h.tools.darling ?? "missing, use bun mac.ts setup darling"));
+  if (h.armGuest) console.log("ARM64 VM  " + (h.armGuest.missing.length
+    ? "needs " + h.armGuest.missing.join(", ") : "AAPT2 prerequisites found"));
   for (const [group, deps] of Object.entries(h.missing)) {
     if (group === "darling" && !deps.length) continue;
     console.log(group.padEnd(12) + (deps.length ? "needs " + deps.join(", ") : "prerequisites found"));
@@ -88,7 +92,7 @@ export async function main(argv: string[]): Promise<number> {
       help: { type: "boolean", short: "h" }, json: { type: "boolean" },
       arch: { type: "string" }, runtime: { type: "string" }, recipe: { type: "string" },
       prefix: { type: "string" }, artifacts: { type: "string" },
-      from: { type: "string" },
+      from: { type: "string" }, vm: { type: "boolean" },
       "cli-only": { type: "boolean" },
     },
   });
@@ -102,15 +106,19 @@ export async function main(argv: string[]): Promise<number> {
     if (input !== "darling" || values.recipe || values.prefix || values.runtime || values["cli-only"]) {
       throw new Error("Expected setup darling [--arch native|both] [--from directory]");
     }
-    const archs = chooseArch(values.arch ?? "native", [...architectures]);
-    const result = forDisplay(setupDarling(archs, values.from));
+    const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
+    if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
+    const result = forDisplay({
+      ...setupDarling(archs, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
+    });
     if (values.json) print(result);
     else for (const entry of result.builds) {
       console.log((entry.reused ? "Verified" : "Installed") + " Darling " + result.build + "  " + entry.arch);
     }
+    if (!values.json && result.boot) console.log("Verified ARM64 Linux boot files");
     return 0;
   }
-  if (values.from !== undefined) throw new Error("--from is for setup darling");
+  if (values.from !== undefined || values.vm) throw new Error("--from and --vm are for setup darling");
   if (mode === "prepare") {
     if (!input || values.recipe || values.prefix || values.runtime) {
       throw new Error("Expected prepare <new-directory> [--arch both] [--cli-only]");

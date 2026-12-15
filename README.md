@@ -47,7 +47,7 @@ The project plays the developer-facing role. The [Winetricks](https://github.com
 
 - `--arch auto` prefers the host CPU when available. `native` requires the host CPU. An explicit `arm64` or `x86_64` request cannot fall back to another slice.
 - `--arch both` requires both routes in `plan` or `test`. The default built-in suite tests AAPT2 and the counter twice, plus the Intel-only startup samples on x86_64. A blocked job makes the test command fail.
-- `--runtime probe` or `--runtime darling` overrides automatic selection. Unknown apps default to Darling. Direct Darling execution is currently restricted to a matching host and guest CPU. The runtime controls slice selection in universal files.
+- `--runtime probe` or `--runtime darling` overrides automatic selection. Unknown apps default to Darling. A direct Darling launch needs matching host and guest CPUs. The runtime controls slice selection in universal files. On Intel Linux, the ARM64 AAPT2 path boots a separate Linux guest.
 - `test --json` records per-job status, elapsed time, CPU, runtime, translator, checks and output hashes. Exit code 0 means all requested checks passed. A failed or blocked test returns 1. Blocked plans and invalid requests return 2. `run` forwards the guest's exit code.
 
 Runner diagnostics, JSON reports and saved recipe logs redact local account names, hostnames and absolute paths. The `run` command forwards the application's own output unchanged. Review application output and generated files before sharing them.
@@ -82,6 +82,21 @@ The first test runs six cases including invalid resources, then checks the six c
 Default storage is `.mac-runner` beside `mac.ts`. Set `MAC_RUNNER_HOME` to share an installation between checkouts. Budget roughly 300 MB of downloads and 1.6 GB each for the unpacked runtime and each initialized prefix. Save the files in `downloads` for offline installs, since upstream may rotate nightly builds. Use `setup darling --arch both --from ./archives` with the pinned `darling-20261214-f201526a82-{macho,host-x86_64,host-arm64}.tar.xz` files. The default setup only needs the shared archive and the native Linux archive.
 
 Managed launches use Darling's non-root mode, a dedicated home and an exclusive lock on the prefix. The runner stops that prefix's server after the command. It keeps the files for the next run. Use a new `--prefix` for a clean experiment and keep other Darling processes off it.
+
+## Run ARM64 Darling on Intel Linux
+
+The optional [QEMU system emulator](https://www.qemu.org/docs/master/system/arm/virt.html) runs ARM64 Linux, Darling and the original macOS AAPT2 in a disposable guest. Its virtual hardware has four CPUs, 5 GiB RAM, a serial console, no network adapter and no host filesystem mount. This path passed the same resource comparison as native Intel Darling. The current workload is limited to pinned AAPT2 inputs. General applications and GUI bundles still require a matching Linux CPU.
+
+```sh
+bun mac.ts setup darling --arch both --vm
+bun mac.ts plan aapt2 --runtime darling --arch both
+bun mac.ts test aapt2 --runtime darling --arch both --artifacts ./results
+bun mac.ts run aapt2 --runtime darling --arch arm64 -- version
+```
+
+Install `qemu-system-aarch64`, GNU cpio, GNU find, `aarch64-linux-gnu-gcc` with static libc, and an ARM64 sysroot with libgcc and libstdc++. Use `QEMU_SYSTEM_AARCH64` and `AARCH64_SYSROOT` for custom locations. Allow about 1 GiB for a locally checksummed boot image under `images` and another 1 GiB temporary space per run. For offline setup add [the pinned Debian kernel and initramfs](runner/arm-guest.ts) as `debian-linux` and `debian-initrd.gz` to the directory passed to `--from`. Only the boot files are used. No operating system is installed on disk.
+
+The guest checks `uname -m` inside Darling before running any cases. A fresh prefix lasts for one test job. Both built-in checks and `--recipe recipes/aapt2.json` share that job's working directory. The VM accepts no persistent `--prefix` and no files from the host user's current directory. `run` supports `version` and `--help` in this mode. Use `test` for resource compilation. Leave `DARLING_BIN` unset for the managed VM.
 
 ## Bring an application
 

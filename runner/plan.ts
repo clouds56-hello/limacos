@@ -82,7 +82,10 @@ export function plan(
 
   let prefix: string | undefined;
   let translator: string | null = null;
-  const managed = runtime === "darling" ? health.managed : undefined;
+  const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
+    && target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)
+    ? health.armGuest : undefined;
+  const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
   if (runtime === "probe") {
     if (options.prefix) missing.push("Prefixes apply to Darling only");
     if (!known) missing.push("Probe accepts only its pinned binaries");
@@ -93,6 +96,12 @@ export function plan(
       if (platform.prepared && !platform.prepared.window) missing.push("This runtime is CLI-only");
     }
     if (target.suite === "hello") missing.push(...health.missing.hello);
+  } else if (guest) {
+    translator = guest.emulator;
+    missing.push(...guest.missing);
+    if (options.prefix) missing.push("The ARM64 VM always uses a disposable prefix");
+    notes.push("ARM64 Linux VM with managed Darling, no network or host filesystem",
+      "Use test for the resource suite. Interactive run supports version and --help");
   } else {
     if (target.suite === "counter" || target.suite === "hello") missing.push("These fixtures require the probe");
     missing.push(...health.missing.darling);
@@ -105,12 +114,13 @@ export function plan(
     const base = managed ? join(runnerHome(), "prefixes", managed.build) : join(state, "mac-runner", "prefixes");
     prefix = resolve(options.prefix ?? join(base, key, arch));
     if (managed) notes.push("Managed Darling " + managed.build + ", unprivileged mode");
-    notes.push("Darling selects the slice at launch. Cross-CPU Darling launches are disabled");
+    notes.push("Darling selects the slice for a direct launch on this host");
     if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");
   }
 
   return {
     name: target.name, host: health.host, arch, runtime, translator, prefix,
+    vm: guest ? "linux-arm64" : undefined,
     managedBuild: managed?.build,
     runnerSha256: runtime === "probe" ? platform.prepared?.sha256 : managed?.sha256,
     file: target.file, sha256: target.sha256, recipe: recipe?.id,

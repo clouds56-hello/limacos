@@ -4,7 +4,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { darlingArchive, discoverDarling, installation, stripPrivilegedModes } from "./darling";
-import { obtain } from "./download";
+import { cacheAsset, obtain } from "./download";
 import { managedEnvironment, withPrefix } from "./launch";
 import { temporary } from "./process";
 import { sha256 } from "./runtime";
@@ -40,6 +40,25 @@ test("unpacking drops setuid and setgid bits without following guest symlinks", 
     stripPrivilegedModes(tree);
     expect(statSync(executable).mode & 0o7777).toBe(0o755);
     expect(statSync(external).mode & 0o7777).toBe(0o6755);
+  });
+});
+
+test("offline boot file imports preserve the previous cache after a failed verification", () => {
+  temporary(dir => {
+    const home = process.env.MAC_RUNNER_HOME;
+    try {
+      process.env.MAC_RUNNER_HOME = join(dir, "local");
+      const asset = { name: "test-kernel", sha256: sha256("original"), url: "unused" };
+      const input = join(dir, asset.name);
+      writeFileSync(input, "original");
+      const file = cacheAsset(asset, dir);
+      writeFileSync(input, "damaged");
+      expect(() => cacheAsset(asset, dir)).toThrow("mismatch");
+      expect(readFileSync(file, "utf8")).toBe("original");
+    } finally {
+      if (home === undefined) delete process.env.MAC_RUNNER_HOME;
+      else process.env.MAC_RUNNER_HOME = home;
+    }
   });
 });
 

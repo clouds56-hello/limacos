@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { checkBundle, packaged, root } from "./runtime";
 import { discoverDarling } from "./darling";
+import { armGuest } from "./arm-guest";
 
 export const architectures = ["arm64", "x86_64"] as const;
 export type Arch = typeof architectures[number];
@@ -85,6 +86,7 @@ export function doctor() {
   return {
     host: hostArch(),
     managed, darlingError,
+    armGuest: hostArch() === "x86_64" && !process.env.DARLING_BIN ? armGuest() : undefined,
     platforms: archs,
     tools: {
       rust: packaged ? "prepared runtime" : output("rustc", "--version"), bun: Bun.version,
@@ -103,4 +105,5 @@ export function doctor() {
 
 export type Platform = ReturnType<typeof probePlatform>;
 type Doctor = ReturnType<typeof doctor>;
-export type Health = Omit<Doctor, "managed" | "darlingError"> & Partial<Pick<Doctor, "managed" | "darlingError">>;
+type Optional = "managed" | "darlingError" | "armGuest";
+export type Health = Omit<Doctor, Optional> & Partial<Pick<Doctor, Optional>>;

@@ -4,6 +4,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { installation, verifyDarling } from "./darling";
+import { armGuest, runArmGuest } from "./arm-guest";
 import { packagedAapt, sha256 } from "./probe";
 import { capture, temporary } from "./process";
 import type { Launch } from "./recipe";
@@ -89,6 +90,7 @@ export function withLaunch<T>(
   plan: Plan, runner: string[], fn: (launch: Launch) => T,
 ): T {
   if (plan.missing.length) throw new Error(plan.missing.join(", "));
+  if (plan.vm) throw new Error("The ARM64 guest needs a complete workload");
   if (plan.runtime === "probe") {
     const env = { ...process.env };
     if (!plan.file && plan.name === "counter") return fn({ cmd: [...runner, "--window"], env });
@@ -111,7 +113,30 @@ export function withLaunch<T>(
   });
 }
 
+export function virtualAapt(plan: Plan, cwd: string, cases: string[][], outputs: string[], timeouts?: number[]) {
+  const vm = armGuest();
+  if (plan.vm !== "linux-arm64" || plan.missing.length || vm.emulator !== plan.translator ||
+      !vm.runtime || vm.runtime.sha256 !== plan.runnerSha256) {
+    throw new Error("ARM64 guest configuration changed after planning");
+  }
+  const input = plan.file ? readFileSync(plan.file) : packagedAapt("macosx");
+  if (sha256(input) !== plan.sha256) throw new Error("Guest changed after inspection");
+  return runArmGuest(vm, input, cwd, cases, outputs, timeouts);
+}
+
 export function execute(plan: Plan, runner: string[], args: string[]) {
+  if (plan.vm) {
+    if (args.length !== 1 || !["version", "--help"].includes(args[0])) {
+      throw new Error("The ARM64 VM supports version and --help. Use test for resource compilation");
+    }
+    return temporary(cwd => {
+      mkdirSync(join(cwd, "out"));
+      const [result] = virtualAapt(plan, cwd, [args], []).cases;
+      process.stdout.write(result.stdout);
+      process.stderr.write(result.stderr);
+      return result.status;
+    });
+  }
   if (plan.runtime === "probe") {
     if (plan.name === "counter" && args.length) throw new Error("The counter takes no arguments");
     if (args[0] === "--window") throw new Error("Use run counter for the window");

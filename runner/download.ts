@@ -1,4 +1,4 @@
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { root } from "./runtime";
 
@@ -56,5 +56,25 @@ export function obtain(asset: Asset, from?: string) {
     return file;
   } finally {
     rmSync(partial, { force: true, recursive: true });
+  }
+}
+
+// Some assets are needed intact on every launch. Import offline copies into
+// the same cache used for downloads, then publish by rename after verification.
+export function cacheAsset(asset: Asset, from?: string) {
+  const path = obtain(asset, from);
+  const cache = join(runnerHome(), "downloads");
+  const destination = join(cache, asset.name);
+  if (path === destination) return destination;
+  mkdirSync(cache, { recursive: true, mode: 0o700 });
+  const scratch = mkdtempSync(join(cache, ".import-"));
+  try {
+    const file = join(scratch, asset.name);
+    copyFileSync(path, file);
+    verifyHash(file, asset.sha256);
+    renameSync(file, destination);
+    return destination;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
 }

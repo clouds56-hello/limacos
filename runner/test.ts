@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { verify, verifyDarlingAapt } from "../experiments/macho/checks";
-import { withLaunch } from "./launch";
+import { virtualAapt, withLaunch } from "./launch";
 import { buildProbe } from "./probe";
 import { evidence, type Evidence } from "./process";
 import type { Health } from "./platform";
@@ -45,10 +45,17 @@ export function runTests(jobs: Job[], health: Health, destination?: string) {
         runner = binaries.get(arch)!;
       }
       if (recipe) {
-        withLaunch(plan, runner, launch => checkRecipe(recipe, launch, item, dir));
+        if (plan.vm) {
+          checkRecipe(recipe, (cwd, cases, timeouts) => virtualAapt(plan, cwd, cases, [], timeouts).cases, item, dir);
+        } else {
+          withLaunch(plan, runner, launch => checkRecipe(recipe, launch, item, dir));
+        }
       } else {
         const live = health.host === "x86_64" && !health.missing.aapt2.length;
-        if (runtime === "darling" && target.suite === "aapt2") {
+        if (plan.vm) {
+          verifyDarlingAapt((cwd, cases, outputs) => virtualAapt(plan, cwd, cases, outputs),
+            arch, item, dir, live, target.sha256!);
+        } else if (runtime === "darling" && target.suite === "aapt2") {
           withLaunch(plan, runner, launch => verifyDarlingAapt(launch, arch, item, dir, live, target.sha256!));
         } else {
           verify(target.suite!, arch, runner, item, dir, target.file, live);

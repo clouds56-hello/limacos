@@ -5,6 +5,7 @@ import { probeDir as root, hostArch, type Arch } from "../../runner/platform";
 import { packagedAapt, sha256 } from "../../runner/probe";
 import { capture, temporary, type Evidence } from "../../runner/process";
 import type { Launch } from "../../runner/recipe";
+import type { decodeGuest } from "../../runner/arm-guest";
 
 export type Suite = "hello" | "aapt2" | "counter";
 
@@ -110,19 +111,22 @@ function checkAapt(ctx: Context, live: boolean, file?: string) {
   compareAapt(ctx, live, (args, cwd) => run([...probe, ...args], cwd, darwin));
 }
 
-export function verifyDarlingAapt(launch: Launch, arch: Arch, report: Evidence, artifacts: string | undefined,
+type VmWorkload = (cwd: string, cases: string[][], outputs: string[]) => ReturnType<typeof decodeGuest>;
+type Command = (args: string[], cwd: string) => ReturnType<typeof capture>;
+
+export function verifyDarlingAapt(launch: Launch | VmWorkload, arch: Arch, report: Evidence, artifacts: string | undefined,
   live: boolean, inputSha256: string) {
   report.inputSha256 = inputSha256;
   temporary(scratch => {
     const ctx = context(arch, [], scratch, report, artifacts);
-    compareAapt(ctx, live, (args, cwd) =>
-      capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000));
+    if (typeof launch === "function") compareAapt(ctx, live, { vm: launch });
+    else compareAapt(ctx, live, (args, cwd) => capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000));
   });
 }
 
 // Keep the resource workload identical across backends. Only the probe
 // exposes loader traces and enforces the embedded input allowlist.
-function compareAapt(ctx: Context, live: boolean, execute: (args: string[], cwd: string) => ReturnType<typeof capture>) {
+function compareAapt(ctx: Context, live: boolean, execute: Command | { vm: VmWorkload }) {
   const { scratch, run, result: report } = ctx;
   // The Linux build in the JAR is x86_64 only. A native ARM64 machine
   // should never need Intel emulation just to check its own binaries.
@@ -145,12 +149,16 @@ function compareAapt(ctx: Context, live: boolean, execute: (args: string[], cwd:
     mkdirSync(join(dir, "out"));
   }
   assert.equal(baseline.steps.length, 6);
-  for (const {args, status, stderrSha256} of baseline.steps) {
-    const guest = execute(args, guestDir);
+  const files = Object.keys(baseline.outputs);
+  const vm = typeof execute === "function" ? undefined : execute.vm(guestDir, baseline.steps.map(s => s.args), files);
+  if (vm) report.checks.push("Darling reports arm64 in the isolated Linux VM");
+  for (const [index, {args, status, stderrSha256}] of baseline.steps.entries()) {
+    const guest = typeof execute === "function" ? execute(args, guestDir) : vm!.cases[index];
     assert.equal(guest.status, status, guest.stderr.toString());
     assert.equal(guest.stdout.length, 0);
     assert.equal(sha256(guest.stderr), stderrSha256, guest.stderr.toString());
-    if (status !== 0) assert.deepEqual(readdirSync(join(guestDir, "out")), []);
+    const count = vm ? vm.cases[index].count : readdirSync(join(guestDir, "out")).length;
+    assert.equal(count, index < 4 ? 0 : 6, "Unexpected resource count after " + args.join(" "));
     if (live) {
       const linux = run([reference, ...args], nativeDir);
       assert.equal(linux.status, status, linux.stderr.toString());
@@ -160,7 +168,12 @@ function compareAapt(ctx: Context, live: boolean, execute: (args: string[], cwd:
     }
     report.checks.push("aapt2 " + args.join(" ") + " (exit " + status + ")");
   }
-  const files = Object.keys(baseline.outputs);
+  if (vm) {
+    for (const [index, name] of files.entries()) {
+      assert.equal(sha256(vm.files[index]), baseline.outputs[name], "different hash for " + name);
+      writeFileSync(join(guestDir, name), vm.files[index]);
+    }
+  }
   const individual = files.filter(file => file.startsWith("out/")).map(file => file.slice(4)).sort();
   assert.equal(individual.length, 6);
   assert.deepEqual(readdirSync(join(guestDir, "out")).sort(), individual);
