@@ -41,22 +41,38 @@ static void send_bytes(const void *data, size_t left) {
     }
 }
 
+// Xvfb has no window manager. An app can move its main window partly off
+// screen during a drag or resize. Keep the whole client area accessible to
+// both XGetImage and the window-relative pointer events.
+static void locate(XWindowAttributes *attr, int *x, int *y) {
+    Window child;
+    for (int moves = 0; ; ++moves) {
+        if (!XGetWindowAttributes(display, window, attr) || attr->depth != 24 ||
+            attr->width <= 0 || attr->width > MAX_WIDTH || attr->height <= 0 || attr->height > MAX_HEIGHT)
+            fail("unsupported window bounds or depth");
+        if (attr->map_state != IsViewable) exit(0);
+        if (!XTranslateCoordinates(display, window, attr->root, 0, 0, x, y, &child))
+            fail("cannot locate window on private display");
+        int right = MAX_WIDTH - attr->width, bottom = MAX_HEIGHT - attr->height;
+        int left = *x < 0 ? 0 : *x > right ? right : *x;
+        int top = *y < 0 ? 0 : *y > bottom ? bottom : *y;
+        if (left == *x && top == *y) return;
+        if (moves == 2) fail("cannot keep window on private display");
+        // The move is relative to the parent, while the capture uses root
+        // coordinates. Re-read after moving in case the size also changed.
+        XMoveWindow(display, window, attr->x + left - *x, attr->y + top - *y);
+    }
+}
+
 // A single frame stays in flight. A new screen read requires an explicit
 // request, so a slow or minimized viewer cannot queue unlimited pixels.
 static void frame(void) {
     XWindowAttributes attr;
-    if (!XGetWindowAttributes(display, window, &attr) || attr.depth != 24 ||
-        attr.width <= 0 || attr.width > MAX_WIDTH || attr.height <= 0 || attr.height > MAX_HEIGHT)
-        fail("unsupported window bounds or depth");
-    if (attr.map_state != IsViewable) exit(0);
+    int x, y;
+    locate(&attr, &x, &y);
     FrameHeader header = { FRAME_MAGIC, attr.width, attr.height, 4u * attr.width * attr.height };
     // XGetImage on a window has undefined pixels wherever a tooltip or
     // another popup obscures it. Read its visible rectangle from Xvfb.
-    int x, y;
-    Window child;
-    if (!XTranslateCoordinates(display, window, attr.root, 0, 0, &x, &y, &child) ||
-        x < 0 || y < 0 || x + attr.width > MAX_WIDTH || y + attr.height > MAX_HEIGHT)
-        fail("window moved outside the private display");
     XImage *image = XGetImage(display, attr.root, x, y, attr.width, attr.height, AllPlanes, ZPixmap);
     if (!image || image->bits_per_pixel != 32 || image->bytes_per_line != attr.width * 4 ||
         image->byte_order != LSBFirst || image->red_mask != 0xff0000 ||
