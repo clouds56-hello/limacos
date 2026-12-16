@@ -102,7 +102,10 @@ fn serve(title: &str, args: &[String]) -> io::Result<i32> {
             if !code.success() {
                 return Err(Error::other("display channel stopped"));
             }
-            deadline = Some(Instant::now() + Duration::from_secs(30));
+            // Chromium can take over 30 seconds to finish quitting under
+            // translation. Keep waiting for the real process status after
+            // the X window goes away, with a limit for apps left running.
+            deadline = Some(Instant::now() + Duration::from_secs(180));
         }
         sleep(Duration::from_millis(100));
     }
