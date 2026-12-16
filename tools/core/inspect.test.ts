@@ -21,9 +21,9 @@ test("inspect a synthetic bundle without running either of its two executables",
     mkdirSync(macos, { recursive: true });
     mkdirSync(helper);
     writeFileSync(join(macos, "Test App"), goFixture("clang-amd64-darwin-exec-with-rpath"));
-    writeFileSync(join(helper, "Universal"), goFixture("fat-gcc-386-amd64-darwin-exec"));
+    writeFileSync(join(helper, "Demo Helper (GPU)"), goFixture("fat-gcc-386-amd64-darwin-exec"));
     writeFileSync(join(helper, "data.txt"), "not an image");
-    symlinkSync("Universal", join(helper, "Link"));
+    symlinkSync("Demo Helper (GPU)", join(helper, "Link"));
     const xml = '<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Test App</string></dict></plist>';
     writeFileSync(info, xml);
     const result = await inspect(app);
@@ -32,6 +32,7 @@ test("inspect a synthetic bundle without running either of its two executables",
       { arch: "x86_64", entry: "LC_MAIN", platform: "macOS", minOS: "10.12", rpaths: [expect.stringMatching(/\/rpath$/)] },
     ]);
     expect(result.embedded).toHaveLength(1);
+    expect(result.embedded[0].name).toBe("Contents/Helpers/Demo Helper (GPU)");
     expect(result.embedded[0].slices.map(s => s.arch).sort()).toEqual(["i386", "x86_64"]);
     expect(result.embedded[0].slices[1].entry).toBe("LC_UNIXTHREAD");
 

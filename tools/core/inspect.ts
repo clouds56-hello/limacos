@@ -25,7 +25,9 @@ const legacy: Record<string, string> = {
 };
 
 function slice(path: string, arch: string) {
-  const dump = readTool(["llvm-otool", "-arch", arch, "-l", path]);
+  // Electron and Chromium use helper names like "Helper (GPU)". Read
+  // the literal path even when it looks like an archive member.
+  const dump = readTool(["llvm-otool", "-m", "-arch", arch, "-l", path]);
   const blocks = dump.split(/^Load command \d+\s*$/m).slice(1);
   if (!blocks.length) throw new Error("No load commands found in " + path);
   const command = (b: string) => b.match(/^\s*cmd (LC_\w+)/m)?.[1] ?? "";
