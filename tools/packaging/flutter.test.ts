@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setPrivateId } from "./flutter";
+import { setPrivateId } from "./frameworks";
 import { temporary } from "../core/process";
 import { root } from "../core/runtime";
 

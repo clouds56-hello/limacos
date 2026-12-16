@@ -1,10 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { verifyBundle } from "../build/app";
-import { rewriteInstallNames } from "./install-names";
+import { frameworkPaths, prepareFramework } from "./frameworks";
 import { compileGuest, libraryDirectory } from "./compat";
 import type { ManagedDarling } from "../setup/darling";
-import { verifyHash } from "../setup/download";
 import { capture } from "../core/process";
 import type { Arch } from "../core/platform";
 
@@ -14,48 +13,12 @@ const frameworks = [
   ["Network", "network.c", "8c9a1422132543a015072ae619a1dd18b3bd019b33544b0ae297d2a4c5844084"],
 ];
 
-// Model all three links a wrapper exposes to DYLD_FRAMEWORK_PATH.
-export const flutterFrameworks = frameworks.flatMap(([name]) => [
-  name + ".framework/Versions/A/" + name,
-  name + ".framework/Versions/Current/" + name,
-  name + ".framework/" + name,
-]);
-
-// Give a private, thin copy of a pinned Darling framework its own identity.
-// The wrapper re-exports that copy and adds just the missing symbols. A flat
-// namespace would also bind AppKit to the FreeType bundled with PDFium.
-// LLVM's install-name tool rejects LC_SEGMENT_SPLIT_INFO in these libraries.
-export function setPrivateId(file: Buffer, expected: string, replacement: string) {
-  rewriteInstallNames(file, "dylib", (name, identity) => {
-    if (!identity) return;
-    if (name !== expected) throw new Error("Unexpected Darling library identity");
-    return replacement;
-  });
-}
+export const flutterFrameworks = frameworks.flatMap(([name]) => frameworkPaths(name));
 
 function buildWrappers(runtime: ManagedDarling, dir: string, guest: string) {
   for (const [name, source, hash] of frameworks) {
-    const relative = name + ".framework/Versions/A/" + name;
-    const original = join(runtime.system, "System/Library/Frameworks", relative);
-    verifyHash(original, hash);
-    const privateName = name + ".dylib";
-    const thin = join(dir, privateName);
-    const r = capture(["llvm-lipo", "-thin", runtime.arch, original, "-output", thin],
-      dir, { PATH: process.env.PATH }, undefined, 30_000);
-    if (r.status !== 0) throw new Error("Could not select " + runtime.arch + " Darling " + name);
-    const data = readFileSync(thin);
-    const identity = "/System/Library/Frameworks/" + relative;
-    setPrivateId(data, identity, join(guest, privateName));
-    writeFileSync(thin, data);
-
-    const framework = join(dir, name + ".framework");
-    mkdirSync(join(framework, "Versions/A"), { recursive: true });
-    symlinkSync("A", join(framework, "Versions/Current"));
-    symlinkSync("Versions/A/" + name, join(framework, name));
-    compileGuest(runtime, dir, "flutter/" + source, relative, [
-      "-dylib", "-compatibility_version", "1.0", "-current_version", "1.0", "-install_name", identity,
-      "-framework", "CoreFoundation", "-reexport_library", thin,
-    ]);
+    const { file, link } = prepareFramework(runtime, dir, guest, name, hash);
+    compileGuest(runtime, dir, "flutter/" + source, file, [...link, "-framework", "CoreFoundation"]);
   }
 }
 
