@@ -1,0 +1,48 @@
+{
+  "id": "sqlite-search",
+  "inputs": {
+    "notes.json": "[\n  {\"title\":\"Café notes\",\"body\":\"Brewing coffee at home\"},\n  {\"title\":\"Café map\",\"body\":\"Walking tour\"},\n  {\"title\":\"Tea\",\"body\":\"Brewing green tea\"}\n]\n"
+  },
+  "checks": [
+    {
+      "name": "Import JSON into a full-text index with write-ahead logging",
+      "args": [
+        "-batch", "-bail", "notes.db",
+        "PRAGMA journal_mode=WAL; CREATE VIRTUAL TABLE notes USING fts5(title, body); INSERT INTO notes SELECT value ->> 'title', value ->> 'body' FROM json_each(CAST(readfile('notes.json') AS TEXT));"
+      ],
+      "exit": 0,
+      "stdoutEquals": "wal\n",
+      "stderrEquals": ""
+    },
+    {
+      "name": "Reopen the index and highlight a case-insensitive prefix search",
+      "args": [
+        "-batch", "-bail", "-json", "notes.db",
+        "SELECT rowid AS id, highlight(notes, 0, '[', ']') AS title FROM notes WHERE notes MATCH 'cafe AND brew*' ORDER BY rowid;"
+      ],
+      "exit": 0,
+      "stdoutEquals": "[{\"id\":1,\"title\":\"[Café] notes\"}]\n",
+      "stderrEquals": ""
+    },
+    {
+      "name": "Close an uncommitted edit after a duplicate row ID",
+      "args": [
+        "-batch", "-bail", "notes.db",
+        "BEGIN; DELETE FROM notes WHERE rowid=2; INSERT INTO notes(rowid,title) VALUES (1,'Duplicate');"
+      ],
+      "exit": 1,
+      "stdoutEquals": "",
+      "stderrContains": "constraint failed"
+    },
+    {
+      "name": "Check database integrity and verify the original rows",
+      "args": [
+        "-batch", "-bail", "-readonly", "notes.db",
+        "PRAGMA integrity_check; SELECT rowid, title FROM notes ORDER BY rowid;"
+      ],
+      "exit": 0,
+      "stdoutEquals": "ok\n1|Café notes\n2|Café map\n3|Tea\n",
+      "stderrEquals": ""
+    }
+  ]
+}
