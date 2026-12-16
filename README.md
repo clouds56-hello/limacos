@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, [Homebrew FFmpeg and FFprobe](#run-homebrew-ffmpeg-and-ffprobe), an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested three universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application) and [Flutter](#build-a-flutter-widget-application). Physical ARM64 hardware remains untested.
+**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, [28 Homebrew command-line tools](#run-homebrew-command-line-tools), [FFmpeg and FFprobe](#run-homebrew-ffmpeg-and-ffprobe), an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested three universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application) and [Flutter](#build-a-flutter-widget-application). Physical ARM64 hardware remains untested.
 
 **Experimental iOS support.** [Trail Kit](#build-and-test-an-arm64-ios-application) runs its signed ARM64 device executable with a small UIKit adapter in the Linux guest. Both iOS Simulator CPU targets build and pass local signature checks. Simulator execution and device installation are separate, untested steps.
 
@@ -61,7 +61,7 @@ bun mac.ts stage "./dist/Trail Kit.app" --recipe recipes/trail-kit.json --vm --o
 ./dist/trail/mac
 ```
 
-The existing `bun mac.ts run` command prepares a temporary launch and calls the same Rust executable. A one-off native run normally uses the original executable and its neighboring resources. The FFmpeg profile copies the executable with its verified private libraries. A permanent `stage` takes a snapshot. Stage into a new directory after changing the application.
+The existing `bun mac.ts run` command prepares a temporary launch and calls the same Rust executable. A one-off native run normally uses the original executable and its neighboring resources. Homebrew profiles copy the executable with its verified private libraries. A permanent `stage` takes a snapshot. Stage into a new directory after changing the application.
 
 | Selected path | What remains necessary at launch |
 | --- | --- |
@@ -100,9 +100,11 @@ Use the [integration suite](tests/verify.ts) on x86_64 Linux after installing th
 bun tests/verify.ts ./results/full-run
 ```
 
-The suite runs 28 jobs sequentially, including each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow tens of minutes for the ARM64 guests. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
+The suite runs 84 jobs sequentially, including [56 Homebrew CLI jobs](#run-homebrew-command-line-tools), each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow tens of minutes for the ARM64 guests. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
 
-Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPUs. It moves the staged packages, limits executable lookup to QEMU and checks that a changed payload fails verification and execution. Add `--vm` to compare both macOS ripgrep builds and verify a resource ZIP collected from ARM64 Darling. Use `--vm --ffmpeg` to include both media commands, a 96,000-byte audio transfer and a modified library check.
+To check saved results, run `bun tests/verify.ts --recheck ./results/full-run`. This reads the summary, validates each workload against the current profiles and rehashes the saved outputs. It leaves the directory untouched and needs no running guest. Use a fresh run to test a changed program or runtime.
+
+Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPUs. It moves the staged packages, limits executable lookup to QEMU and checks that a changed payload fails verification and execution. Add `--vm` to compare both macOS ripgrep builds and verify a resource ZIP collected from ARM64 Darling. Use `--vm --cli-tools` to update an Intel SQLite database on ARM64, send exported JSON through both builds of Zstandard and query the result with both builds of `jq`. The same check compiles Lua bytecode on both CPUs and runs each file on the other CPU. Use `--vm --ffmpeg` to include both media commands, a 96,000-byte audio transfer and a modified library check.
 
 ## Source layout
 
@@ -179,7 +181,7 @@ This setting leaves the download cache, persistent prefixes and requested output
 
 ## Run ARM64 Darling on Intel Linux
 
-The optional [QEMU system emulator](https://www.qemu.org/docs/master/system/arm/virt.html) runs ARM64 Linux, Darling and the macOS application in a disposable guest. Its virtual hardware has four CPUs, a serial console, no network adapter and no host filesystem mount. Command-line jobs use 5 GiB of RAM. Desktop tests use 8 GiB. This path passed the same AAPT2, ripgrep, FFmpeg and FFprobe checks as native Intel Darling.
+The optional [QEMU system emulator](https://www.qemu.org/docs/master/system/arm/virt.html) runs ARM64 Linux, Darling and the macOS application in a disposable guest. Its virtual hardware has four CPUs, a serial console, no network adapter and no host filesystem mount. Command-line jobs use 5 GiB of RAM. Desktop tests use 8 GiB. This path runs the same AAPT2, ripgrep and Homebrew CLI checks as native Intel Darling.
 
 ```sh
 bun mac.ts setup darling --arch both --vm
@@ -243,6 +245,46 @@ Use the app's own Quit or Close button for a clean exit. **Closing the viewer di
 
 For offline desktop setup, keep the [ARM64 package archives](tools/arm64/packages.ts), [graphics dependencies](tools/setup/graphics.ts) and [ARM64 Bun zip](tools/arm64/graphics.ts) alongside the app, Debian and Darling downloads. Reuse the entire `downloads` directory with `--from`. The runner verifies the archives and extracts selected files into private storage without running package scripts.
 
+## Run Homebrew command-line tools
+
+Start with one command. Setup downloads the matching [macOS bottles](https://docs.brew.sh/Bottles) and the [managed Darling runtime](#install-the-pinned-darling-runtime). You need GNU tar with gzip support. You can leave Homebrew uninstalled.
+
+```sh
+bun mac.ts setup jq
+bun mac.ts run jq -- -n '[2,3,4] | add'
+bun mac.ts test jq
+```
+
+On Intel Linux with the [ARM64 guest prerequisites](#run-arm64-darling-on-intel-linux), use `cli-tools` to install and test the whole group on both CPUs. Use an individual name for `run`, `stage` or a custom recipe. The existing `test cli` and `test all` probe suites stay separate.
+
+```sh
+bun mac.ts setup cli-tools --arch both --vm
+bun mac.ts plan cli-tools --arch both
+bun mac.ts deps zstd --arch both
+bun mac.ts test cli-tools --arch both --artifacts ./results
+bun mac.ts test sqlite3 --arch both --recipe recipes/sqlite-search.json --artifacts ./results
+bun mac.ts stage jq --arch both --vm --output ./staged-jq
+./staged-jq/mac --verify
+bun mac.ts verify-signature ./staged-jq/x86_64/app/jq
+./staged-jq/mac --vm -- -n '[2,3,4] | add'
+```
+
+| Workload | Commands | What the tests check |
+| --- | --- | --- |
+| Structured data | `jq`, `yq`, `sqlite3`, `xsv` | JSON regular expressions, YAML mapping, transaction rollback after reopening a database, quoted CSV fields |
+| Files and text | `bat`, `fd`, `gfind`, `gsed`, `sd`, `tree`, `dust` | UTF-8 lines, hidden files, name matching, substitutions, traversal and byte counts |
+| Comparison and inspection | `cmp`, `diff`, `hexyl`, `xxhsum` | Equal and different files, unified diffs, hexadecimal bytes and a known XXH64 digest |
+| Development | `just`, `lua`, `luac`, `ninja`, `ruff`, `shfmt`, `tokei` | Shell recipes, Lua execution and bytecode, incremental builds, lint diagnostics, formatting and line counts |
+| Compression | `brotli`, `bzip2`, `lz4`, `lzip`, `xz`, `zstd` | File round trips with exact UTF-8 bytes and rejection of invalid archives |
+
+The [workflows](tools/testing/cli-tools.ts) run 69 invocations per CPU, including expected failures. The group prints progress as each job starts unless you use `--json`. Each command writes a `results.json` transcript when you request artifacts. The runner compares the transcript hashes across CPUs. ARM64 tests boot one VM per tool and run the steps together. Native tests share a disposable prefix for one run, including tests that use a custom recipe. Native `run` and staged launches keep separate persistent state by default. Use the same `--prefix` for trusted sequential commands if disk space is tight.
+
+For a custom workflow, start with the [SQLite search recipe](recipes/sqlite-search.json). It imports JSON into an FTS5 index, queries accented text and checks that closing an uncommitted transaction after a duplicate row error preserves the original rows. All four invocations share one database per CPU.
+
+The [pins](tools/setup/cli-bottles.ts) cover 31 formulas and about 98 MiB of bottles across both CPUs, in addition to Darling, the ad hoc signer and boot files. For an offline reinstall, retain the downloads directory and use `setup cli-tools --arch both --vm --from ./archives`. Setup reports the formula version. For example, the `sd` 1.1.0 bottle prints 1.0.0. Use `./name` to select a local file whose name matches a built-in command.
+
+Eight commands need [private libraries](docs/feasibility.md#homebrew-cli-workflows). Setup relocates and ad hoc signs the changed copies, then verifies their code pages. The other 20 executables are byte-for-byte copies from the bottles. These upstream Intel executables are unsigned. Their ARM64 counterparts have linker signatures. `verify-signature` reports unsigned images and checks supported embedded hashes. `mac --verify` checks the entire staged package against its manifest, including unsigned files. Neither check establishes publisher identity.
+
 ## Run Homebrew FFmpeg and FFprobe
 
 Use the [macOS Sonoma bottles](https://github.com/Homebrew/homebrew-core/blob/50392d0688b8cf32cf8fb1c528f37ab65dbe1172/Formula/f/ffmpeg.rb) for FFmpeg 9.0.1 revision 1. This release has matching Intel and ARM64 builds. Setup installs both commands, Darling and the ad hoc signer. It needs the [Darling prerequisites](#install-the-pinned-darling-runtime), Clang, `ld64.lld` and tar with gzip support. You can leave Homebrew and Linux FFmpeg uninstalled.
@@ -305,7 +347,7 @@ The runner builds a single Cargo binary. Use `--bin` to choose one in a multi-bi
 
 The [builder](tools/build/rust.ts) compiles the standard library for macOS 11 using [Cargo build-std](https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#build-std). It uses the universal libraries in Darling as the linker's system root. LLVM emits ad hoc signatures. The [local verifier](tools/build/signature.ts) checks the SHA-256 page hashes in each LLD CodeDirectory and the universal slice layout. An ad hoc signature carries no trusted publisher identity. No Developer ID certificate, provisioning service or notarization is involved. Passing a Darling test does not establish that macOS will accept or run the executable. See [what local signing verifies](docs/feasibility.md#what-local-signing-verifies) for the independent checks and the CMS warnings from `rcodesign`.
 
-For a trusted standalone macOS CLI, `--vm` explicitly enables an experimental ARM64 Linux guest on Intel hosts. With `--arch both`, Intel runs directly and ARM64 runs in the guest. The pinned AAPT2, ripgrep, FFmpeg and FFprobe commands can select this route automatically. The CLI guest has no desktop, stdin or host directory mount. A recipe's `inputs` map provides relative UTF-8 files in a fresh working directory. The [count-lines recipe](recipes/count-lines.json) checks exact output, error streams and exit codes. Each stream is limited to 64 KiB in the VM.
+For a trusted standalone macOS CLI, `--vm` explicitly enables an experimental ARM64 Linux guest on Intel hosts. With `--arch both`, Intel runs directly and ARM64 runs in the guest. The pinned AAPT2, ripgrep and Homebrew commands can select this route automatically. The CLI guest has no desktop, stdin or host directory mount. A recipe's `inputs` map provides relative UTF-8 files in a fresh working directory. The [count-lines recipe](recipes/count-lines.json) checks exact output, error streams and exit codes. Each stream is limited to 64 KiB in the VM.
 
 ## Build, sign and test a Rust application
 

@@ -87,6 +87,36 @@ Exit 1 means required imports or the selected entry failed inspection. Exit 2 me
 - Use `bun mac.ts run butterfly --vm` on an Intel desktop for a live ARM64 window. Runner-built apps need their window recipe, for example `bun mac.ts run "./Trail Kit.app" --vm --recipe recipes/trail-kit.json`. Install `c++`, `pkg-config` and development files for Qt 6 Widgets, X11 and Xtst. This streams the main window only. The host sends mouse and keyboard events. The guest has no access to your display, clipboard, system tray or files. Quit in the app for its exit status. Closing the viewer discards the temporary session and returns 130.
 - Setup accepts `--from ./archives` for offline installation. Retain the pinned downloads directory including the guest Linux packages and ARM64 Bun zip. The VM uses its own copies of the runtime libraries. The ARM64 DeepHUD profile adapts WebKit thread storage and the ARM64 Butterfly profile allows longer Vulkan fence waits during software shader compilation.
 
+## Homebrew command-line tools
+
+For a single native tool use `bun mac.ts setup jq` and `bun mac.ts run jq -- -n '[2,3,4] | add'`. The expected answer is `9`. On Intel Linux with the ARM64 prerequisites, test the complete set with the following commands.
+
+```sh
+bun mac.ts setup cli-tools --arch both --vm
+bun mac.ts plan cli-tools --arch both
+bun mac.ts deps zstd --arch both
+bun mac.ts test cli-tools --arch both --artifacts ./results
+bun mac.ts test sqlite3 --arch both --recipe recipes/sqlite-search.json --artifacts ./results
+bun mac.ts stage jq --arch both --vm --output ./staged-jq
+./staged-jq/mac --verify
+bun mac.ts verify-signature ./staged-jq/x86_64/app/jq
+./staged-jq/mac --vm -- -n '[2,3,4] | add'
+```
+
+| Workload | Commands | What the tests check |
+| --- | --- | --- |
+| Structured data | `jq`, `yq`, `sqlite3`, `xsv` | JSON regular expressions, YAML mapping, transaction rollback after reopening a database, quoted CSV fields |
+| Files and text | `bat`, `fd`, `gfind`, `gsed`, `sd`, `tree`, `dust` | UTF-8 lines, hidden files, name matching, substitutions, traversal and byte counts |
+| Comparison and inspection | `cmp`, `diff`, `hexyl`, `xxhsum` | Equal and different files, unified diffs, hexadecimal bytes and a known XXH64 digest |
+| Development | `just`, `lua`, `luac`, `ninja`, `ruff`, `shfmt`, `tokei` | Shell recipes, Lua execution and bytecode, incremental builds, lint diagnostics, formatting and line counts |
+| Compression | `brotli`, `bzip2`, `lz4`, `lzip`, `xz`, `zstd` | File round trips with exact UTF-8 bytes and rejection of invalid archives |
+
+Use a tool's name instead of `cli-tools` to select just that tool. The group works with `setup`, `plan`, `deps` and `test`. The original `test cli` runs the small probe suite. A group run shares one disposable native prefix and boots one ARM64 guest per command. The included [SQLite recipe](recipes/sqlite-search.json) tests JSON import, full-text search and recovery after an uncommitted edit. Native CLI tests with a recipe also discard their prefix unless you specify `--prefix`. Use `--input` for file-based VM runs. Native launches can share a persistent `--prefix` when used one at a time.
+
+Setup checks the archive and installed file digests in `tools/setup/cli-bottles.ts`. It extracts the required files with tar, relocates private library paths and ad hoc signs changed files. The displayed version comes from the formula. The `sd` 1.1.0 bottle prints 1.0.0. Keep the bottles, signer, boot files and Darling archives together for `--from`. Use `./name` to select a local binary with a built-in name.
+
+Use `mac --verify` to check package hashes and `verify-signature` to check supported Mach-O code pages. The runner preserves 20 upstream executables per CPU unchanged. The Intel copies of those tools are unsigned and the ARM64 copies have linker signatures. The remaining eight programs and their private libraries have standalone ad hoc signatures. These checks do not establish publisher identity.
+
 ## Homebrew FFmpeg and FFprobe
 
 Setup needs the Darling and inspection prerequisites, Clang, `ld64.lld` and gzip-capable tar. It installs the pinned Linux ad hoc signer and the [macOS Homebrew bottles](https://github.com/Homebrew/homebrew-core/blob/50392d0688b8cf32cf8fb1c528f37ab65dbe1172/Formula/f/ffmpeg.rb) for FFmpeg 9.0.1 revision 1. No local Homebrew or Linux FFmpeg is required. On Intel Linux with the ARM64 guest prerequisites, run these commands.
@@ -109,9 +139,9 @@ For native use, omit `--arch both` and `--vm` and skip the last command. The two
 
 After the corresponding setup above, use `bun mac.ts check examples/rust-app --recipe recipes/color-notes.json --artifacts ./results` for a temporary build, signature verification and window test. Add `--arch both` on Intel Linux to test the same universal product on Intel and translated ARM64. The report retains the verification details and test results. Use `build` for a product you want to keep. The sample recipes also cover the Rust CLI, Tauri, Flutter and iOS projects. Only build source code you trust.
 
-To verify a full installation on Intel Linux, run `bun tests/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 28 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow tens of minutes for the guests.
+To verify a full installation on Intel Linux, run `bun tests/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 84 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow tens of minutes for the guests. Use `bun tests/verify.ts --recheck ./results/full-run` to validate those saved reports and hashes with the same toolkit. This reads existing evidence without booting a VM or running the applications.
 
-Run `bun tests/verify-launch.ts` on a full two-CPU toolkit to check the staged probe, Qt counter, relocation and rejection of altered files. Add `--vm` on Intel Linux to compare the two ripgrep builds and collect a resource archive from macOS AAPT2. Add `--ffmpeg` to check FLAC, PCM, H.264 and AAC with both media commands and reject a changed library. The harness restricts the staged process's executable search path to QEMU.
+Run `bun tests/verify-launch.ts` on a full two-CPU toolkit to check the staged probe, Qt counter, relocation and rejection of altered files. Add `--vm` on Intel Linux to compare the two ripgrep builds and collect a resource archive from macOS AAPT2. Add `--cli-tools` to round-trip a SQLite database, compress and query its exported JSON with Zstandard and jq, run compiled Lua bytecode and reject a modified dependency. Combine it with `--vm` to transfer the database, archive and bytecode between CPUs. Add `--ffmpeg` to check FLAC, PCM, H.264 and AAC with both media commands and reject a changed library. The harness restricts the staged process's executable search path to QEMU.
 
 Full ARM64 window packages include a native Linux guest session supervisor. The Bun worker in the guest is used only for automated desktop tests. Interactive runs use the compiled supervisor and the private display client.
 
