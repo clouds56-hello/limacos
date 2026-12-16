@@ -1,5 +1,7 @@
-import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import type { Arch } from "../core/platform";
 import { capture } from "../core/process";
 import { rewriteInstallNames } from "../packaging/install-names";
@@ -47,6 +49,51 @@ export function unpackBottle(
   };
 }
 
+export function readRegular(dir: string, name: string) {
+  const path = join(dir, name);
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ||
+      !lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error("Missing or invalid bottle file " + name);
+  }
+  return readFileSync(path);
+}
+
+export function writeBottleLicenses(dest: string, bottle: Bottle, read: (name: string) => Buffer) {
+  const directory = join(dest, "licenses", bottle.formula);
+  mkdirSync(directory, { recursive: true });
+  for (const name of bottle.licenses) writeFileSync(join(directory, name), read(name));
+}
+
+export function copyBottleLicenses(executable: string, dest: string, bottles: Bottle[]) {
+  for (const bottle of bottles) {
+    const source = join(dirname(executable), "licenses", bottle.formula);
+    writeBottleLicenses(dest, bottle, name => readRegular(source, name));
+  }
+}
+
+// Only publish a complete verified install. A failed offline setup can be
+// retried without leaving a partial target that looks like a cache hit.
+export function installBottles(
+  dest: string, tools: string[], build: (scratch: string) => string, verify: (target: string) => void,
+) {
+  if (lstatSync(dest, { throwIfNoEntry: false })) {
+    verify(dest);
+    return true;
+  }
+  const missing = tools.filter(tool => !Bun.which(tool));
+  if (missing.length) throw new Error("Bottle setup needs " + missing.join(", "));
+  mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+  const scratch = mkdtempSync(join(dirname(dest), ".extract-"));
+  try {
+    const result = build(scratch);
+    verify(result);
+    renameSync(result, dest);
+    return false;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 // Match the complete Homebrew reference, including the formula and version.
 // Different formulas must never silently provide the same local file name.
 export function bottleImports(bottles: Bottle[]) {
@@ -65,17 +112,26 @@ export function bottleImports(bottles: Bottle[]) {
 
 export function relocateBottle(
   bytes: Buffer, arch: Arch, file: string, links: ReadonlyMap<string, string>,
+  bottle?: Pick<Bottle, "formula" | "version">,
 ) {
   const library = file.endsWith(".dylib");
+  const localNames = new Set(links.values());
   const cpu = arch === "arm64" ? 0x0100000c : 0x01000007;
   if (bytes.length < 32 || bytes.readUInt32LE(4) !== cpu) throw new Error("Wrong bottle CPU for " + file);
   rewriteInstallNames(bytes, library ? "dylib" : "executable", (name, identity) => {
     const local = links.get(name);
     if (identity && local !== file) throw new Error("Unexpected bottle identity for " + file);
     if (local) return (library ? "@loader_path/" : "@loader_path/lib/") + local;
+    // Zstandard and Brotli already use @rpath. Keep the import and adapt
+    // the search directory to the private layout used by both launchers.
+    if (bottle && name.startsWith("@rpath/") && localNames.has(name.slice("@rpath/".length))) return;
     if (!name.startsWith("/usr/lib/") && !name.startsWith("/System/Library/Frameworks/")) {
       throw new Error("Unknown bottle dependency in " + file + " " + name);
     }
-  });
+  }, bottle && (path => {
+    const cellar = "@@HOMEBREW_CELLAR@@/" + bottle.formula + "/" + bottle.version + "/lib";
+    if (path !== "@loader_path/../lib" && path !== cellar) throw new Error("Unexpected bottle run path in " + file);
+    return library ? "@loader_path" : "@loader_path/lib";
+  }));
   return bytes;
 }

@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporary } from "../core/process";
 import { ffmpegBottles } from "./ffmpeg-bottles";
-import { bottleAsset, bottleImports, relocateBottle, unpackBottle } from "./homebrew";
+import { bottleAsset, bottleImports, installBottles, relocateBottle, unpackBottle } from "./homebrew";
 
+const runPath = 0x8000001c;
 const ffmpeg = ffmpegBottles[0];
 const links = bottleImports(ffmpegBottles);
 const codec = "libavcodec.63.dylib";
@@ -23,8 +24,9 @@ function image(kind: number, commands: [number, string][]) {
     const start = 32 + 128 * i;
     bytes.writeUInt32LE(cmd, start);
     bytes.writeUInt32LE(128, start + 4);
-    bytes.writeUInt32LE(24, start + 8);
-    bytes.write(name, start + 24);
+    const offset = cmd === runPath ? 12 : 24;
+    bytes.writeUInt32LE(offset, start + 8);
+    bytes.write(name, start + offset);
   });
   return bytes;
 }
@@ -54,8 +56,31 @@ test("offline setup fails before extraction on a missing or corrupt bottle", () 
   });
 });
 
+test("bottle installations are published only after verification and verified again on reuse", () => {
+  temporary(dir => {
+    const dest = join(dir, "target");
+    const build = (work: string) => {
+      const target = join(work, "installed");
+      mkdirSync(target);
+      writeFileSync(join(target, "tool"), "verified");
+      return target;
+    };
+    const verify = (path: string) => {
+      if (readFileSync(join(path, "tool"), "utf8") !== "verified") throw new Error("corrupt");
+    };
+    expect(() => installBottles(dest, [], build, () => { throw new Error("incomplete"); })).toThrow("incomplete");
+    expect(readdirSync(dir)).toEqual([]);
+    expect(installBottles(dest, [], build, verify)).toBe(false);
+    expect(readdirSync(dir)).toEqual(["target"]);
+    expect(installBottles(dest, [], () => { throw new Error("unexpected rebuild"); }, verify)).toBe(true);
+    writeFileSync(join(dest, "tool"), "changed");
+    expect(() => installBottles(dest, [], build, verify)).toThrow("corrupt");
+    expect(readFileSync(join(dest, "tool"), "utf8")).toBe("changed");
+  });
+});
+
 test("relocation uses local loader paths and leaves framework names and non-import bytes intact", () => {
-  const input = image(2, [[12, prefix], [12, cellar], [12, system], [0x8000001c, "@loader_path/../lib"]]);
+  const input = image(2, [[12, prefix], [12, cellar], [12, system], [runPath, "@loader_path/../lib"]]);
   const before = Buffer.from(input);
   const bytes = Buffer.concat([input, Buffer.from(prefix)]);
   const relocated = relocateBottle(bytes, "arm64", "ffmpeg", links);
@@ -68,6 +93,39 @@ test("relocation uses local loader paths and leaves framework names and non-impo
   const local = relocateBottle(lib, "arm64", codec, links);
   expect(local.includes("@loader_path/" + codec + "\0")).toBe(true);
   expect(local.includes("@loader_path/libopus.0.dylib\0")).toBe(true);
+});
+
+test("bottle run paths adapt to the private layout and retain the @rpath import", () => {
+  const relative = "@rpath/" + codec;
+  for (const path of ["@loader_path/../lib", "@@HOMEBREW_CELLAR@@/ffmpeg/9.0.1_1/lib"]) {
+    const bytes = image(2, [[runPath, path], [12, relative]]);
+    const original = Buffer.from(bytes);
+    relocateBottle(bytes, "arm64", "tool", links, ffmpeg);
+    expect(bytes.toString("utf8", 44, bytes.indexOf(0, 44))).toBe("@loader_path/lib");
+    expect(bytes.subarray(160)).toEqual(original.subarray(160));
+    const lib = image(6, [[13, prefix], [runPath, path]]);
+    relocateBottle(lib, "arm64", codec, links, ffmpeg);
+    expect(lib.toString("utf8", 172, lib.indexOf(0, 172))).toBe("@loader_path");
+  }
+});
+
+test("bad run paths and unpinned @rpath names cannot partially rewrite a bottle", () => {
+  const valid = "@loader_path/../lib";
+  const offset = image(2, [[12, prefix], [runPath, valid]]);
+  offset.writeUInt32LE(8, 168);
+  const terminated = image(2, [[12, prefix], [runPath, valid]]);
+  terminated.fill(65, 172);
+  for (const bytes of [
+    offset, terminated,
+    image(2, [[12, prefix], [runPath, "@@HOMEBREW_CELLAR@@/ffmpeg/other/lib"]]),
+    image(2, [[runPath, valid], [runPath, "@loader_path/../../foreign"]]),
+    image(2, [[runPath, valid], [12, "@rpath/extra.dylib"]]),
+    image(2, [[runPath, valid], [12, "@rpath/../" + codec]]),
+  ]) {
+    const before = Buffer.from(bytes);
+    expect(() => relocateBottle(bytes, "arm64", "tool", links, ffmpeg)).toThrow();
+    expect(bytes).toEqual(before);
+  }
 });
 
 test("invalid imports, identities, CPU and truncated commands never leave partial edits", () => {

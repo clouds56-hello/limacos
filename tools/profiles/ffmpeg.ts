@@ -1,6 +1,4 @@
-import {
-  lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
-} from "node:fs";
+import { lstatSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { hostArch, type Arch } from "../core/platform";
 import { sha256 } from "../core/runtime";
@@ -8,7 +6,9 @@ import { compileGuest } from "../packaging/compat";
 import { installation, verifyDarling } from "../setup/darling";
 import { fileHash, runnerHome } from "../setup/download";
 import { ffmpegBottles } from "../setup/ffmpeg-bottles";
-import { bottleImports, relocateBottle, unpackBottle } from "../setup/homebrew";
+import {
+  bottleImports, copyBottleLicenses, installBottles, readRegular, relocateBottle, unpackBottle, writeBottleLicenses,
+} from "../setup/homebrew";
 import { signStaged } from "../setup/signing";
 
 const commands = ["ffmpeg", "ffprobe"] as const;
@@ -40,12 +40,6 @@ export function ffmpegPath(command: FFmpegCommand, arch: Arch) {
   return join(runnerHome(), "apps", "ffmpeg", ffmpegRelease, arch, command);
 }
 
-function readRegular(dir: string, name: string) {
-  const path = join(dir, name);
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error("Missing or invalid FFmpeg file " + name);
-  return readFileSync(path);
-}
-
 function libraryDigest(files: Record<string, Buffer>) {
   return sha256(libraries.map(name => name + " " + sha256(files[name])).join("\n"));
 }
@@ -66,11 +60,7 @@ export function ffmpegLibraries(executable: string, arch: Arch) {
 }
 
 export function copyFFmpegLicenses(executable: string, dest: string) {
-  for (const { formula, licenses } of ffmpegBottles) {
-    const dir = join("licenses", formula);
-    mkdirSync(join(dest, dir), { recursive: true });
-    for (const name of licenses) writeFileSync(join(dest, dir, name), readRegular(join(dirname(executable), dir), name));
-  }
+  copyBottleLicenses(executable, dest, ffmpegBottles);
 }
 
 function buildFFmpeg(arch: Arch, scratch: string, from?: string) {
@@ -91,9 +81,7 @@ function buildFFmpeg(arch: Arch, scratch: string, from?: string) {
         "/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia", coreMedia) : links;
       writeFileSync(join(lib, name), relocateBottle(read("lib/" + (member ?? name)), arch, name, imports));
     }
-    const dir = join(target, "licenses", bottle.formula);
-    mkdirSync(dir, { recursive: true });
-    for (const name of bottle.licenses) writeFileSync(join(dir, name), read(name));
+    writeBottleLicenses(target, bottle, read);
   }
   compileGuest(runtime, scratch, "ffmpeg/CoreMedia.c", coreMedia, [
     "-dylib", "-install_name", "@loader_path/" + coreMedia, "-compatibility_version", "1.0", "-current_version", "1.0",
@@ -117,20 +105,8 @@ function verifyInstallation(directory: string, arch: Arch) {
 export function setupFFmpeg(archs: Arch[], from?: string) {
   return archs.flatMap(arch => {
     const dest = dirname(ffmpegPath("ffmpeg", arch));
-    const reused = Boolean(lstatSync(dest, { throwIfNoEntry: false }));
-    if (!reused) {
-      const missing = ["tar", "clang", "ld64.lld"].filter(tool => !Bun.which(tool));
-      if (missing.length) throw new Error("FFmpeg setup needs " + missing.join(", "));
-      mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-      const scratch = mkdtempSync(join(dirname(dest), ".extract-"));
-      try {
-        const result = buildFFmpeg(arch, scratch, from);
-        verifyInstallation(result, arch);
-        renameSync(result, dest);
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
-    } else verifyInstallation(dest, arch);
+    const reused = installBottles(dest, ["tar", "clang", "ld64.lld"],
+      scratch => buildFFmpeg(arch, scratch, from), directory => verifyInstallation(directory, arch));
     return commands.map(name => ({ name, release: ffmpegRelease, system: "macos", arch, reused, sha256: builds[arch][name] }));
   });
 }
