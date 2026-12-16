@@ -24,7 +24,7 @@ const page = `<!doctype html>
   document.querySelector('button').onclick = function () {
     this.textContent = 6 * 7;
     document.body.style.background = '#0e735d';
-    document.title = 'Runner Passed';
+    document.title = 'Runner Result ' + this.textContent;
   };
 </script>`;
 

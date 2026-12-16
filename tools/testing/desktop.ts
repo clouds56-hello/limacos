@@ -118,7 +118,7 @@ export function verifyDesktop(job: Job, health: Health, report: Evidence, artifa
           "Quit with Command-Q and exited with status 0");
       } else if (phase === "chromium") {
         report.checks.push("Rendered a local HTML page and found the button",
-          "Clicked the button and verified the JavaScript title, color and button changes",
+          "Clicked the button and verified 42 in the title, the smaller button and the new page color",
           "Quit with Command-Q and exited with status 0");
       } else if (phase === "draw") {
         report.checks.push("Opened the Plain template in Butterfly with Skia and Metal",

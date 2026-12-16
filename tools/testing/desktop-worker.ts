@@ -165,8 +165,9 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
         // and is flushing the file. Let it acknowledge the save before quit.
         if (code && !checkEditor()) throw new Error("The file does not contain the complete input");
         const title = keys("getwindowname", id).toString().trim();
-        if (title !== (code ? titles.vscode : "Runner Passed")) {
-          throw new Error(code ? "The file is on disk but the editor still marks it as unsaved" : "The page title did not change");
+        if (title !== (code ? titles.vscode : "Runner Result 42")) {
+          throw new Error(code ? "The file is on disk but the editor still marks it as unsaved"
+            : "The page title did not report the expected button text 42");
         }
         const after = screen();
         if (code && modifiedTab(after)) throw new Error("The editor has not yet repainted the saved tab");
