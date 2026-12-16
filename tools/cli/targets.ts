@@ -6,6 +6,7 @@ import { diagnostic, forDisplay } from "../core/privacy";
 import { packaged, readBundle, root } from "../core/runtime";
 import { runNative, stage } from "../packaging/stage";
 import { deepHudPath, isDeepHud } from "../profiles/deephud";
+import { ffmpegCommand, ffmpegPath } from "../profiles/ffmpeg";
 import { isRipgrep, ripgrepPath } from "../profiles/ripgrep";
 import { butterflyPath, isButterfly } from "../profiles/butterfly";
 import { dependencies, preflight } from "../profiles/dependencies";
@@ -40,13 +41,15 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
   const suites = group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
   const inputs: { target: Target; arch: Arch }[] = [];
   for (const suite of suites) {
-    if (suite === "deephud" || suite === "ripgrep" || suite === "butterfly") {
+    const media = suite === "ffmpeg" || suite === "ffprobe";
+    if (suite === "deephud" || suite === "ripgrep" || suite === "butterfly" || media) {
       for (const arch of chooseArch(requested ?? "native", [...architectures], host)) {
-        const path = suite === "deephud" ? deepHudPath(arch) :
+        const path = media ? ffmpegPath(suite, arch) : suite === "deephud" ? deepHudPath(arch) :
           suite === "butterfly" ? butterflyPath() : ripgrepPath("macos", arch);
-        if (!existsSync(path)) throw new Error("Run bun mac.ts setup " + suite + " --arch " + arch);
+        if (!existsSync(path)) throw new Error("Run bun mac.ts setup " + (media ? "ffmpeg" : suite) + " --arch " + arch);
         const target = await resolveTarget(path);
-        const valid = suite === "deephud" ? isDeepHud(target.inventory, arch) :
+        const valid = media ? ffmpegCommand(target.sha256, arch) === suite :
+          suite === "deephud" ? isDeepHud(target.inventory, arch) :
           suite === "butterfly" ? isButterfly(target.inventory, arch) : isRipgrep(target.sha256, arch);
         if (!valid) {
           throw new Error("Unexpected installed " + suite + " executable for " + arch);

@@ -13,6 +13,7 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts setup butterfly [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup ffmpeg [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup signing [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts check <project> --recipe <file> [--arch both] [--vm] [--artifacts directory] [--json]
@@ -23,7 +24,7 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts build <Cargo project> --platform ios|ios-simulator --bundle-id <id> [--resources dir] [--output name.app]
   bun mac.ts verify-signature <file|bundle.app> [--json]
   bun mac.ts inspect <file|bundle.app> [--deps] [--arch both]
-  bun mac.ts deps <file|bundle.app|butterfly|deephud|ripgrep|aapt2> [--arch both] [--recipe file] [--json]
+  bun mac.ts deps <target> [--arch both] [--recipe file] [--json]
   bun mac.ts plan <target> [options]
   bun mac.ts stage <target> --output <new-directory> [options]
   ./mac [run] [--arch native|arm64|x86_64] [--vm] [-- guest arguments...]  (in a staged directory)
@@ -33,7 +34,8 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts test [target] [options] [--artifacts directory]
 
 Targets
-  aapt2, counter, metal, ripgrep, deephud, butterfly, a local Mach-O executable or a .app directory
+  aapt2, counter, metal, ripgrep, ffmpeg, ffprobe, deephud, butterfly, a local Mach-O executable or a .app directory
+  setup ffmpeg installs both ffmpeg and ffprobe from the macOS Homebrew bottles
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
@@ -63,6 +65,8 @@ Examples
   ./dist/rg/mac --input recipes -- -n bundleId .
   bun mac.ts run aapt2 --arch arm64 -- version
   bun mac.ts run ripgrep --vm --input ./recipes -- -n bundleId .
+  bun mac.ts test ffmpeg --arch both
+  bun mac.ts run ffprobe -- -v error -show_streams sample.mp4
   bun mac.ts check examples/ios-app --recipe recipes/trail-kit.json
   bun mac.ts run "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json
   bun mac.ts test --arch both --artifacts ./results

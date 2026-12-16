@@ -2,14 +2,14 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkedVm, runArmGuest } from "../arm64/guest";
-import { verifiedProgram } from "../build/probe";
+import { verifiedCli } from "../packaging/payload";
 import { temporary } from "../core/process";
 import { buildMetal } from "../packaging/compat";
 import type { Plan } from "../profiles/plan";
 
 export function virtualCli(plan: Plan, cwd: string, cases: string[][], outputs: string[], timeouts?: number[]) {
   const vm = checkedVm(plan);
-  return runArmGuest(vm, verifiedProgram(plan), cwd, cases, outputs, timeouts);
+  return runArmGuest(vm, verifiedCli(plan), cwd, cases, outputs, timeouts);
 }
 
 export function virtualMetal(plan: Plan) {
@@ -18,6 +18,7 @@ export function virtualMetal(plan: Plan) {
   return temporary(dir => {
     const work = join(dir, "work");
     mkdirSync(work);
-    return runArmGuest(vm, readFileSync(buildMetal(vm.runtime, dir)), work, [[]], [], [240_000], "metal").cases[0];
+    const executable = readFileSync(buildMetal(vm.runtime, dir));
+    return runArmGuest(vm, { executable }, work, [[]], [], [240_000], "metal").cases[0];
   });
 }

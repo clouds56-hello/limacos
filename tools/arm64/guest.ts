@@ -13,6 +13,7 @@ import { buildDisplayClient, buildViewer } from "./display";
 import { checkCollectedNames } from "./files";
 import { capture } from "../core/process";
 import type { Plan } from "../profiles/plan";
+import { writeCli, type CliProgram } from "../packaging/cli";
 import { root, sha256, verifyElf } from "../core/runtime";
 
 // Boot just the Debian installer kernel and its in-memory userspace. The
@@ -193,11 +194,13 @@ function baseImage(runtime: ManagedDarling, initrd: string, webkit: boolean) {
   return file;
 }
 
+type GuestProgram = DesktopProgram | CliProgram;
+
 // Only automated tests embed their cases, scripts and input data at build time.
 // An interactive package carries the native session and the fixed window title.
 // For CLI launches the Rust host supplies a separate per-run newc archive.
 function withImage<T>(
-  guest: ArmGuest, program: Buffer | DesktopProgram, work: string | undefined, cases: string[][],
+  guest: ArmGuest, program: GuestProgram, work: string | undefined, cases: string[][],
   outputs: string[], timeouts: number[], graphics: "metal" | { viewer: string } | undefined,
   finish: (scratch: string, boot: string, emulator: string) => T,
 ) {
@@ -216,7 +219,7 @@ function withImage<T>(
     const env = { PATH: process.env.PATH, HOME: scratch, LC_ALL: "C", TZ: "UTC" };
     const entry = join(scratch, "entry");
     const compiled = capture([guest.compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-static",
-      ...(work && !Buffer.isBuffer(program) ? ["-DAUTOMATED_DESKTOP"] : []),
+      ...(work && "profile" in program ? ["-DAUTOMATED_DESKTOP"] : []),
       "-o", entry, join(root, "native/guest/init.c")], scratch, env, undefined, 60_000);
     if (compiled.status !== 0) throw new Error("Cannot build guest init. " + compiled.stderr.toString().slice(-512));
     verifyElf(entry, "arm64");
@@ -231,7 +234,7 @@ function withImage<T>(
 
     const input = join(scratch, "input");
     mkdirSync(input);
-    const desktop = Buffer.isBuffer(program) ? undefined : program.profile;
+    const desktop = "profile" in program ? program.profile : undefined;
     const viewer = typeof graphics === "object" ? graphics.viewer : undefined;
     if (work) cpSync(work, join(input, "work"), { recursive: true });
     else if (viewer) mkdirSync(join(input, "work"));
@@ -239,8 +242,8 @@ function withImage<T>(
       throw new Error("An interactive VM needs a single desktop application");
     }
     let launch: string[] = [];
-    if (Buffer.isBuffer(program)) writeFileSync(join(input, "program"), program, { mode: 0o755 });
-    else launch = stageDesktop(runtime, program, input, scratch, Boolean(viewer));
+    if ("profile" in program) launch = stageDesktop(runtime, program, input, scratch, Boolean(viewer));
+    else writeCli(input, "program", program);
     if (work || viewer) writeFileSync(join(input, "outputs"), outputs.map(name => name + "\n").join(""));
     for (const [index, values] of cases.entries()) {
       const args = [...values, ...launch];
@@ -268,7 +271,7 @@ function withImage<T>(
 }
 
 export function stageArmGuest(
-  directory: string, guest: ArmGuest, program: Buffer | DesktopProgram, graphics?: "metal" | { viewer: string },
+  directory: string, guest: ArmGuest, program: GuestProgram, graphics?: "metal" | { viewer: string },
 ) {
   const cases = typeof graphics === "object" ? [["live", graphics.viewer]] : [];
   withImage(guest, program, undefined, cases, [], [0], graphics, (scratch, boot) => {
@@ -281,11 +284,11 @@ export function stageArmGuest(
 }
 
 export function runArmGuest(
-  guest: ArmGuest, program: Buffer | DesktopProgram, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
+  guest: ArmGuest, program: GuestProgram, work: string, cases: string[][], outputs: string[], timeouts: number[] = [],
   graphics?: "metal",
 ) {
   return withImage(guest, program, work, cases, outputs, timeouts, graphics, (scratch, boot, qemu) => {
-    const desktop = !Buffer.isBuffer(program);
+    const desktop = "profile" in program;
     const emulatorEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: scratch, LC_ALL: "C", TZ: "UTC" };
     if (qemu === join(privateQemu(), "bin/qemu-system-aarch64")) {
       emulatorEnv.LD_LIBRARY_PATH = join(privateQemu(), "lib");

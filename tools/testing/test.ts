@@ -5,6 +5,7 @@ import { verify, verifyDarlingAapt } from "./probe";
 import { virtualCli, virtualMetal } from "./guest";
 import { withNative } from "../packaging/stage";
 import { verifyDesktop } from "./desktop";
+import { verifyFFmpeg } from "./ffmpeg";
 import { buildProbe } from "../build/probe";
 import { capture, evidence, temporary, type Evidence } from "../core/process";
 import { isRipgrep, verifyRipgrep } from "../profiles/ripgrep";
@@ -61,11 +62,13 @@ export function runTests(jobs: Job[], health: Health, destination?: string, veri
         }
       } else {
         const live = health.host === "x86_64" && !health.missing.aapt2.length;
-        if (isRipgrep(plan.sha256, arch)) {
+        if (plan.mediaCommand || isRipgrep(plan.sha256, arch)) {
           item.inputSha256 = plan.sha256;
-          verifyRipgrep(health.host, (cwd, cases) => plan.vm ? virtualCli(plan, cwd, cases, []).cases
+          const run = (cwd: string, cases: string[][]) => plan.vm ? virtualCli(plan, cwd, cases, []).cases
             : native(launch =>
-              cases.map(args => capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000))), item, dir);
+              cases.map(args => capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000)));
+          if (plan.mediaCommand) verifyFFmpeg(plan.mediaCommand, run, item, dir);
+          else verifyRipgrep(health.host, run, item, dir);
         } else if (plan.vm) {
           verifyDarlingAapt((cwd, cases, outputs) => virtualCli(plan, cwd, cases, outputs),
             arch, item, dir, live, target.sha256!);

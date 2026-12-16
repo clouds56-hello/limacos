@@ -9,12 +9,14 @@ import type { Health } from "../core/platform";
 import { temporary } from "../core/process";
 import { checkBundle, root, verifyElf } from "../core/runtime";
 import { verifyButterfly } from "../profiles/butterfly";
+import { copyFFmpegLicenses, ffmpegLibraries } from "../profiles/ffmpeg";
 import { appRoot, type Plan, type Target } from "../profiles/plan";
 import { installation, runtimePins, verifyDarling, type ManagedDarling } from "../setup/darling";
 import { fileHash, verifyHash } from "../setup/download";
 import { addFenceWait, nativeGraphics } from "../setup/graphics";
 import { buildMetal, prepareTauri, withUIKit } from "./compat";
 import { withFlutter } from "./flutter";
+import { writeCli, type CliProgram } from "./cli";
 
 type Adapter =
   | { kind: "tauri" | "flutter"; directory: string; library: string }
@@ -46,6 +48,12 @@ function probe(directory: string, plan: Plan, health: Health, window: boolean): 
   return { kind: "probe", window };
 }
 
+export function verifiedCli(plan: Plan): CliProgram {
+  const executable = verifiedProgram(plan);
+  const libraries = plan.mediaCommand ? ffmpegLibraries(plan.file!, plan.arch) : undefined;
+  return { executable, libraries };
+}
+
 function vm(directory: string, plan: Plan): Route {
   const guest = checkedVm(plan);
   const viewer = plan.viewer?.replaceAll("{arch}", "arm64");
@@ -56,8 +64,8 @@ function vm(directory: string, plan: Plan): Route {
     }, { viewer });
   } else if (plan.metal) {
     const bytes = temporary(dir => readFileSync(buildMetal(guest.runtime, dir)));
-    stageArmGuest(directory, guest, bytes, "metal");
-  } else stageArmGuest(directory, guest, verifiedProgram(plan));
+    stageArmGuest(directory, guest, { executable: bytes }, "metal");
+  } else stageArmGuest(directory, guest, verifiedCli(plan));
   return { kind: "vm", viewer, metal: Boolean(plan.metal) };
 }
 
@@ -115,7 +123,12 @@ function direct(directory: string, target: Target, plan: Plan, transient: boolea
   if (!runtime && (plan.compatibility || plan.metal)) throw new Error("Compatibility requires managed Darling");
   let file: string | undefined;
   if (plan.file) {
-    if (!transient) {
+    if (plan.mediaCommand) {
+      const app = join(directory, "app");
+      mkdirSync(app);
+      writeCli(app, plan.mediaCommand, verifiedCli(plan));
+      file = join("app", plan.mediaCommand);
+    } else if (!transient) {
       const bundle = appRoot(target);
       mkdirSync(join(directory, "app"));
       if (bundle) {
@@ -146,6 +159,7 @@ function direct(directory: string, target: Target, plan: Plan, transient: boolea
 
 export function payload(directory: string, target: Target, plan: Plan, health: Health, transient: boolean): Route {
   if (plan.runtime === "probe") return probe(directory, plan, health, target.suite === "counter");
+  if (plan.mediaCommand && !transient) copyFFmpegLicenses(plan.file!, directory);
   if (plan.vm) return vm(directory, plan);
   return direct(directory, target, plan, transient);
 }

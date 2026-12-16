@@ -13,6 +13,7 @@ import { viewerRequirements } from "../arm64/display";
 import { isDeepHud } from "./deephud";
 import { isButterfly } from "./butterfly";
 import { isRipgrep, ripgrepPath } from "./ripgrep";
+import { ffmpegCommand, ffmpegLibraries, ffmpegRelease } from "./ffmpeg";
 import type { Recipe } from "./recipe";
 import type { DependencyCheck } from "./dependencies";
 
@@ -91,10 +92,11 @@ export function plan(
   const flat = !!(info && "flat" in info && info.flat);
   const matchesProfile = profile === "deephud" ? isDeepHud(info, arch) : profile === "butterfly" && isButterfly(info, arch);
   const ripgrep = isRipgrep(target.sha256, arch);
+  const mediaCommand = ffmpegCommand(target.sha256, arch);
   const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
     selected?.platform === "macOS" && selected.entry && !profile);
   const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
-    && (standalone || target.metal || matchesProfile || (window && options.vm && bundleId) || ripgrep ||
+    && (standalone || target.metal || matchesProfile || (window && options.vm && bundleId) || ripgrep || mediaCommand ||
       (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
@@ -120,6 +122,15 @@ export function plan(
   }
   if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
     missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
+  }
+  if (mediaCommand) {
+    notes.push("Homebrew " + mediaCommand + " " + ffmpegRelease + " with private libraries and a CoreMedia re-export");
+    try {
+      if (!target.file) throw new Error("Missing " + mediaCommand + " executable");
+      ffmpegLibraries(target.file, arch);
+    } catch (error) {
+      missing.push(error instanceof Error ? error.message : String(error));
+    }
   }
   if (profile === "deephud" || profile === "butterfly") {
     if (profile === "deephud") {
@@ -206,7 +217,8 @@ export function plan(
 
   missing.push(...recipeMismatches(target, recipe));
   if (mode === "test" && recipe && !recipe.checks && !matchesProfile && !window) missing.push("Manual recipe. Use run and follow the checklist");
-  if (mode === "test" && !recipe && !ripgrep && !target.metal && (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
+  if (mode === "test" && !recipe && !ripgrep && !mediaCommand && !target.metal &&
+      (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }
   if (target.suite === "aapt2" && !target.file) missing.push(...health.missing.aapt2);
@@ -257,7 +269,7 @@ export function plan(
     for (const tool of health.missing.launcher) if (!missing.includes(tool)) missing.push(tool);
   }
   return {
-    name: target.name, host: health.host, arch, runtime, translator, prefix,
+    name: target.name, host: health.host, arch, runtime, translator, prefix, mediaCommand,
     vm: guest ? "linux-arm64" : undefined, viewer,
     standaloneVm: guest && standalone ? true : undefined,
     managedBuild: managed?.build,

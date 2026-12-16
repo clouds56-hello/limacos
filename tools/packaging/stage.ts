@@ -111,8 +111,8 @@ export function validateRun(plan: Plan, args: string[], { input, collect = [], a
   if (plan.viewer && args.length) throw new Error("An interactive ARM64 window takes no guest arguments");
 }
 
-// Keep the original source path (and its sibling resources) for one-off
-// native invocations. A permanent package instead owns a separate snapshot.
+// Keep the original source path for one-off native invocations unless the
+// profile provides its own verified snapshot of the executable and libraries.
 export function withNative<T>(job: Job, health: Health, args: string[], files: RunFiles,
   run: (cmd: string[], env: NodeJS.ProcessEnv) => T) {
   const { plan } = job;
@@ -120,7 +120,7 @@ export function withNative<T>(job: Job, health: Health, args: string[], files: R
   return temporary(root => {
     const mac = assemble(root, [job], health, true);
     const cmd = [mac];
-    if (plan.runtime === "darling" && !plan.vm && plan.file) cmd.push("--source", plan.file);
+    if (plan.runtime === "darling" && !plan.vm && plan.file && !plan.mediaCommand) cmd.push("--source", plan.file);
     if (plan.prefix) cmd.push("--prefix", plan.prefix);
     if (files.input !== undefined) cmd.push("--input", files.input);
     for (const name of files.collect ?? []) cmd.push("--collect", name);
