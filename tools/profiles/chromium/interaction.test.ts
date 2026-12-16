@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { root } from "../../core/runtime";
 import type { Frame } from "../../testing/frame";
-import { control } from "./interaction";
+import { control, modifiedTab } from "./interaction";
 import type { ChromiumApp } from "./releases";
 
 function captured(app: ChromiumApp, name: string): Frame {
@@ -45,4 +45,12 @@ test.skipIf(!Bun.which("magick"))("a highlighted line without the insertion curs
     if (frame.pixels.readUIntBE(i, 3) === 0xffc764) frame.pixels.writeUIntBE(0x23456a, i, 3);
   }
   expect(control(frame, "vscode", false)).toBeUndefined();
+});
+
+test("detects the continuous border of a modified editor tab", () => {
+  const frame = { width: 20, height: 3, pixels: Buffer.alloc(20 * 3 * 3) };
+  for (let x = 0; x < frame.width; x += 2) frame.pixels.writeUIntBE(0xff8954, x * 3, 3);
+  expect(modifiedTab(frame)).toBeFalse();
+  frame.pixels.fill(Buffer.from([0xff, 0x89, 0x54]), 60, 120);
+  expect(modifiedTab(frame)).toBeTrue();
 });

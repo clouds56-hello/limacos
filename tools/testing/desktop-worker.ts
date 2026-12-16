@@ -9,7 +9,7 @@ import { packFrame, readWindow, toPng, type Frame } from "./frame";
 import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "../profiles/deephud/timer";
 import { discardPrompt, drawn, editor, pen, stroke, templates } from "../profiles/butterfly/canvas";
 import { isChromiumApp } from "../profiles/chromium/releases";
-import { checkEditor, control, fixture, titles, typedText } from "../profiles/chromium/interaction";
+import { checkEditor, control, fixture, modifiedTab, titles, typedText } from "../profiles/chromium/interaction";
 import { matchesWindow, windowPattern, windowTest } from "./window";
 
 const cwd = process.cwd();
@@ -152,6 +152,7 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
         // banner can move the line between a screenshot and a mouse click.
         await Bun.sleep(translated ? 1200 : 250);
         keys("type", "--delay", translated ? "140" : "65", typedText);
+        await until("the modified editor tab", () => modifiedTab(screen()) || undefined, 25_000);
         // Queue one explicit save after all the keystrokes. Under emulation
         // even a short line can span several editor auto-save intervals.
         keys("key", "--clearmodifiers", "Super_L+s");
@@ -168,6 +169,7 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
           throw new Error(code ? "The file is on disk but the editor still marks it as unsaved" : "The page title did not change");
         }
         const after = screen();
+        if (code && modifiedTab(after)) throw new Error("The editor has not yet repainted the saved tab");
         if (!control(after, browser, true)) throw new Error(code ? "The saved text is not visible" : "The page did not repaint");
         return after;
       }, code ? 75_000 : 35_000);

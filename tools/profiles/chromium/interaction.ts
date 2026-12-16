@@ -28,6 +28,9 @@ const page = `<!doctype html>
   };
 </script>`;
 
+const modifiedBorder = "ff8954";
+const tabStripe = Buffer.from(modifiedBorder.repeat(8), "hex");
+
 // Keep welcome, update and AI prompts away from the editor. A fixed title
 // and hidden breadcrumbs also keep local paths out of the screenshot.
 const editor = {
@@ -49,6 +52,7 @@ const editor = {
   "window.confirmBeforeClose": "never",
   "workbench.editor.restoreViewState": false,
   "workbench.editor.enablePreview": false,
+  "workbench.editor.highlightModifiedTabs": true,
   "breadcrumbs.enabled": false,
   "editor.renderLineHighlight": "all",
   "workbench.colorCustomizations": {
@@ -58,6 +62,8 @@ const editor = {
     "editor.lineHighlightBackground": "#23456A",
     "editorLineNumber.activeForeground": "#7EF0D8",
     "editorGutter.background": "#15243B",
+    "tab.activeModifiedBorder": "#" + modifiedBorder,
+    "tab.unfocusedActiveModifiedBorder": "#" + modifiedBorder,
     "statusBar.background": "#126562",
     "statusBar.noFolderBackground": "#126562",
     "titleBar.activeBackground": "#162339"
@@ -126,4 +132,10 @@ export function control(frame: Frame, app: ChromiumApp, after: boolean) {
 
 export function checkEditor() {
   return readFileSync("demo.txt", "utf8") === typedText;
+}
+
+// On the translated display the title can change several seconds before
+// the editor repaints. Track the tab's horizontal modified indicator too.
+export function modifiedTab(frame: Frame) {
+  return frame.pixels.includes(tabStripe);
 }
