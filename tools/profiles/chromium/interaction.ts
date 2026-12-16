@@ -4,7 +4,14 @@ import { pathToFileURL } from "node:url";
 import type { Frame } from "../../testing/frame";
 import type { ChromiumApp } from "./releases";
 
-export const titles = { vscode: "Runner Code", chromium: "Runner Chromium" };
+export const titles = {
+  vscode: "Runner Code",
+  chromium: "Runner Chromium",
+  extension: "[Extension Development Host] Visual Studio Code",
+};
+// Keep the development project separate from logs and the editor profile.
+export const extensionProject = "extensions/runner.sample-1.2.3";
+export const extensionDocument = join(extensionProject, "result.txt");
 export const typedText = "hello from macos 42";
 
 const page = `<!doctype html>
@@ -31,25 +38,30 @@ const page = `<!doctype html>
 const modifiedBorder = "ff8954";
 const tabStripe = Buffer.from(modifiedBorder.repeat(8), "hex");
 
-// Keep welcome, update and AI prompts away from the editor. A fixed title
-// and hidden breadcrumbs also keep local paths out of the screenshot.
-const editor = {
+// Keep optional services and welcome prompts out of offline tests.
+const offlineEditor = {
   "update.mode": "none",
   "extensions.autoCheckUpdates": false,
   "extensions.autoUpdate": false,
-  "workbench.startupEditor": "newUntitledFile",
+  "workbench.startupEditor": "none",
   "telemetry.telemetryLevel": "off",
   "chat.disableAIFeatures": true,
+  "workbench.welcomePage.walkthroughs.openOnInstall": false,
+  "workbench.tips.enabled": false,
+  "window.restoreWindows": "none",
+  "window.confirmBeforeClose": "never",
+};
+
+// A fixed title and hidden breadcrumbs keep local paths out of captures.
+const editor = {
+  ...offlineEditor,
+  "workbench.startupEditor": "newUntitledFile",
   "window.title": "Runner Code",
   "editor.fontSize": 23,
   "editor.cursorBlinking": "solid",
   "editor.cursorWidth": 3,
-  "workbench.welcomePage.walkthroughs.openOnInstall": false,
-  "workbench.tips.enabled": false,
-  "window.restoreWindows": "none",
   "files.autoSave": "off",
   "editor.minimap.enabled": false,
-  "window.confirmBeforeClose": "never",
   "workbench.editor.restoreViewState": false,
   "workbench.editor.enablePreview": false,
   "workbench.editor.highlightModifiedTabs": true,
@@ -70,17 +82,24 @@ const editor = {
   }
 };
 
-export function fixture(app: ChromiumApp, data = "./data") {
+export function fixture(app: ChromiumApp | "extension", directory: string, data = "./data") {
   const flags = ["--disable-extensions"];
   if (app === "chromium") {
     return flags.concat("--user-data-dir=./data", "--disable-sync", "--window-size=800,540",
       "--window-position=40,64", "--disable-breakpad", "--host-resolver-rules=MAP * ~NOTFOUND",
       "--app=data:text/html," + encodeURIComponent(page));
   }
-  mkdirSync("data/User", { recursive: true });
-  writeFileSync("data/User/settings.json", JSON.stringify(editor));
-  writeFileSync("demo.txt", "");
-  const url = pathToFileURL(join("/Volumes/SystemRoot", process.cwd(), "demo.txt"));
+  const settings = join(directory, "data/User");
+  mkdirSync(settings, { recursive: true });
+  writeFileSync(join(settings, "settings.json"), JSON.stringify(app === "extension" ? offlineEditor : editor));
+  const project = join("/Volumes/SystemRoot", directory);
+  if (app === "extension") {
+    const source = join(project, extensionProject);
+    return flags.concat("--extensionDevelopmentPath=" + source, "--extensionTestsPath=" + join(source, "suite.js"),
+      "--user-data-dir=" + data);
+  }
+  writeFileSync(join(directory, "demo.txt"), "");
+  const url = pathToFileURL(join(project, "demo.txt"));
   return flags.concat("--user-data-dir=" + data, "--file-uri=" + url.href);
 }
 

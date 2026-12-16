@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { architectures } from "../tools/core/platform";
+import { extensionProject } from "../tools/profiles/chromium/interaction";
 import { chromiumApps, releases as desktopReleases } from "../tools/profiles/chromium/releases";
 import { chromiumFrameworks } from "../tools/packaging/chromium";
 import { cliTools } from "../tools/profiles/homebrew/bottles";
@@ -10,8 +11,23 @@ import { temporary } from "../tools/core/process";
 import { sha256 } from "../tools/core/runtime";
 import type { runTests } from "../tools/testing/test";
 import { recheckReport, verifyReport } from "./verify";
+import { prepareExtension } from "./vscode-extension";
 
 type Report = ReturnType<typeof runTests>;
+
+test("the VS Code extension check starts with fresh input even after a successful save", () => {
+  temporary(dir => {
+    const saved = prepareExtension(dir);
+    const project = join(dir, extensionProject);
+    const manifest = JSON.parse(readFileSync(join(project, "package.json"), "utf8"));
+    expect(manifest.publisher + "." + manifest.name).toBe("runner.sample");
+    expect(manifest.engines.vscode).toBe("^" + desktopReleases.vscode.version);
+    expect(readFileSync(join(project, manifest.main), "utf8")).toContain(manifest.contributes.commands[0].command);
+    writeFileSync(saved, "darwin arm64 " + desktopReleases.vscode.version + " 42");
+    expect(readFileSync(prepareExtension(dir), "utf8")).toBe("pending");
+    expect(readdirSync(project).sort()).toEqual(["extension.js", "package.json", "result.txt", "suite.js"]);
+  });
+});
 
 test("desktop reports need both pinned apps, real frame transitions and the saved editor file", () => {
   for (const app of chromiumApps) temporary(directory => {

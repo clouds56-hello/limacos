@@ -26,6 +26,8 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
     copyFileSync(join(root, "docs", "runtime.md"), join(staging, "README.md"));
     for (const relative of ["mac.ts", ...modules, ...sources, "recipes",
       "tests/verify.ts", "tests/verify-launch.ts", "tests/verify-probe.ts",
+      "tests/vscode-extension.ts",
+      "tests/fixtures/vscode/package.json", "tests/fixtures/vscode/extension.js", "tests/fixtures/vscode/suite.js",
       "examples/interpreters/orders.json", "examples/interpreters/totals.py",
       "examples/interpreters/totals.mjs", "examples/interpreters/aggregate.cjs",
       "examples/rust-cli/Cargo.toml", "examples/rust-cli/Cargo.lock", "examples/rust-cli/src",

@@ -8,9 +8,13 @@ import { architectures, hostArch, probeDir } from "../tools/core/platform";
 import { diagnostic } from "../tools/core/privacy";
 import { temporary } from "../tools/core/process";
 import { root, sha256 } from "../tools/core/runtime";
+import { extensionProject } from "../tools/profiles/chromium/interaction";
 import { codeRevision, releases } from "../tools/profiles/chromium/releases";
 import { readTotals, totals } from "../tools/profiles/interpreters/checks";
+import { installation, verifyDarling } from "../tools/setup/darling";
 import { fileHash, runnerHome } from "../tools/setup/download";
+import { stopTestDesktop } from "../tools/testing/desktop";
+import { prepareExtension } from "./vscode-extension";
 
 function makeStager(work: string, vm: boolean) {
   const path = join(work, "bin");
@@ -45,16 +49,22 @@ function makeStager(work: string, vm: boolean) {
       assert.equal(r.exitCode, status, name + " returned " + r.exitCode + ". " + r.stderr);
       return r;
     };
-    const runOnDisplay = (args: string[]) => {
-      // The macOS browser initializes AppKit even for --dump-dom. Only
+    const runOnDisplay = (cwd: string, args: string[]) => {
+      const prefix = join(cwd, name);
+      // Both apps initialize AppKit, even for Chromium's --dump-dom. Only
       // the display and bus helpers get the host's executable search path.
       const result = Bun.spawnSync([
         "xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp", "dbus-run-session", "--",
-        "env", "PATH=" + path, mac, ...args,
+        "env", "PATH=" + path, mac, "--prefix", prefix, "--", ...args,
       ], {
-        cwd: work, env: { ...env, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR },
-        stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 180_000,
+        cwd, env: { ...env, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LIBGL_ALWAYS_SOFTWARE: "1" },
+        stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 360_000,
       });
+      if (result.exitCode !== 0 || result.exitedDueToTimeout) {
+        const arch = hostArch();
+        stopTestDesktop(verifyDarling(installation(arch), arch).launcher, prefix, env);
+        if (result.exitedDueToTimeout) throw new Error(name + " display command timed out");
+      }
       assert.equal(result.exitCode, 0, name + " display command failed. " + result.stderr.toString().slice(-500));
       return result;
     };
@@ -212,7 +222,7 @@ function verifyChromiumApps(work: string, stage: ReturnType<typeof makeStager>) 
   assert.equal(chrome.stdout.toString().trim(), "Chromium " + releases.chromium.version);
   // This combination of switches used to open a second document through
   // AppKit and leave Chromium running after it printed the correct HTML.
-  const dom = browser.runOnDisplay(["--prefix", join(work, "browser"), "--",
+  const dom = browser.runOnDisplay(work, [
     "--headless", "--dump-dom", "--disable-extensions", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND",
     "data:text/html,<p>pending</p><script>document.querySelector('p').textContent=6*7</script>"]);
   assert.match(dom.stdout.toString(), /<p>42<\/p>/);
@@ -223,20 +233,22 @@ function verifyChromiumApps(work: string, stage: ReturnType<typeof makeStager>) 
   const version = code.run([...native, "--version"]);
   assert.deepEqual(version.stdout.toString().trim().split("\n"), [releases.vscode.version, codeRevision, process.arch]);
   assert.ok(code.run([...native, "--help"]).stdout.includes("Usage: code"));
-  const fixture = join(work, "extensions/runner.sample-1.2.3");
-  mkdirSync(fixture, { recursive: true });
-  writeFileSync(join(fixture, "package.json"), JSON.stringify({
-    name: "sample", version: "1.2.3", publisher: "runner", engines: { vscode: "*" },
-  }));
+  const project = "./" + extensionProject;
+  const saved = prepareExtension(work);
   const listing = code.run([...native, "--extensions-dir=./extensions", "--user-data-dir=./data",
     "--list-extensions", "--show-versions"], 0, {}, work);
   assert.ok(listing.stdout.toString().trim().split("\n").includes("runner.sample@1.2.3"));
+  // Test activation in the real extension host. The development extension
+  // opens its own document, edits it through VS Code and saves it to disk.
+  code.runOnDisplay(work, ["--disable-extensions", "--extensionDevelopmentPath=" + project,
+    "--extensionTestsPath", project + "/suite.js"]);
+  assert.equal(readFileSync(saved, "utf8"), ["darwin", process.arch, releases.vscode.version, 42].join(" "));
   const script = join(code.moved, hostArch(), "app", releases.vscode.title + ".app/Contents/Resources/app/out/cli.js");
   writeFileSync(script, "changed");
   code.run(["--verify"], 2);
   code.run([...native, "--version"], 2);
   code.discard();
-  console.log("Verified relocated Chromium DOM output, VS Code CLI queries and rejection of a changed editor script");
+  console.log("Verified Chromium DOM, VS Code CLI and extension save, and rejection of a changed editor script");
 }
 
 function verify(work: string, flags: string[]) {

@@ -9,7 +9,7 @@ import { packFrame, readWindow, toPng, type Frame } from "./frame";
 import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "../profiles/deephud/timer";
 import { discardPrompt, drawn, editor, pen, stroke, templates } from "../profiles/butterfly/canvas";
 import { isChromiumApp } from "../profiles/chromium/releases";
-import { checkEditor, control, fixture, modifiedTab, titles, typedText } from "../profiles/chromium/interaction";
+import { checkEditor, control, extensionDocument, fixture, modifiedTab, titles, typedText } from "../profiles/chromium/interaction";
 import { matchesWindow, windowPattern, windowTest } from "./window";
 
 const cwd = process.cwd();
@@ -88,12 +88,13 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
   const flutter = phase === "flutter";
   const steps = phase === "window" || flutter ? windowTest(JSON.parse(cmd.shift()!)) : undefined;
   const browser = isChromiumApp(phase) ? phase : undefined;
-  const name = browser ? titles[browser] : steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
+  const workload = translated && phase === "extension" ? phase : browser;
+  const name = workload ? titles[workload] : steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
   const expected = translated ? cmd[1] === "exec" : cmd[1] === "--source" && cmd.at(-1) === "--";
   if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || !expected) {
     throw new Error("Run the desktop worker through the test command");
   }
-  if (browser) cmd.push(...fixture(browser, alias && join("/Volumes/SystemRoot", alias, "work/data")));
+  if (workload) cmd.push(...fixture(workload, cwd, alias && join("/Volumes/SystemRoot", alias, "work/data")));
   const fd = openSync("guest.log", "w", 0o600);
   const app = Bun.spawn({ cmd, stdin: "ignore", stdout: fd, stderr: fd });
   closeSync(fd);
@@ -111,7 +112,7 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       } catch (error) {
         last = String(error);
       }
-      await Bun.sleep(translated && browser ? 1500 : 200);
+      await Bun.sleep(translated && workload ? 1500 : 200);
     } while (performance.now() < deadline);
     throw new Error("Timed out waiting for " + message + (last ? ". " + last : ""));
   }
@@ -119,12 +120,28 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
   try {
     // A native launch first initializes a fresh Darling prefix. The Rust
     // launcher allows that step alone up to 120 seconds, before AppKit runs.
-    const startup = translated ? (browser ? 80_000 : 60_000) : 150_000;
-    const id = await until("a visible window", () => {
-      const pattern = windowPattern(name, process.arch === "arm64" ? "arm64" : "x86_64");
+    const startup = translated ? (workload ? 80_000 : 60_000) : 150_000;
+    const windowId = (pattern: string, timeout: number) => until("a visible window", () => {
       const ids = command(["xdotool", "search", "--onlyvisible", "--name", pattern]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
-    }, startup);
+    }, timeout);
+    if (workload === "extension") {
+      // Limit software rendering during startup. The extension host has
+      // its own 60-second handshake deadline even under emulation.
+      const initial = await windowId("Visual Studio Code", 60_000);
+      command(["xdotool", "windowsize", initial, "650", "450", "windowfocus", initial]);
+    }
+    const id = await windowId(windowPattern(name, process.arch === "arm64" ? "arm64" : "x86_64"), startup);
+    if (workload === "extension") {
+      command(["xdotool", "windowfocus", id]);
+      // VS Code runs the suite inside its extension host, then exits. A
+      // successful exit alone doesn't prove that the command ran.
+      assert.equal(await app.exited, 0, "VS Code extension suite failed");
+      if (readFileSync(extensionDocument, "utf8") === "pending") {
+        throw new Error("VS Code exited before the extension saved its document");
+      }
+      return;
+    }
     const frame = (name: string, check: (image: Frame) => boolean, timeout?: number) => until(name, () => {
       const shot = screenshot(id);
       return check(shot) ? shot : undefined;
@@ -306,7 +323,7 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
   } catch (error) {
     // These apps log full file URLs and private profile paths. Retain the
     // failed interaction or exit status without copying their logs to reports.
-    if (browser) throw error;
+    if (workload) throw error;
     const detail = guestDiagnostic();
     throw new Error((error instanceof Error ? error.message : String(error)) + "\n" + detail);
   } finally {

@@ -1,0 +1,22 @@
+{
+  "name": "sample",
+  "version": "1.2.3",
+  "publisher": "runner",
+  "engines": {
+    "vscode": "^1.151.0"
+  },
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "runner.sample.multiply",
+        "title": "Multiply two numbers"
+      }
+    ]
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  }
+}

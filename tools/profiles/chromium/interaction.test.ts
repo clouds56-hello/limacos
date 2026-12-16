@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { temporary } from "../../core/process";
 import { root } from "../../core/runtime";
 import type { Frame } from "../../testing/frame";
-import { control, modifiedTab } from "./interaction";
+import { control, extensionDocument, extensionProject, fixture, modifiedTab } from "./interaction";
 import type { ChromiumApp } from "./releases";
 
 function captured(app: ChromiumApp, name: string): Frame {
@@ -11,6 +13,26 @@ function captured(app: ChromiumApp, name: string): Frame {
   expect(result.exitCode).toBe(0);
   return { width: 1280, height: 800, pixels: result.stdout };
 }
+
+test("the extension fixture leaves the result for the command and uses a separate offline profile", () => {
+  temporary(dir => {
+    mkdirSync(join(dir, extensionProject), { recursive: true });
+    const result = join(dir, extensionDocument);
+    writeFileSync(result, "pending");
+    const args = fixture("extension", dir);
+    const project = join("/Volumes/SystemRoot", dir, extensionProject);
+    expect(args).toContain("--extensionDevelopmentPath=" + project);
+    expect(args).toContain("--extensionTestsPath=" + join(project, "suite.js"));
+    expect(args).toContain("--user-data-dir=./data");
+    expect(readFileSync(result, "utf8")).toBe("pending");
+    expect(existsSync(join(dir, "demo.txt"))).toBeFalse();
+    expect(existsSync(join(dir, extensionProject, "data"))).toBeFalse();
+    const settings = JSON.parse(readFileSync(join(dir, "data/User/settings.json"), "utf8"));
+    expect(settings["chat.disableAIFeatures"]).toBeTrue();
+    expect(settings["workbench.startupEditor"]).toBe("none");
+    expect(settings["window.title"]).toBeUndefined();
+  });
+});
 
 test("the desktop interaction checks reject empty frames and other viewport sizes", () => {
   const frame = { width: 1280, height: 800, pixels: Buffer.alloc(1280 * 800 * 3) };
