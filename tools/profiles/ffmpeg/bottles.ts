@@ -1,5 +1,5 @@
-import type { Bottle } from "./homebrew";
-import { openssl3 } from "./openssl-bottle";
+import type { Bottle } from "../../setup/homebrew";
+import { openssl3 } from "../../setup/openssl-bottle";
 
 // Homebrew's 9.0.1_1 OCI index lists both Sonoma bottles and the versions
 // of their dependencies. Only include libraries reached by ffmpeg or ffprobe.
@@ -92,3 +92,7 @@ export const ffmpegBottles: Bottle[] = [
     licenses: ["COPYING", "COPYING.0BSD", "COPYING.GPLv2", "COPYING.GPLv3", "COPYING.LGPLv2.1"],
   },
 ];
+
+export const commands = ["ffmpeg", "ffprobe"] as const;
+export type FFmpegCommand = typeof commands[number];
+export const ffmpegRelease = ffmpegBottles[0].version;

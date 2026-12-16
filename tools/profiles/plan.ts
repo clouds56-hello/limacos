@@ -11,11 +11,7 @@ import { armGraphicsRequirements } from "../arm64/graphics";
 import { graphicsHome } from "../setup/graphics";
 import { desktopRequirements } from "../packaging/compat";
 import { viewerRequirements } from "../arm64/display";
-import { isDeepHud } from "./deephud";
-import { isButterfly } from "./butterfly";
-import { isRipgrep, ripgrepPath } from "./ripgrep";
-import { cliCommand, cliLibraries, cliRelease } from "./cli-tools";
-import { ffmpegCommand, ffmpegLibraries, ffmpegRelease } from "./ffmpeg";
+import { desktopProfile, matchCommand } from "./registry";
 import type { Recipe } from "./recipe";
 import type { DependencyCheck } from "./dependencies";
 
@@ -92,20 +88,21 @@ export function plan(
   const window = recipe?.window;
   const uikit = profile === "uikit";
   const flat = !!(info && "flat" in info && info.flat);
-  const matchesProfile = profile === "deephud" ? isDeepHud(info, arch) : profile === "butterfly" && isButterfly(info, arch);
-  const ripgrep = isRipgrep(target.sha256, arch);
-  const mediaCommand = ffmpegCommand(target.sha256, arch);
-  const tool = cliCommand(target.sha256, arch);
+  const desktop = desktopProfile(profile);
+  const matchesProfile = desktop?.matches(target, arch);
+  const command = matchCommand(target.sha256, arch);
+  const mediaCommand = command?.kind === "ffmpeg" ? command.name : undefined;
+  const tool = command?.kind === "homebrew" ? command.name : undefined;
   const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
     selected?.platform === "macOS" && selected.entry && !profile);
   const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
-    && (standalone || target.metal || matchesProfile || (window && options.vm && bundleId) || ripgrep || mediaCommand || tool ||
+    && (standalone || target.metal || matchesProfile || (window && options.vm && bundleId) || command ||
       (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
   const interactive = mode === "run" || mode === "stage";
   const viewer = guest && interactive && (matchesProfile || window)
-    ? window?.title ?? (profile === "deephud" ? "DeepHUD" : "Linwood Butterfly") : undefined;
+    ? window?.title ?? desktop?.title : undefined;
   if (viewer) {
     missing.push(...viewerRequirements(mode !== "stage"));
     notes.push("Interactive ARM64 window. Closing the viewer discards the VM and its temporary files");
@@ -123,37 +120,32 @@ export function plan(
     missing.push(...["clang", "ld64.lld"].filter(tool => !Bun.which(tool)));
     notes.push("Copies 4096 bytes with a Metal blit encoder on Mesa software Vulkan");
   }
-  if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
-    missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
-  }
-  if (mediaCommand || tool) {
-    notes.push(tool ? "Homebrew " + tool + " " + cliRelease(tool)
-      : "Homebrew " + mediaCommand + " " + ffmpegRelease + " with private libraries and a CoreMedia re-export");
+  if (mode === "test" && !recipe && command?.testRequirements) missing.push(...command.testRequirements(health.host));
+  if (command?.bottle) {
+    notes.push(command.bottle.note);
     try {
-      if (!target.file) throw new Error("Missing " + (mediaCommand ?? tool) + " executable");
-      if (tool) cliLibraries(target.file, tool, arch);
-      else ffmpegLibraries(target.file, arch);
+      if (!target.file) throw new Error("Missing " + command.name + " executable");
+      command.bottle.libraries(target.file, arch);
     } catch (error) {
       missing.push(error instanceof Error ? error.message : String(error));
     }
   }
-  if (profile === "deephud" || profile === "butterfly") {
-    if (profile === "deephud") {
-      if (!matchesProfile) missing.push("DeepHUD compatibility requires the pinned 1.0.0 macOS executable and bundle");
-      notes.push("DeepHUD compatibility enabled. Audio playback is unavailable");
-    } else {
-      if (!matchesProfile) missing.push("Butterfly compatibility requires the pinned 2.6.4 executable and frameworks");
-      if (!existsSync(graphicsHome(arch))) missing.push("Missing software Vulkan. Run bun mac.ts setup butterfly");
-      notes.push("Butterfly compatibility uses Skia on software Vulkan. MPS image scaling is unavailable");
+  if (desktop) {
+    if (!matchesProfile) missing.push(desktop.mismatch);
+    if (desktop.setup.graphics && !existsSync(graphicsHome(arch))) {
+      missing.push("Missing software Vulkan. Run bun mac.ts setup " + desktop.setup.name);
     }
+    notes.push(desktop.note);
     if (runtime !== "darling") missing.push("Desktop compatibility requires Darling");
     if (mode === "test" && options.prefix) missing.push("The desktop test always uses a fresh prefix");
     if (guest) {
-      missing.push(...desktopRequirements(profile, managed, false), ...armGraphicsRequirements(profile, Boolean(viewer)));
-      if (profile === "deephud" && !Bun.which("llvm-lipo")) missing.push("llvm-lipo");
-      if (profile === "deephud" && !existsSync(graphicsHome(arch))) missing.push("Run bun mac.ts setup deephud --vm");
+      missing.push(...desktopRequirements(desktop.name, managed, false), ...armGraphicsRequirements(desktop.name, Boolean(viewer)));
+      missing.push(...(desktop.guestTools ?? []).filter(tool => !Bun.which(tool)));
+      if (!desktop.setup.graphics && !existsSync(graphicsHome(arch))) {
+        missing.push("Run bun mac.ts setup " + desktop.setup.name + " --vm");
+      }
       if (!viewer) notes.push("Headless desktop test in the ARM64 guest. Use run --vm for a live window");
-    } else if (arch === health.host) missing.push(...desktopRequirements(profile, health.managed, mode === "test"));
+    } else if (arch === health.host) missing.push(...desktopRequirements(desktop.name, health.managed, mode === "test"));
     if (mode === "test") notes.push("Uses a disposable prefix, virtual X display and private D-Bus session");
   }
   if (window) {
@@ -222,7 +214,7 @@ export function plan(
 
   missing.push(...recipeMismatches(target, recipe));
   if (mode === "test" && recipe && !recipe.checks && !matchesProfile && !window) missing.push("Manual recipe. Use run and follow the checklist");
-  if (mode === "test" && !recipe && !ripgrep && !mediaCommand && !tool && !target.metal &&
+  if (mode === "test" && !recipe && !command && !target.metal &&
       (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }

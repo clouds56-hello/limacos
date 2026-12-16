@@ -1,8 +1,8 @@
 import { strict as assert } from "node:assert";
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
-import type { Frame } from "./frame";
-import { sha256 } from "../core/runtime";
+import type { Frame } from "../../testing/frame";
+import { sha256 } from "../../core/runtime";
 
 // The v1.0.0 release starts in the mint theme in a new prefix. Check the
 // foreground and background of the actual play/pause icon, not wall time.

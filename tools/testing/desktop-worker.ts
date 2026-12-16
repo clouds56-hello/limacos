@@ -4,8 +4,8 @@ import { strict as assert } from "node:assert";
 import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { capture } from "../core/process";
 import { packFrame, readWindow, toPng, type Frame } from "./frame";
-import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "./timer";
-import { discardPrompt, drawn, editor, pen, stroke, templates } from "./canvas";
+import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "../profiles/deephud/timer";
+import { discardPrompt, drawn, editor, pen, stroke, templates } from "../profiles/butterfly/canvas";
 import { matchesWindow, windowPattern, windowTest } from "./window";
 
 const cwd = process.cwd();

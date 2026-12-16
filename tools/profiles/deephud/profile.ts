@@ -2,10 +2,11 @@ import {
   existsSync, mkdirSync, mkdtempSync, renameSync, rmSync,
 } from "node:fs";
 import { join } from "node:path";
-import { inspect } from "../core/inspect";
-import { obtain, runnerHome, type Asset } from "../setup/download";
-import { capture } from "../core/process";
-import type { Arch } from "../core/platform";
+import { inspect } from "../../core/inspect";
+import { obtain, runnerHome, type Asset } from "../../setup/download";
+import { capture } from "../../core/process";
+import type { Arch } from "../../core/platform";
+import type { DesktopProfile } from "../types";
 
 const release = "1.0.0";
 const bundleId = "com.deepworkhud.desktop";
@@ -22,7 +23,7 @@ const platforms = {
   },
 };
 
-export function deepHudPath(arch: Arch) {
+function deepHudPath(arch: Arch) {
   return join(runnerHome(), "apps", "deephud", release, arch, "DeepHUD.app");
 }
 
@@ -32,7 +33,7 @@ export function isDeepHud(info: Awaited<ReturnType<typeof inspect>> | undefined,
     info.main.slices.length === 1 && info.main.slices[0].arch === arch;
 }
 
-export async function setupDeepHud(archs: Arch[], from?: string) {
+async function setupDeepHud(archs: Arch[], from?: string) {
   const apps = [];
   for (const arch of archs) {
     const directory = join(runnerHome(), "apps", "deephud", release, arch);
@@ -63,3 +64,16 @@ export async function setupDeepHud(archs: Arch[], from?: string) {
   }
   return apps;
 }
+
+export const deephudProfile: DesktopProfile = {
+  kind: "desktop",
+  name: "deephud",
+  title: "DeepHUD",
+  setup: { name: "deephud", install: setupDeepHud },
+  path: deepHudPath,
+  matches: (target, arch) => isDeepHud(target.inventory, arch),
+  mismatch: "DeepHUD compatibility requires the pinned " + release + " macOS executable and bundle",
+  note: "DeepHUD compatibility enabled. Audio playback is unavailable",
+  warning: "DeepHUD compatibility enabled. Audio playback is unavailable.",
+  guestTools: ["llvm-lipo"],
+};

@@ -1,6 +1,6 @@
-import type { Arch } from "../core/platform";
-import type { Bottle } from "./homebrew";
-import { openssl3 } from "./openssl-bottle";
+import type { Arch } from "../../core/platform";
+import type { Bottle } from "../../setup/homebrew";
+import { openssl3 } from "../../setup/openssl-bottle";
 
 // Sonoma archive digests from https://formulae.brew.sh/api/formula/<formula>.json
 // or the Homebrew OCI index tagged <version>[-<rebuild>] on GHCR. Use the

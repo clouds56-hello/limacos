@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { main } from "../../mac";
-import { architectures } from "../core/platform";
-import { evidence, temporary } from "../core/process";
-import { sha256 } from "../core/runtime";
-import { cliBottles, cliLibraryPins, cliTools } from "../setup/cli-bottles";
-import { bottleAsset, bottleImports } from "../setup/homebrew";
-import { verifyCliTool } from "../testing/cli-tools";
-import { cliCommand, cliLibraries, cliRelease, cliTool, toolBottles } from "./cli-tools";
+import { main } from "../../../mac";
+import { architectures } from "../../core/platform";
+import { evidence, temporary } from "../../core/process";
+import { sha256 } from "../../core/runtime";
+import { cliBottles, cliLibraryPins, cliTools } from "./bottles";
+import { bottleAsset, bottleImports } from "../../setup/homebrew";
+import { verifyCliTool } from "./checks";
+import { matchCommand } from "../registry";
+import { cliLibraries, cliRelease, cliTool, toolBottles } from "./profile";
 
 test("the tool group rejects single-program operations before inspecting any installation", async () => {
   await expect(main(["run", "cli-tools", "--", "--help"])).rejects.toThrow("one CLI name");
@@ -33,8 +34,8 @@ test("every CLI has distinct CPU pins, a primary formula and exactly its private
     expect(cliRelease(tool.name)).toBeTruthy();
     expect([...new Set(bottleImports(bottles).values())].sort()).toEqual([...tool.libraries]);
     for (const arch of architectures) {
-      expect(cliCommand(tool[arch], arch)).toBe(tool.name);
-      expect(cliCommand(tool[arch], arch === "arm64" ? "x86_64" : "arm64")).toBeUndefined();
+      expect(matchCommand(tool[arch], arch)?.name).toBe(tool.name);
+      expect(matchCommand(tool[arch], arch === "arm64" ? "x86_64" : "arm64")).toBeUndefined();
       hashes.add(tool[arch]);
       for (const file of tool.libraries) hashes.add(cliLibraryPins[file][arch]);
     }
@@ -42,7 +43,7 @@ test("every CLI has distinct CPU pins, a primary formula and exactly its private
   expect(used).toEqual(new Set(cliBottles.map(b => b.formula)));
   expect(hashes.size).toBe(84);
   for (const hash of hashes) expect(hash).toMatch(/^[a-f0-9]{64}$/);
-  expect(cliCommand(sha256("jq"), "arm64")).toBeUndefined();
+  expect(matchCommand(sha256("jq"), "arm64")).toBeUndefined();
   expect(cliTool("cli-tools")).toBeUndefined();
   expect(toolBottles(cliTool("lz4")!)[0].libraries).toEqual([]);
   expect(toolBottles(cliTool("zstd")!).map(b => b.formula)).toEqual(["lz4", "xz", "zstd"]);

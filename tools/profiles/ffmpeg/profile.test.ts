@@ -1,22 +1,23 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { evidence, temporary } from "../core/process";
-import { sha256 } from "../core/runtime";
-import { writeCli } from "../packaging/cli";
-import { ffmpegBottles } from "../setup/ffmpeg-bottles";
-import { verifyFFmpeg, waveFixture } from "../testing/ffmpeg";
-import { ffmpegCommand, ffmpegLibraries } from "./ffmpeg";
+import { evidence, temporary } from "../../core/process";
+import { sha256 } from "../../core/runtime";
+import { writeCli } from "../../packaging/cli";
+import { ffmpegBottles } from "./bottles";
+import { verifyFFmpeg, waveFixture } from "./checks";
+import { matchCommand } from "../registry";
+import { ffmpegLibraries } from "./profile";
 
 test("only the pinned command and CPU can select the media profile", () => {
   const ffmpeg = "05ae2139d06ec89c0526bc35b58ee5dee7db03c1589db6ac30615efc3f05e17d";
   const ffprobe = "37542d1c3dc191c03a7eae62f01d78181c99bb73707a8e12b4a51bdcdbd44df9";
-  expect(ffmpegCommand(ffmpeg, "arm64")).toBe("ffmpeg");
-  expect(ffmpegCommand(ffmpeg, "x86_64")).toBeUndefined();
-  expect(ffmpegCommand(ffprobe, "x86_64")).toBe("ffprobe");
-  expect(ffmpegCommand(ffprobe, "arm64")).toBeUndefined();
-  expect(ffmpegCommand(undefined, "arm64")).toBeUndefined();
-  expect(ffmpegCommand(sha256("ffmpeg"), "arm64")).toBeUndefined();
+  expect(matchCommand(ffmpeg, "arm64")?.name).toBe("ffmpeg");
+  expect(matchCommand(ffmpeg, "x86_64")).toBeUndefined();
+  expect(matchCommand(ffprobe, "x86_64")?.name).toBe("ffprobe");
+  expect(matchCommand(ffprobe, "arm64")).toBeUndefined();
+  expect(matchCommand(undefined, "arm64")).toBeUndefined();
+  expect(matchCommand(sha256("ffmpeg"), "arm64")).toBeUndefined();
 });
 
 test("the media profile rejects missing, modified and linked libraries before launch", () => {

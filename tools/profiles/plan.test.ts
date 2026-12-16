@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Health } from "../core/doctor";
 import { architectures, chooseArch, type Arch } from "../core/platform";
 import { plan, resolveTarget, type Target } from "./plan";
-import { cliTool } from "./cli-tools";
+import { cliTool } from "./homebrew/profile";
 import { macAaptHash } from "../build/probe";
 import { checkRecipe, readRecipe } from "./recipe";
 import { capture, evidence, temporary } from "../core/process";

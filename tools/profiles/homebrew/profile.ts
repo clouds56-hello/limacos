@@ -1,19 +1,17 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { hostArch, type Arch } from "../core/platform";
-import { runnerHome, sha256 } from "../core/runtime";
-import { cliBottles, cliLibraryPins, cliTools, type CliName, type CliTool } from "../setup/cli-bottles";
+import { hostArch, type Arch } from "../../core/platform";
+import { runnerHome, sha256 } from "../../core/runtime";
+import { cliBottles, cliLibraryPins, cliTools, type CliName, type CliTool } from "./bottles";
 import {
   bottleImports, copyBottleLicenses, installBottles, readRegular, relocateBottle, unpackBottle, writeBottleLicenses,
-} from "../setup/homebrew";
-import { signStaged } from "../setup/signing";
+} from "../../setup/homebrew";
+import { signStaged } from "../../setup/signing";
+import { verifyCliTool } from "./checks";
+import type { CommandProfile, Setup } from "../types";
 
 export function cliTool(name: string) {
   return cliTools.find(tool => tool.name === name);
-}
-
-export function cliCommand(hash: string | undefined, arch: Arch) {
-  return cliTools.find(tool => tool[arch] === hash)?.name;
 }
 
 export function cliRelease(name: CliName) {
@@ -21,7 +19,7 @@ export function cliRelease(name: CliName) {
   return cliBottles.find(b => b.formula === formula)!.version;
 }
 
-export function cliPath(name: CliName, arch: Arch) {
+function cliPath(name: CliName, arch: Arch) {
   return join(runnerHome(), "apps", "cli-tools", name, cliRelease(name), arch, name);
 }
 
@@ -50,10 +48,6 @@ export function cliLibraries(executable: string, name: CliName, arch: Arch) {
   }));
 }
 
-export function copyCliLicenses(executable: string, name: CliName, dest: string) {
-  copyBottleLicenses(executable, dest, toolBottles(cliTool(name)!));
-}
-
 function buildTool(tool: CliTool, arch: Arch, scratch: string, from?: string) {
   const dest = join(scratch, "installed");
   mkdirSync(dest);
@@ -80,7 +74,7 @@ function buildTool(tool: CliTool, arch: Arch, scratch: string, from?: string) {
   return dest;
 }
 
-export function setupCliTools(tools: readonly CliTool[], archs: Arch[], from?: string) {
+function setupCliTools(tools: readonly CliTool[], archs: Arch[], from?: string) {
   return tools.flatMap(tool => archs.map(arch => {
     const { name } = tool;
     const dest = dirname(cliPath(name, arch));
@@ -94,3 +88,27 @@ export function setupCliTools(tools: readonly CliTool[], archs: Arch[], from?: s
     return { name, release: cliRelease(name), system: "macos", arch, reused, sha256: tool[arch] };
   }));
 }
+
+function setup(name: string, tools: readonly CliTool[]): Setup {
+  return {
+    name,
+    signer: tools.some(tool => tool.libraries.length > 0),
+    install: (archs, from) => setupCliTools(tools, archs, from),
+  };
+}
+
+export const cliGroup = setup("cli-tools", cliTools);
+
+export const homebrewProfiles = cliTools.map<CommandProfile>(tool => ({
+  kind: "homebrew",
+  name: tool.name,
+  setup: setup(tool.name, [tool]),
+  path: arch => cliPath(tool.name, arch),
+  matches: (target, arch) => target.sha256 === tool[arch],
+  bottle: {
+    note: "Homebrew " + tool.name + " " + cliRelease(tool.name),
+    libraries: (file, arch) => cliLibraries(file, tool.name, arch),
+    copyLicenses: (file, dest) => copyBottleLicenses(file, dest, toolBottles(tool)),
+  },
+  verify: (_host, run, report, artifacts) => verifyCliTool(tool.name, run, report, artifacts),
+}));

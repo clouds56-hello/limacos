@@ -3,7 +3,7 @@ import { basename, dirname, join, relative } from "node:path";
 import { verifyBundle } from "../build/app";
 import type { Desktop } from "./graphics";
 import type { ManagedDarling } from "../setup/darling";
-import { verifyButterfly } from "../profiles/butterfly";
+import { verifyButterfly } from "../profiles/butterfly/profile";
 import { compileGuest, prepareTauri, withUIKit } from "../packaging/compat";
 import { verifyHash } from "../setup/download";
 import { withFlutter } from "../packaging/flutter";
@@ -27,7 +27,7 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
   if (!live) {
     const worker = join(input, "worker");
     for (const name of ["testing/desktop-worker.ts", "core/process.ts", "core/runtime.ts",
-      "testing/frame.ts", "testing/canvas.ts", "testing/timer.ts", "testing/window.ts"]) {
+      "testing/frame.ts", "testing/window.ts", "profiles/butterfly/canvas.ts", "profiles/deephud/timer.ts"]) {
       mkdirSync(dirname(join(worker, name)), { recursive: true });
       copyFileSync(join(import.meta.dir, "..", name), join(worker, name));
     }

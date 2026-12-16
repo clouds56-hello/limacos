@@ -7,7 +7,7 @@ import type { Arch } from "../core/platform";
 import { capture, temporary } from "../core/process";
 import { uiKitFramework } from "../packaging/compat";
 import { flutterFrameworks } from "../packaging/flutter";
-import { isButterfly } from "./butterfly";
+import { isButterfly } from "./butterfly/profile";
 import { appRoot, recipeMismatches, type Job, type Target } from "./plan";
 import type { Recipe } from "./recipe";
 

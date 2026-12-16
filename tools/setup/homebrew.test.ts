@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporary } from "../core/process";
-import { ffmpegBottles } from "./ffmpeg-bottles";
+import { ffmpegBottles } from "../profiles/ffmpeg/bottles";
 import { bottleAsset, bottleImports, installBottles, relocateBottle, unpackBottle } from "./homebrew";
 
 const runPath = 0x8000001c;

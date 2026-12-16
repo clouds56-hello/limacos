@@ -8,9 +8,8 @@ import { compileProbe, verifiedProgram } from "../build/probe";
 import type { Health } from "../core/doctor";
 import { temporary } from "../core/process";
 import { checkBundle, root, verifyElf } from "../core/runtime";
-import { verifyButterfly } from "../profiles/butterfly";
-import { cliLibraries, copyCliLicenses } from "../profiles/cli-tools";
-import { copyFFmpegLicenses, ffmpegLibraries } from "../profiles/ffmpeg";
+import { verifyButterfly } from "../profiles/butterfly/profile";
+import { matchCommand } from "../profiles/registry";
 import { appRoot, type Plan, type Target } from "../profiles/plan";
 import { installation, runtimePins, verifyDarling, type ManagedDarling } from "../setup/darling";
 import { fileHash, verifyHash } from "../setup/download";
@@ -51,8 +50,7 @@ function probe(directory: string, plan: Plan, health: Health, window: boolean): 
 
 export function verifiedCli(plan: Plan): CliProgram {
   const executable = verifiedProgram(plan);
-  const libraries = plan.mediaCommand ? ffmpegLibraries(plan.file!, plan.arch)
-    : plan.cliCommand ? cliLibraries(plan.file!, plan.cliCommand, plan.arch) : undefined;
+  const libraries = matchCommand(plan.sha256, plan.arch)?.bottle?.libraries(plan.file!, plan.arch);
   return { executable, libraries };
 }
 
@@ -162,8 +160,7 @@ function direct(directory: string, target: Target, plan: Plan, transient: boolea
 
 export function payload(directory: string, target: Target, plan: Plan, health: Health, transient: boolean): Route {
   if (plan.runtime === "probe") return probe(directory, plan, health, target.suite === "counter");
-  if (plan.mediaCommand && !transient) copyFFmpegLicenses(plan.file!, directory);
-  if (plan.cliCommand && !transient) copyCliLicenses(plan.file!, plan.cliCommand, directory);
+  if (!transient) matchCommand(plan.sha256, plan.arch)?.bottle?.copyLicenses(plan.file!, directory);
   if (plan.vm) return vm(directory, plan);
   return direct(directory, target, plan, transient);
 }

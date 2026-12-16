@@ -1,4 +1,4 @@
-import { cliTools } from "../setup/cli-bottles";
+import { cliNames } from "../profiles/registry";
 import type { Health } from "../core/doctor";
 import { dependencyLine, dependencyProblem, type Dependencies } from "../profiles/dependencies";
 import type { Plan } from "../profiles/plan";
@@ -39,7 +39,7 @@ Targets
   aapt2, counter, metal, ripgrep, ffmpeg, ffprobe, deephud, butterfly, a local Mach-O executable or a .app directory
   setup ffmpeg installs both ffmpeg and ffprobe from the macOS Homebrew bottles
   cli-tools works with setup, deps, plan and test. Use an individual name to run or stage
-  ${cliTools.map(tool => tool.name).join(", ")}
+  ${cliNames.join(", ")}
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options

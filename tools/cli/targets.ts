@@ -6,12 +6,7 @@ import { architectures, chooseArch, hostArch, type Arch } from "../core/platform
 import { diagnostic, forDisplay } from "../core/privacy";
 import { packaged, readBundle, root } from "../core/runtime";
 import { runNative, stage } from "../packaging/stage";
-import { cliTools } from "../setup/cli-bottles";
-import { cliPath, cliTool } from "../profiles/cli-tools";
-import { deepHudPath, isDeepHud } from "../profiles/deephud";
-import { ffmpegCommand, ffmpegPath } from "../profiles/ffmpeg";
-import { isRipgrep, ripgrepPath } from "../profiles/ripgrep";
-import { butterflyPath, isButterfly } from "../profiles/butterfly";
+import { cliNames, desktopProfile, installedProfile } from "../profiles/registry";
 import { dependencies, preflight } from "../profiles/dependencies";
 import { plan, resolveTarget, type Job, type Mode, type Target } from "../profiles/plan";
 import { readRecipe } from "../profiles/recipe";
@@ -19,31 +14,6 @@ import { discoverDarling } from "../setup/darling";
 import { runTests } from "../testing/test";
 import type { Options } from "./arguments";
 import { print, showDependencies, showReport, showPlan } from "./output";
-
-type InstalledProfile = {
-  path: (arch: Arch) => string;
-  matches: (target: Target, arch: Arch) => boolean;
-  setup?: string;
-};
-
-function installedProfile(name: string): InstalledProfile | undefined {
-  const tool = cliTool(name);
-  if (tool) return {
-    path: arch => cliPath(tool.name, arch),
-    matches: (target, arch) => target.sha256 === tool[arch],
-  };
-  if (name === "ffmpeg" || name === "ffprobe") return {
-    path: arch => ffmpegPath(name, arch),
-    matches: (target, arch) => ffmpegCommand(target.sha256, arch) === name,
-    setup: "ffmpeg",
-  };
-  if (name === "deephud") return { path: deepHudPath, matches: (target, arch) => isDeepHud(target.inventory, arch) };
-  if (name === "butterfly") return { path: butterflyPath, matches: (target, arch) => isButterfly(target.inventory, arch) };
-  if (name === "ripgrep") return {
-    path: arch => ripgrepPath("macos", arch),
-    matches: (target, arch) => isRipgrep(target.sha256, arch),
-  };
-}
 
 export async function targets(mode: Mode | "deps", input: string, values: Options, trailing: string[]) {
   if (mode === "run" && values.json) throw new Error("run forwards guest output. Use plan --json or test --json");
@@ -61,14 +31,14 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
   if (tools && (mode === "stage" || mode === "run")) throw new Error(mode + " needs one CLI name, such as jq");
   if ((group || tools) && values.recipe) throw new Error("A recipe needs one target");
   const recipe = values.recipe ? readRecipe(values.recipe)
-    : ["deephud", "butterfly"].includes(name) ? readRecipe(join(root, "recipes", name + ".json")) : undefined;
+    : desktopProfile(name) ? readRecipe(join(root, "recipes", name + ".json")) : undefined;
   const host = hostArch();
   if (values.vm && (runtime !== "darling" || host !== "x86_64" ||
       (values.arch && !["arm64", "both"].includes(values.arch)))) {
     throw new Error("--vm needs Darling on Intel Linux and --arch arm64 or both");
   }
   const requested = values.arch ?? (values.vm ? "arm64" : undefined);
-  const suites = tools ? cliTools.map(tool => tool.name)
+  const suites = tools ? cliNames
     : group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
   const inputs: { target: Target; arch: Arch }[] = [];
   for (const suite of suites) {
@@ -77,7 +47,7 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
       for (const arch of chooseArch(requested ?? "native", [...architectures], host)) {
         const path = profile.path(arch);
         if (!existsSync(path)) {
-          throw new Error("Run bun mac.ts setup " + (tools ? name : profile.setup ?? suite) + " --arch " + arch);
+          throw new Error("Run bun mac.ts setup " + (tools ? name : profile.setup.name) + " --arch " + arch);
         }
         const target = await resolveTarget(path);
         if (!profile.matches(target, arch)) throw new Error("Unexpected installed " + suite + " executable for " + arch);
@@ -144,10 +114,10 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
   const selected = jobs[0].plan;
   if (selected.missing.length) throw new Error(selected.missing.join("\n"));
   for (const warning of selected.dependencies?.warnings ?? []) console.error(diagnostic(warning));
-  if (selected.compatibility === "deephud") console.error("DeepHUD compatibility enabled. Audio playback is unavailable.");
+  const desktop = desktopProfile(selected.compatibility);
+  if (desktop) console.error(desktop.warning);
   if (selected.compatibility === "tauri") console.error("Tauri compatibility enabled. Exclusive fullscreen is unsupported.");
   if (selected.compatibility === "uikit") console.error("Experimental UIKit subset using AppKit under Darling.");
-  if (selected.compatibility === "butterfly") console.error("Butterfly uses Skia on software Vulkan. MPS image scaling is unavailable.");
   if (selected.compatibility === "flutter") console.error("Flutter uses Skia on software Vulkan. MPS image scaling is unavailable.");
   for (const step of selected.manual ?? []) console.error("[ ] " + diagnostic(step));
   return runNative(jobs[0], health, trailing, values);

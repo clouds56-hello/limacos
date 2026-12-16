@@ -2,14 +2,14 @@ import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkedVm, runArmGuest } from "../arm64/guest";
-import { drawn, editor, pen, templates } from "./canvas";
+import { drawn, editor, pen, templates } from "../profiles/butterfly/canvas";
 import { toPng, unpackFrame } from "./frame";
 import { withNative } from "../packaging/stage";
 import type { Health } from "../core/doctor";
 import type { Job, Plan } from "../profiles/plan";
 import { capture, temporary, type Evidence } from "../core/process";
 import { sha256, workDirectory } from "../core/runtime";
-import { savedTimer, timerImage } from "./timer";
+import { savedTimer, timerImage } from "../profiles/deephud/timer";
 import { matchesWindow, type WindowTest } from "./window";
 
 const windows = {

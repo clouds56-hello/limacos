@@ -1,14 +1,15 @@
 import { expect, test } from "bun:test";
-import { isRipgrep, orderedMatches } from "./ripgrep";
+import { orderedMatches } from "./checks";
+import { matchCommand } from "../registry";
 
 test("macOS ripgrep routing is tied to both the known executable and the CPU", () => {
   const arm64 = "de3a7aa933fb5f2ddfcbf6043b4276fe59d0df08bc91d9003e64050e834e4b24";
   const intel = "dabb6baa856f1c84690d87485618f536d13412fab097057390cce46988832cb4";
-  expect(isRipgrep(arm64, "arm64")).toBe(true);
-  expect(isRipgrep(intel, "x86_64")).toBe(true);
-  expect(isRipgrep(arm64, "x86_64")).toBe(false);
-  expect(isRipgrep(intel, "arm64")).toBe(false);
-  expect(isRipgrep(undefined, "arm64")).toBe(false);
+  expect(matchCommand(arm64, "arm64")?.name).toBe("ripgrep");
+  expect(matchCommand(intel, "x86_64")?.name).toBe("ripgrep");
+  expect(matchCommand(arm64, "x86_64")).toBeUndefined();
+  expect(matchCommand(intel, "arm64")).toBeUndefined();
+  expect(matchCommand(undefined, "arm64")).toBeUndefined();
 });
 
 test("the search comparison ignores only line order", () => {

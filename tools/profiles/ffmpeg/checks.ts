@@ -1,11 +1,10 @@
 import { strict as assert } from "node:assert";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { temporary, type capture, type Evidence } from "../core/process";
-import { sha256 } from "../core/runtime";
-import { ffmpegRelease, type FFmpegCommand } from "../profiles/ffmpeg";
-
-type Run = (cwd: string, cases: string[][]) => ReturnType<typeof capture>[];
+import { temporary, type Evidence } from "../../core/process";
+import { sha256 } from "../../core/runtime";
+import { ffmpegRelease, type FFmpegCommand } from "./bottles";
+import type { Run } from "../types";
 
 // A quarter second of mono, signed 16-bit samples. Construct the RIFF header
 // here so that even the ffprobe test needs no media tools on the Linux host.

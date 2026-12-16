@@ -1,19 +1,18 @@
 import { lstatSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { hostArch, type Arch } from "../core/platform";
-import { sha256 } from "../core/runtime";
-import { compileGuest } from "../packaging/compat";
-import { installation, verifyDarling } from "../setup/darling";
-import { fileHash, runnerHome } from "../setup/download";
-import { ffmpegBottles } from "../setup/ffmpeg-bottles";
+import { hostArch, type Arch } from "../../core/platform";
+import { sha256 } from "../../core/runtime";
+import { compileGuest } from "../../packaging/compat";
+import { installation, verifyDarling } from "../../setup/darling";
+import { fileHash, runnerHome } from "../../setup/download";
+import { commands, ffmpegBottles, ffmpegRelease, type FFmpegCommand } from "./bottles";
 import {
   bottleImports, copyBottleLicenses, installBottles, readRegular, relocateBottle, unpackBottle, writeBottleLicenses,
-} from "../setup/homebrew";
-import { signStaged } from "../setup/signing";
+} from "../../setup/homebrew";
+import { signStaged } from "../../setup/signing";
+import { verifyFFmpeg } from "./checks";
+import type { CommandProfile, Setup } from "../types";
 
-const commands = ["ffmpeg", "ffprobe"] as const;
-export type FFmpegCommand = typeof commands[number];
-export const ffmpegRelease = ffmpegBottles[0].version;
 const coreMedia = "libFFCoreMedia.dylib";
 const libraries = ffmpegBottles.flatMap(b => b.libraries.map(([name]) => name)).sort();
 
@@ -32,11 +31,7 @@ const builds = {
   },
 };
 
-export function ffmpegCommand(hash: string | undefined, arch: Arch) {
-  return commands.find(command => builds[arch][command] === hash);
-}
-
-export function ffmpegPath(command: FFmpegCommand, arch: Arch) {
+function ffmpegPath(command: FFmpegCommand, arch: Arch) {
   return join(runnerHome(), "apps", "ffmpeg", ffmpegRelease, arch, command);
 }
 
@@ -59,7 +54,7 @@ export function ffmpegLibraries(executable: string, arch: Arch) {
   return files;
 }
 
-export function copyFFmpegLicenses(executable: string, dest: string) {
+function copyFFmpegLicenses(executable: string, dest: string) {
   copyBottleLicenses(executable, dest, ffmpegBottles);
 }
 
@@ -102,7 +97,7 @@ function verifyInstallation(directory: string, arch: Arch) {
   ffmpegLibraries(join(directory, "ffmpeg"), arch);
 }
 
-export function setupFFmpeg(archs: Arch[], from?: string) {
+function setupFFmpeg(archs: Arch[], from?: string) {
   return archs.flatMap(arch => {
     const dest = dirname(ffmpegPath("ffmpeg", arch));
     const reused = installBottles(dest, ["tar", "clang", "ld64.lld"],
@@ -110,3 +105,19 @@ export function setupFFmpeg(archs: Arch[], from?: string) {
     return commands.map(name => ({ name, release: ffmpegRelease, system: "macos", arch, reused, sha256: builds[arch][name] }));
   });
 }
+
+const setup: Setup = { name: "ffmpeg", signer: true, install: setupFFmpeg };
+
+export const ffmpegProfiles = commands.map<CommandProfile>(name => ({
+  kind: "ffmpeg",
+  name,
+  setup,
+  path: arch => ffmpegPath(name, arch),
+  matches: (target, arch) => target.sha256 === builds[arch][name],
+  bottle: {
+    note: "Homebrew " + name + " " + ffmpegRelease + " with private libraries and a CoreMedia re-export",
+    libraries: ffmpegLibraries,
+    copyLicenses: copyFFmpegLicenses,
+  },
+  verify: (_host, run, report, artifacts) => verifyFFmpeg(name, run, report, artifacts),
+}));

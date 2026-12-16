@@ -2,15 +2,15 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ManagedDarling } from "../setup/darling";
-import { isDeepHud } from "../profiles/deephud";
-import { prepareTauri } from "../packaging/compat";
+import { type ManagedDarling } from "../../setup/darling";
+import { isDeepHud } from "./profile";
+import { prepareTauri } from "../../packaging/compat";
 import { compactHovered, partialRecovery, pausedTimer, recoveryDialog, savedTimer, timerImage } from "./timer";
-import { trayIds } from "./desktop-worker";
-import { root } from "../core/runtime";
-import { readRecipe } from "../profiles/recipe";
-import { temporary } from "../core/process";
-import type { Target } from "../profiles/plan";
+import { trayIds } from "../../testing/desktop-worker";
+import { root } from "../../core/runtime";
+import { readRecipe } from "../recipe";
+import { temporary } from "../../core/process";
+import type { Target } from "../plan";
 
 test("the desktop profile is limited to known individual release executables", () => {
   const bundle = {

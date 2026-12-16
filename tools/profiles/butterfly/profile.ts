@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { inspect } from "../core/inspect";
-import { obtain, runnerHome, verifyHash, type Asset } from "../setup/download";
-import { capture } from "../core/process";
-import type { Arch } from "../core/platform";
+import { inspect } from "../../core/inspect";
+import { obtain, runnerHome, verifyHash, type Asset } from "../../setup/download";
+import { capture } from "../../core/process";
+import type { Arch } from "../../core/platform";
+import type { DesktopProfile } from "../types";
 
 const release = "2.6.4";
 const bundleId = "dev.linwood.butterfly";
@@ -29,7 +30,7 @@ const embedded = Object.entries(frameworks).map(([name, sha256]) => ({
   name, sha256, path: "Contents/Frameworks/" + name + ".framework/Versions/A/" + name,
 }));
 
-export function butterflyPath() {
+function butterflyPath() {
   return join(runnerHome(), "apps", "butterfly", release, "butterfly.app");
 }
 
@@ -52,7 +53,7 @@ export function verifyButterfly(file: string) {
   }
 }
 
-export async function setupButterfly(archs: Arch[], from?: string) {
+async function setupButterfly(archs: Arch[], from?: string) {
   const destination = butterflyPath();
   const directory = dirname(destination);
   const reused = existsSync(destination);
@@ -78,3 +79,15 @@ export async function setupButterfly(archs: Arch[], from?: string) {
   } else await check(destination);
   return archs.map(arch => ({ name: "Butterfly", system: "macos", arch, reused, release, bundleId, sha256: executable }));
 }
+
+export const butterflyProfile: DesktopProfile = {
+  kind: "desktop",
+  name: "butterfly",
+  title: "Linwood Butterfly",
+  setup: { name: "butterfly", graphics: true, install: setupButterfly },
+  path: butterflyPath,
+  matches: (target, arch) => isButterfly(target.inventory, arch),
+  mismatch: "Butterfly compatibility requires the pinned " + release + " executable and frameworks",
+  note: "Butterfly compatibility uses Skia on software Vulkan. MPS image scaling is unavailable",
+  warning: "Butterfly uses Skia on software Vulkan. MPS image scaling is unavailable.",
+};

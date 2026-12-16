@@ -4,8 +4,8 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { cliTools } from "../tools/setup/cli-bottles";
-import { cliTool } from "../tools/profiles/cli-tools";
+import { cliTools } from "../tools/profiles/homebrew/bottles";
+import { cliTool } from "../tools/profiles/homebrew/profile";
 import { fileHash } from "../tools/setup/download";
 import { diagnostic } from "../tools/core/privacy";
 import { root } from "../tools/core/runtime";

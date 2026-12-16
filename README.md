@@ -115,10 +115,13 @@ Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPU
 | [crates/macho-probe](crates/macho-probe) | Rust Mach-O loader for known inputs |
 | [native](native) | Linux guest initialization, X11 display client and Qt viewer |
 | [compat](compat) | macOS and iOS compatibility code for Flutter, Tauri, UIKit, WebKit and Metal |
-| [tools](tools) | Bun modules grouped by CLI, core utilities, setup, build, profiles, packaging, ARM64 image preparation and testing |
+| [tools](tools) | Bun modules grouped by CLI, core utilities, setup, build, packaging, ARM64 image preparation and testing |
+| [tools/profiles](tools/profiles) | Per-app setup, executable and bundle checks, private libraries and test workflows |
 | [recipes](recipes) | Application identity, build options and test cases |
 | [examples](examples) | Rust, Tauri, Flutter and iOS projects |
 | [tests](tests) | End-to-end verification and reference screenshots |
+
+The [profile registry](tools/profiles/registry.ts) connects setup, planning, packaging and tests. A name locates an installed app. The runner checks the CPU and executable digest before applying command-specific behavior. Released desktop profiles also check the bundle and version.
 
 Unit tests live beside the modules they exercise. The old `experiments/` paths are relative links for existing commands. Generated packages, downloads and VM files stay outside the source directories.
 
@@ -277,11 +280,11 @@ bun mac.ts verify-signature ./staged-jq/x86_64/app/jq
 | Development | `just`, `lua`, `luac`, `ninja`, `ruff`, `shfmt`, `tokei` | Shell recipes, Lua execution and bytecode, incremental builds, lint diagnostics, formatting and line counts |
 | Compression | `brotli`, `bzip2`, `lz4`, `lzip`, `xz`, `zstd` | File round trips with exact UTF-8 bytes and rejection of invalid archives |
 
-The [workflows](tools/testing/cli-tools.ts) run 69 invocations per CPU, including expected failures. The group prints progress as each job starts unless you use `--json`. Each command writes a `results.json` transcript when you request artifacts. The runner compares the transcript hashes across CPUs. ARM64 tests boot one VM per tool and run the steps together. Native tests share a disposable prefix for one run, including tests that use a custom recipe. Native `run` and staged launches keep separate persistent state by default. Use the same `--prefix` for trusted sequential commands if disk space is tight.
+The [workflows](tools/profiles/homebrew/checks.ts) run 69 invocations per CPU, including expected failures. The group prints progress as each job starts unless you use `--json`. Each command writes a `results.json` transcript when you request artifacts. The runner compares the transcript hashes across CPUs. ARM64 tests boot one VM per tool and run the steps together. Native tests share a disposable prefix for one run, including tests that use a custom recipe. Native `run` and staged launches keep separate persistent state by default. Use the same `--prefix` for trusted sequential commands if disk space is tight.
 
 For a custom workflow, start with the [SQLite search recipe](recipes/sqlite-search.json). It imports JSON into an FTS5 index, queries accented text and checks that closing an uncommitted transaction after a duplicate row error preserves the original rows. All four invocations share one database per CPU.
 
-The [pins](tools/setup/cli-bottles.ts) cover 31 formulas and about 98 MiB of bottles across both CPUs, in addition to Darling, the ad hoc signer and boot files. For an offline reinstall, retain the downloads directory and use `setup cli-tools --arch both --vm --from ./archives`. Setup reports the formula version. For example, the `sd` 1.1.0 bottle prints 1.0.0. Use `./name` to select a local file whose name matches a built-in command.
+The [pins](tools/profiles/homebrew/bottles.ts) cover 31 formulas and about 98 MiB of bottles across both CPUs, in addition to Darling, the ad hoc signer and boot files. For an offline reinstall, retain the downloads directory and use `setup cli-tools --arch both --vm --from ./archives`. Setup reports the formula version. For example, the `sd` 1.1.0 bottle prints 1.0.0. Use `./name` to select a local file whose name matches a built-in command.
 
 Eight commands need [private libraries](docs/feasibility.md#homebrew-cli-workflows). Setup relocates and ad hoc signs the changed copies, then verifies their code pages. The other 20 executables are byte-for-byte copies from the bottles. These upstream Intel executables are unsigned. Their ARM64 counterparts have linker signatures. `verify-signature` reports unsigned images and checks supported embedded hashes. `mac --verify` checks the entire staged package against its manifest, including unsigned files. Neither check establishes publisher identity.
 
@@ -300,7 +303,7 @@ bun mac.ts run ffmpeg -- -nostdin -v error -f lavfi -i sine=frequency=440:durati
 bun mac.ts run ffprobe -- -v error -show_streams tone.flac
 ```
 
-For native use, omit `--arch both` and `--vm`. Setup checks the [bottle digests](tools/setup/ffmpeg-bottles.ts), relocates 19 libraries beside the executables and links one private CoreMedia adapter. Keep the downloaded bottles, signer and runtime archives for `setup ffmpeg --from ./archives`.
+For native use, omit `--arch both` and `--vm`. Setup checks the [bottle digests](tools/profiles/ffmpeg/bottles.ts), relocates 19 libraries beside the executables and links one private CoreMedia adapter. Keep the downloaded bottles, signer and runtime archives for `setup ffmpeg --from ./archives`.
 
 The optional [codec recipe](recipes/ffmpeg-codecs.json) encodes and decodes short VP9, HEVC, AV1, ProRes, MPEG-4, PNG, JPEG, MP3, Opus and Apple Lossless samples. It saves decoded stream hashes in the test artifacts. Lossy codecs and color conversions can differ slightly between CPUs.
 
@@ -328,7 +331,7 @@ bun mac.ts run ripgrep --vm --input ./recipes -- --sort path -n bundleId .
 bun mac.ts run ripgrep --arch native -- --threads 4 -n Darling README.md
 ```
 
-The first two commands target an Intel Linux host with the ARM64 VM prerequisites above. For native use, omit `--arch both --vm` from setup and `--arch both` from test. The [pinned release](tools/profiles/ripgrep.ts) uses the [ripgrep 16.0.0 archives](https://github.com/BurntSushi/ripgrep/releases/tag/16.0.0) for the selected macOS CPUs and the Linux host. For offline use add the matching `apple-darwin` and `unknown-linux-musl` archives to the setup directory.
+The first two commands target an Intel Linux host with the ARM64 VM prerequisites above. For native use, omit `--arch both --vm` from setup and `--arch both` from test. The [pinned release](tools/profiles/ripgrep/release.ts) uses the [ripgrep 16.0.0 archives](https://github.com/BurntSushi/ripgrep/releases/tag/16.0.0) for the selected macOS CPUs and the Linux host. For offline use add the matching `apple-darwin` and `unknown-linux-musl` archives to the setup directory.
 
 Each test checks the release version and compares single-threaded and parallel searches, hidden and ignored files, missing input, no matches and PCRE2 against Linux. The fixture includes UTF-8 text and a filename with spaces. Matching lines are sorted to account for thread scheduling. Duplicates, line numbers, diagnostic bytes and exit codes must match.
 

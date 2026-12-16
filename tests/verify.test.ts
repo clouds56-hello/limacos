@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { architectures } from "../tools/core/platform";
-import { cliTools } from "../tools/setup/cli-bottles";
+import { cliTools } from "../tools/profiles/homebrew/bottles";
 import { temporary } from "../tools/core/process";
 import { sha256 } from "../tools/core/runtime";
 import type { runTests } from "../tools/testing/test";

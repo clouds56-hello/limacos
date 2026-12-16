@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { temporary, type capture, type Evidence } from "../core/process";
-import { sha256 } from "../core/runtime";
-import type { CliName } from "../setup/cli-bottles";
+import { temporary, type Evidence } from "../../core/process";
+import { sha256 } from "../../core/runtime";
+import type { CliName } from "./bottles";
+import type { Run } from "../types";
 
-type Run = (cwd: string, cases: string[][]) => ReturnType<typeof capture>[];
 type Output = string | ((stdout: string) => string);
 
 function step(args: string[], stdout: Output = "", status = 0, diagnostic?: string) {
