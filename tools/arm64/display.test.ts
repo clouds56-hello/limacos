@@ -3,9 +3,44 @@ import { join } from "node:path";
 import { writeFileSync } from "node:fs";
 import { buildViewer } from "./display";
 import { temporary } from "../core/process";
+import { root } from "../core/runtime";
 
 const available = process.platform === "linux" && process.arch === "x64" && Bun.which("c++") &&
   Bun.which("pkg-config") && Bun.spawnSync(["pkg-config", "--exists", "Qt6Widgets"]).exitCode === 0;
+
+test.skipIf(!Bun.which("c++"))("initial browser frames need visible detail beyond borders and X11 padding", () => {
+  temporary(stage => {
+    const check = join(stage, "first-paint");
+    const build = Bun.spawnSync(["c++", "-std=c++17", "-I", join(root, "native/display"),
+      "-x", "c++", "-", "-o", check], { cwd: stage, stdin: Buffer.from(`
+#include "first-paint.h"
+#include <cstdio>
+int main() {
+  constexpr FrameHeader frame = {FRAME_MAGIC, 1280, 800, 1280 * 800 * 4};
+  static char pixels[frame.bytes];
+  if (std::fread(pixels, 1, frame.bytes, stdin) != frame.bytes) return 2;
+  return hasWindowControls(frame, pixels) ? 0 : 1;
+}
+`) });
+    expect(build.exitCode).toBe(0);
+    const inspect = (pixels: Buffer) => Bun.spawnSync([check], { cwd: stage, stdin: pixels }).exitCode;
+    const blank = Buffer.alloc(1280 * 800 * 4, 0x1f);
+    for (let i = 3; i < blank.length; i += 8) blank[i] = 0;
+    // Reproduce the dark editor surface, a narrow divider and an unpainted band.
+    for (let y = 0; y < 800; y++) blank.writeUInt32LE(0, 4 * (y * 1280 + 320));
+    blank.fill(0, 0, 4 * 1280 * 22);
+    expect(inspect(blank)).toBe(1);
+    for (let i = 4 * 1280 * 30; i < 4 * 1280 * 46; i += 8) blank[i] = 0xff;
+    expect(inspect(blank)).toBe(0);
+    if (!Bun.which("magick")) return;
+    for (const app of ["vscode", "chromium"]) {
+      const shot = join(root, "tests/evidence", app, "arm64.png");
+      const pixels = Bun.spawnSync(["magick", shot, "-depth", "8", "rgba:-"]).stdout;
+      expect(pixels.length).toBe(blank.length);
+      expect(inspect(pixels)).toBe(0);
+    }
+  });
+}, 30_000);
 
 test.skipIf(!available)("the Qt viewer accepts fragmented pixels and rejects malformed or unsolicited frames", () => {
   temporary(stage => {

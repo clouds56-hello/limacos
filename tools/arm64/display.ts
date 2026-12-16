@@ -29,8 +29,8 @@ const warnings = ["-O2", "-Wall", "-Wextra", "-Werror"];
 export function buildViewer(stage: string, profile?: Desktop) {
   const flags = build(stage, ["pkg-config", "--cflags", "--libs", "Qt6Widgets"]);
   const file = join(stage, "viewer");
-  // Both engines can spend minutes on their initial solid-color surface.
-  const startup = isChromiumApp(profile) ? ["-DEMPTY_FRAME_GRACE_MS=300000"] : [];
+  // Both engines can spend minutes on an empty surface before painting controls.
+  const startup = isChromiumApp(profile) ? ["-DCHROMIUM_DESKTOP"] : [];
   build(stage, ["c++", "-std=c++17", "-fPIC", ...warnings, ...startup,
     join(source, "viewer.cpp"), ...flags.split(/\s+/), "-o", file]);
   verifyElf(file, "x86_64");

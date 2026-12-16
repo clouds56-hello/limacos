@@ -2,6 +2,7 @@
 // Guest pixels use a fixed, bounded raw format. Never forward host X11,
 // clipboard, fonts, filesystem handles or a network listener to the guest.
 #include "protocol.h"
+#include "first-paint.h"
 #include <QApplication>
 #include <QCloseEvent>
 #include <QElapsedTimer>
@@ -16,10 +17,6 @@
 #include <QWidget>
 #include <cstdio>
 #include <cstring>
-
-#ifndef EMPTY_FRAME_GRACE_MS
-#define EMPTY_FRAME_GRACE_MS 30000
-#endif
 
 class Viewer final : public QWidget {
     QProcess vm;
@@ -80,7 +77,12 @@ class Viewer final : public QWidget {
         if (screen.isNull()) {
             if (!drawing.isValid()) drawing.start();
             const char *data = bytes.constData() + sizeof(head);
-            if (drawing.elapsed() < EMPTY_FRAME_GRACE_MS && std::memcmp(data, data + 4, head.bytes - 4) == 0) {
+#ifdef CHROMIUM_DESKTOP
+            const bool waiting = drawing.elapsed() < 300000 && !hasWindowControls(head, data);
+#else
+            const bool waiting = drawing.elapsed() < 30000 && std::memcmp(data, data + 4, head.bytes - 4) == 0;
+#endif
+            if (waiting) {
                 progress = "Waiting for app content";
                 bytes.clear();
                 awaiting = false;
