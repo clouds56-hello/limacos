@@ -1,6 +1,6 @@
 # Compatibility study
 
-15 December 2026 · [Developer commands](../README.md) · [Reproduce the experiment](../crates/macho-probe/README.md)
+16 December 2026 · [Developer commands](../README.md) · [Reproduce the experiment](../crates/macho-probe/README.md)
 
 ## Who owns each part
 
@@ -26,7 +26,7 @@ The [staging command](../tools/packaging/stage.ts) writes a Linux executable and
 
 The [host launcher](../crates/launcher/src/main.rs) reads the manifest beside its own executable. It checks the selected tree, hashes, relative links and ELF CPUs. Native Darling sessions use a private home and an exclusive directory lock. The [VM launcher](../crates/launcher/src/vm) appends a fresh archive of input files and arguments to a temporary copy for CLI runs. The guest can return bytes only for host-selected output names. Application output and exit codes pass back to the caller.
 
-The developer command `run` prepares the same format temporarily. It keeps the original native file in place so relative resources still work. Interactive images use a [Rust supervisor](../crates/guest-session/src/main.rs) and a [native display client](../native/display/client.c). The [automated desktop worker](../tools/testing/desktop-worker.ts) is included only in test images.
+The developer command `run` prepares the same format temporarily. It normally keeps the native file in place for relative resource lookups. The FFmpeg profile always snapshots its private dependencies alongside the executable. Interactive images use a [Rust supervisor](../crates/guest-session/src/main.rs) and a [native display client](../native/display/client.c). The [automated desktop worker](../tools/testing/desktop-worker.ts) is included only in test images.
 
 The [launch test](../tests/verify-launch.ts) moves the staged directories and restricts executable lookup to QEMU. On Intel Linux, both probe builds ran the resource compiler and counter. Native and translated ripgrep returned identical matches. AAPT2 returned the expected ZIP. A changed payload failed both verification and normal launch. We also exercised all four sample apps through their staged ARM64 viewers and the three macOS samples through native Darling.
 
@@ -69,6 +69,18 @@ Both routes passed the [six cases](../crates/macho-probe/aapt2-reference.json), 
 The [ripgrep 16.0.0 release archives](https://github.com/BurntSushi/ripgrep/releases/expanded_assets/16.0.0) contain separate ARM64 and Intel macOS binaries. We verified both archives and executables before use. Both binaries depend on libSystem and libiconv. The [comparison](../tools/profiles/ripgrep.ts) uses the same upstream Linux release and a fresh directory for each implementation.
 
 Native Intel Darling and the ARM64 guest each returned three matches for the same recursive query with one and four threads. Including hidden and ignored files raised that count to five. A PCRE2 lookahead found one line. No matches returned 1 and a missing file returned 2 with matching diagnostics. Each build identified the same release revision. The version output also reported CPU-specific SIMD features, which we record separately from the deterministic match files.
+
+### Homebrew media experiment
+
+The [FFmpeg 9.0.1 revision 1 formula](https://github.com/Homebrew/homebrew-core/blob/50392d0688b8cf32cf8fb1c528f37ab65dbe1172/Formula/f/ffmpeg.rb) publishes Sonoma bottles for both CPUs. Each [pinned set](../tools/setup/ffmpeg-bottles.ts) includes 12 bottles. Setup extracts the two macOS programs, their 19 required libraries and license files. The [relocation step](../tools/setup/homebrew.ts) maps known Homebrew paths to `@loader_path/lib` in executables and `@loader_path` in libraries. Unrecognized Homebrew references fail setup. The original archives and the shared Darling installation stay unchanged.
+
+The first launch failed while binding libavcodec. Darling's CoreMedia lacked [kCMFormatDescriptionExtension_VerbatimSampleDescription](https://developer.apple.com/documentation/coremedia/kcmformatdescriptionextension_verbatimsampledescription), even on the software codec path. Only libavcodec's CoreMedia import now points to a [private library](../compat/ffmpeg/CoreMedia.c) that defines the string key and re-exports Darling's framework. We ad hoc signed the staged copies, verified the signed pages and compared all 42 upstream `__text` sections byte for byte across the two CPUs. For each command on each CPU, the dependency check resolved all 199 imports across 21 local images. The Linux x86_64 and ARM64 launchers produced identical graphs.
+
+The [tests](../tools/testing/ffmpeg.ts) compare decoded bytes with generated input. Both CPUs recovered all 4,000 PCM samples from FLAC and five 64×48 YUV frames from lossless H.264 in Matroska. The reversed audio matched sample for sample. FFprobe read the expected WAVE metadata. Missing inputs produced diagnostic text and the expected nonzero exit codes. The [launch check](../tests/verify-launch.ts) collects FLAC, 96,000 bytes of raw audio and an MP4 in a single run. Native FFmpeg decodes both MP4 tracks with errors treated as fatal. Both builds of FFprobe report the same FLAC metadata, 24 H.264 frames and 47 AAC frames. Changing one staged codec library blocks both verification and launch.
+
+The [optional codec recipe](../recipes/ffmpeg-codecs.json) encodes ten more formats, decodes every stream and records its hash. The checks reject empty streams. Hashes can vary across CPUs. To isolate decoding and color conversion, we gave each CPU the same ten files. We compared the first frame of each video or still as YUV420P and 12,000 signed 16-bit samples per audio file. The largest difference was one unit in PNG, ProRes, MP3 and Opus. The other six matched exactly. With `-cpuflags 0 -bitexact` and `-sws_flags accurate_rnd+bitexact` for video, only two Opus samples differed, each by one unit. The launcher leaves FFmpeg's defaults intact.
+
+In a separate run, ARM64 FFmpeg produced a two-second MP4 with 320×180 H.264 video and 48 kHz AAC audio. We then ran the ARM64 Linux build of the Rust launcher inside a full ARM64 Linux VM. FFprobe counted 48 video frames and 94 audio frames. The SHA-256 of the decoded video matched Intel macOS FFmpeg and an independent Linux decoder. The CLI guest returned a 64 MiB file intact and rejected a larger result. These runs used software codecs, local files and virtual ARM64 hardware. They leave device capture, network streaming and hardware acceleration untested.
 
 ## What to build next
 
