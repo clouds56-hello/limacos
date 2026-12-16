@@ -5,7 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { checkedVm, stageArmGuest } from "../arm64/guest";
 import { verifyBundle } from "../build/app";
 import { compileProbe, verifiedProgram } from "../build/probe";
-import type { Health } from "../core/platform";
+import type { Health } from "../core/doctor";
 import { temporary } from "../core/process";
 import { checkBundle, root, verifyElf } from "../core/runtime";
 import { verifyButterfly } from "../profiles/butterfly";

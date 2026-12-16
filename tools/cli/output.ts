@@ -1,5 +1,5 @@
 import { cliTools } from "../setup/cli-bottles";
-import type { Health } from "../core/platform";
+import type { Health } from "../core/doctor";
 import { dependencyLine, dependencyProblem, type Dependencies } from "../profiles/dependencies";
 import type { Plan } from "../profiles/plan";
 import type { runTests, Verification } from "../testing/test";

@@ -5,7 +5,7 @@ import { checkedVm, runArmGuest } from "../arm64/guest";
 import { drawn, editor, pen, templates } from "./canvas";
 import { toPng, unpackFrame } from "./frame";
 import { withNative } from "../packaging/stage";
-import type { Health } from "../core/platform";
+import type { Health } from "../core/doctor";
 import type { Job, Plan } from "../profiles/plan";
 import { capture, temporary, type Evidence } from "../core/process";
 import { sha256, workDirectory } from "../core/runtime";

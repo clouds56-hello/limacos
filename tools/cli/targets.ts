@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { launcher } from "../build/linux";
-import { architectures, chooseArch, doctor, hostArch, type Arch } from "../core/platform";
+import { doctor } from "../core/doctor";
+import { architectures, chooseArch, hostArch, type Arch } from "../core/platform";
 import { diagnostic, forDisplay } from "../core/privacy";
 import { packaged, readBundle, root } from "../core/runtime";
 import { runNative, stage } from "../packaging/stage";

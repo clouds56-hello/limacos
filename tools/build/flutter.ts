@@ -8,7 +8,8 @@ import { flutterProject, writeFlutterAssets } from "./flutter-project";
 import { flutterVersion, stageFlutter } from "../setup/flutter-sdk";
 import { withNative } from "../packaging/stage";
 import { plan, resolveTarget } from "../profiles/plan";
-import { doctor, type Arch, type Health } from "../core/platform";
+import { doctor, type Health } from "../core/doctor";
+import { type Arch } from "../core/platform";
 import { capture } from "../core/process";
 import { signStaged, verifiedSigner } from "../setup/signing";
 

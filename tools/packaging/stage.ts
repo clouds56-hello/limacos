@@ -5,7 +5,8 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { checkCollectedNames } from "../arm64/files";
 import { launcher } from "../build/linux";
-import type { Arch, Health } from "../core/platform";
+import type { Health } from "../core/doctor";
+import type { Arch } from "../core/platform";
 import { temporary } from "../core/process";
 import { verifyElf } from "../core/runtime";
 import { appRoot, type Job, type Plan } from "../profiles/plan";

@@ -1,8 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { checkBundle, checkLauncher, packaged, root } from "./runtime";
-import { discoverDarling } from "../setup/darling";
-import { armGuest } from "../arm64/guest";
+import { checkBundle, packaged, root } from "./runtime";
 
 export const architectures = ["arm64", "x86_64"] as const;
 export type Arch = typeof architectures[number];
@@ -28,22 +26,22 @@ export function chooseArch(choice: string, available: string[], host = hostArch(
   throw new Error("Expected --arch arm64, x86_64, native, auto or both");
 }
 
-function output(...cmd: string[]) {
+export function toolOutput(...cmd: string[]) {
   if (!Bun.which(cmd[0])) return "";
   const r = Bun.spawnSync({ cmd, timeout: 10_000, stderr: "pipe", stdout: "pipe", stdin: "ignore" });
   return r.exitCode === 0 ? r.stdout.toString().trim() : "";
 }
 
 function hasStd(target: string) {
-  const path = output("rustc", "--print", "target-libdir", "--target", target);
+  const path = toolOutput("rustc", "--print", "target-libdir", "--target", target);
   return !!path && existsSync(path) && readdirSync(path).some(file => /^libstd-.*\.rlib$/.test(file));
 }
 
 function nightlyVendor() {
   // Do not ask rustup to install a missing toolchain. rust-src can provide
   // vendored standard-library dependencies even on a fully offline machine.
-  if (!/^nightly(?:-|\s)/m.test(output("rustup", "toolchain", "list"))) return null;
-  const root = output("rustc", "+nightly", "--print", "sysroot");
+  if (!/^nightly(?:-|\s)/m.test(toolOutput("rustup", "toolchain", "list"))) return null;
+  const root = toolOutput("rustc", "+nightly", "--print", "sysroot");
   const vendor = join(root, "lib/rustlib/src/rust/library/vendor");
   return root && existsSync(vendor) ? vendor : null;
 }
@@ -74,45 +72,4 @@ export function probePlatform(arch: Arch) {
   return { arch, native, target, translator, sysroot, linkerKey, linker, vendor, prepared, missing };
 }
 
-export function guiRequirements() {
-  const missing = ["clang", "clang++", "ld64.lld", "pkg-config"].filter(name => !Bun.which(name));
-  if (!output("pkg-config", "--modversion", "Qt6Widgets", "Qt6Test")) missing.push("Qt6Widgets and Qt6Test");
-  return missing;
-}
-
-export function doctor() {
-  const archs = architectures.map(probePlatform);
-  const { launcher, managed, error: darlingError } = discoverDarling(hostArch());
-  const missingLauncher = packaged ? [] : ["cargo", "rustc", "cc"].filter(tool => !Bun.which(tool));
-  if (packaged) {
-    try {
-      checkLauncher(root, hostArch());
-    } catch (error) {
-      missingLauncher.push(error instanceof Error ? error.message : String(error));
-    }
-  }
-  return {
-    host: hostArch(),
-    managed, darlingError,
-    armGuest: hostArch() === "x86_64" && !process.env.DARLING_BIN ? armGuest() : undefined,
-    platforms: archs,
-    tools: {
-      rust: packaged ? "prepared runtime" : output("rustc", "--version"), bun: Bun.version,
-      darling: launcher,
-      qemu: archs.filter(p => p.translator).map(p => output(p.translator!, "--version").split("\n")[0]),
-    },
-    missing: {
-      launcher: missingLauncher,
-      darling: [] as string[],
-      aapt2: [...(existsSync(jar) ? [] : ["Apktool JAR at " + jar]), ...(!Bun.which("unzip") ? ["unzip"] : [])],
-      counter: packaged ? [] : guiRequirements(),
-      inspect: ["llvm-otool", "llvm-lipo", "plistutil"].filter(name => !Bun.which(name)),
-      hello: Bun.which("go") ? [] : ["go"],
-    },
-  };
-}
-
 export type Platform = ReturnType<typeof probePlatform>;
-type Doctor = ReturnType<typeof doctor>;
-type Optional = "managed" | "darlingError" | "armGuest";
-export type Health = Omit<Doctor, Optional> & Partial<Pick<Doctor, Optional>>;

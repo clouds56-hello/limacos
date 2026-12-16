@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { architectures, chooseArch, type Arch, type Health } from "../core/platform";
+import type { Health } from "../core/doctor";
+import { architectures, chooseArch, type Arch } from "../core/platform";
 import { plan, resolveTarget, type Target } from "./plan";
 import { cliTool } from "./cli-tools";
 import { macAaptHash } from "../build/probe";

@@ -10,7 +10,7 @@ import { verifyFFmpeg } from "./ffmpeg";
 import { buildProbe } from "../build/probe";
 import { capture, evidence, temporary, type Evidence } from "../core/process";
 import { isRipgrep, verifyRipgrep } from "../profiles/ripgrep";
-import type { Health } from "../core/platform";
+import type { Health } from "../core/doctor";
 import type { Plan, Job } from "../profiles/plan";
 import type { verifyStandalone } from "../build/signature";
 import type { verifyBundle } from "../build/app";

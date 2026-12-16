@@ -5,7 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { compileProbe } from "../build/probe";
 import { guestSession, launcher } from "../build/linux";
 import { checkBundle, packaged, root, verifyElf, type Bundle } from "../core/runtime";
-import type { Arch, Health } from "../core/platform";
+import type { Health } from "../core/doctor";
+import type { Arch } from "../core/platform";
 
 // Stage beside the destination so partially built runtimes never appear there.
 // The developer package includes Bun tools, fixtures and precompiled Rust

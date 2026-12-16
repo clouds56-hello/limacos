@@ -4,7 +4,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { main } from "../../mac";
-import type { Health } from "../core/platform";
+import type { Health } from "../core/doctor";
 import { temporary } from "../core/process";
 import { sha256 } from "../core/runtime";
 import type { Job } from "../profiles/plan";
