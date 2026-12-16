@@ -26,7 +26,7 @@ The [staging command](../tools/packaging/stage.ts) writes a Linux executable and
 
 The [host launcher](../crates/launcher/src/main.rs) reads the manifest beside its own executable. It checks the selected tree, hashes, relative links and ELF CPUs. Native Darling sessions use a private home and an exclusive directory lock. The [VM launcher](../crates/launcher/src/vm) appends a fresh archive of input files and arguments to a temporary copy for CLI runs. The guest can return bytes only for host-selected output names. Application output and exit codes pass back to the caller.
 
-The developer command `run` prepares the same format temporarily. It normally keeps the native file in place for relative resource lookups. Homebrew profiles always snapshot their private dependencies alongside the executable. Interactive images use a [Rust supervisor](../crates/guest-session/src/main.rs) and a [native display client](../native/display/client.c). The [automated desktop worker](../tools/testing/desktop-worker.ts) is included only in test images.
+The developer command `run` prepares the same format temporarily. It normally keeps the native file in place for relative resource lookups. Homebrew and interpreter profiles always snapshot their private dependencies alongside the executable. Interactive images use a [Rust supervisor](../crates/guest-session/src/main.rs) and a [native display client](../native/display/client.c). The [automated desktop worker](../tools/testing/desktop-worker.ts) is included only in test images.
 
 The [launch test](../tests/verify-launch.ts) moves the staged directories and restricts executable lookup to QEMU. On Intel Linux, both probe builds ran the resource compiler and counter. Native and translated ripgrep returned identical matches. AAPT2 returned the expected ZIP. A changed payload failed both verification and normal launch. We also exercised all four sample apps through their staged ARM64 viewers and the three macOS samples through native Darling.
 
@@ -69,6 +69,28 @@ Both routes passed the [six cases](../crates/macho-probe/aapt2-reference.json), 
 The [ripgrep 16.0.0 release archives](https://github.com/BurntSushi/ripgrep/releases/expanded_assets/16.0.0) contain separate ARM64 and Intel macOS binaries. We verified both archives and executables before use. Both binaries depend on libSystem and libiconv. The [comparison](../tools/profiles/ripgrep/checks.ts) uses the same upstream Linux release and a fresh directory for each implementation.
 
 Native Intel Darling and the ARM64 guest each returned three matches for the same recursive query with one and four threads. Including hidden and ignored files raised that count to five. A PCRE2 lookahead found one line. No matches returned 1 and a missing file returned 2 with matching diagnostics. Each build identified the same release revision. The version output also reported CPU-specific SIMD features, which we record separately from the deterministic match files.
+
+### Python and Node.js
+
+[CPython 3.14.11](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) and [Node.js 24.24.0](https://nodejs.org/dist/v24.24.0/) ran as macOS Mach-O executables on Intel Darling and ARM64 Darling in QEMU. The [profiles](../tools/profiles/interpreters/profile.ts) use the original executables and the existing Rust launch paths. Neither required a framework adapter, binary rewrite or alternate JavaScript engine. Python's entry point imports two system libraries and Node's imports four. The dependency graph covers linked imports. The Python test also imports the 61 native modules loaded dynamically.
+
+The [Python installer](../tools/profiles/interpreters/python.ts) puts the standard library and bundled pip in a stored ZIP beside the native extensions. CPython locates these relative to its executable. This keeps bytecode caches out of the verified package even after repeated launches. Entries have sorted paths, normalized modes and fixed timestamps. Rebuilding on disk with a different time zone and umask produced the same pinned digests. A changed ZIP, a linked extension and a changed Node binary each failed validation. The managed layout applies only to the pinned files in the installation. Running an external copy by path retains its own layout.
+
+The [Python script](../examples/interpreters/totals.py) uses an asyncio worker thread. The [Node ES module](../examples/interpreters/totals.mjs) delegates to a [CommonJS worker](../examples/interpreters/aggregate.cjs). Each reads the same UTF-8 orders, runs an in-memory SQLite query, compresses the result with zlib and prints its SHA-256. A second process decodes it. All four `totals.json` files, including their final newline, had SHA-256 `4ab53b5230f08e9ae81bb88da98a5b70e8a59fbd2046ebd014d3a3833f2e8891`. The [checks](../tools/profiles/interpreters/checks.ts) also require the correct Darwin CPU, version, stderr and exit status 23. The [moved packages](../tests/verify-launch.ts) read Python reports with Node on the opposite CPU in both directions with only QEMU on the launcher's search path.
+
+We separately tested the Linux Rust launcher compiled for each CPU. Each ran six Python and five Node invocations with an empty executable search path and verified its compact packages before and after execution. The ARM64 Linux launcher ran as an ordinary user in a full-system QEMU guest. The first image made three owner-only CUPS backends inaccessible, adding Darling warnings to stderr. Rebuilding the image with the runtime owned by the installing user, as in normal setup, passed the unchanged checks. Physical ARM64 hardware remains untested.
+
+We checked all 70 system imports across the 61 Python extensions for each CPU. Both Node executables carried embedded CMS signatures. The ARM64 Python executable and its modules carried ad hoc signatures. Their Intel counterparts were unsigned. The SHA-256 page hashes matched for all 65,642 covered pages across the signed images. This checks byte integrity only. It makes no statement about certificate trust, notarization or Apple platform acceptance.
+
+Both CPUs passed the [offline wheel](../recipes/python-wheel.json) and [Node package](../recipes/node-package.json) recipes. We also ran npm 11.21.3 from the upstream Node archive as ordinary input. Each CPU installed and loaded a local dependency with registry access and lifecycle scripts disabled. To check npm in a staged ARM64 guest, use the verified archive from online setup or substitute the one from your offline source directory.
+
+```sh
+mkdir -p dist/npm-input
+tar -xf .mac-runner/downloads/node-v24.24.0-darwin-arm64.tar.xz -C dist/npm-input --strip-components=3 node-v24.24.0-darwin-arm64/lib/node_modules/npm
+./dist/node/mac --vm --input dist/npm-input -- npm/bin/npm-cli.js --offline --ignore-scripts --version
+```
+
+The ZIP layout is for CLI scripts. Code that needs real files inside the standard library can behave differently. On Intel, `venv --copies` created a working interpreter with `python -m pip` but omitted shell activation scripts. Prefer the wheel recipe's explicit `--target` directory. The profiles exclude Tcl/Tk and npm's files from the default runtime. Building third-party native extensions, installing packages from registries and running on physical ARM64 hardware remain untested.
 
 ### Homebrew CLI workflows
 
@@ -180,6 +202,7 @@ The runner builds these libraries locally without an Apple SDK and removes them 
 | Workload | Main dependencies to test | Evidence of success |
 | --- | --- | --- |
 | Rust CLI, e.g. [ripgrep](https://github.com/BurntSushi/ripgrep/releases) | Darwin file and thread APIs, TLS, unwinding, default parallel traversal | Compare matches and exit codes for the same directory, first single-threaded, then parallel. AAPT2 exercises C++ code. |
+| Python and Node.js | Dynamic modules, V8, worker threads, SQLite, zlib and Unicode file handling | Verify the Darwin CPU and compare the same JSON report across languages and CPUs. |
 | Tauri | AppKit event loop, Objective-C, [WKWebView](https://v2.tauri.app/reference/webview-versions/), [Wry](https://github.com/tauri-apps/wry/blob/dev/src/wkwebview/mod.rs) custom URL schemes and JavaScript messages | Local assets render and a user action gets a response from the Rust backend. Tauri's Linux WebKitGTK build is only a behavioral reference. |
 | Flutter | [Bundled app, engine and plugin frameworks](https://docs.flutter.dev/add-to-app/macos/project-setup), Dart assets, platform channels and the macOS [Metal renderer](https://api.flutter.dev/macos-embedder/interface_flutter_renderer.html) | An existing release renders its first frame, handles a click and completes a plugin request. Treat GPU support as a separate risk. |
 

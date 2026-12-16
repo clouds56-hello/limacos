@@ -27,7 +27,7 @@ bun mac.ts stage ripgrep --arch both --vm --output dist/rg
 ./dist/rg/mac run --vm --input recipes -- --sort path -n bundleId .
 ```
 
-Each staged directory contains `mac`, `launch.json` and the selected CPU directories. Move the entire directory. Launching it requires no Bun, Node, Cargo, compilation, recipe parser or download. `bun mac.ts run` remains available for one-off launches and makes a temporary package. Stage again to pick up new code, assets, compatibility libraries or runtime versions.
+Each staged directory contains `mac`, `launch.json` and the selected CPU directories. Move the entire directory. Launching it requires no Bun, host Node.js, host Python, Cargo, compilation, recipe parser or download. `bun mac.ts run` remains available for one-off launches and makes a temporary package. Stage again to pick up new code, assets, compatibility libraries or runtime versions.
 
 | Option | Behavior |
 | --- | --- |
@@ -87,6 +87,36 @@ Exit 1 means required imports or the selected entry failed inspection. Exit 2 me
 - Use `bun mac.ts run butterfly --vm` on an Intel desktop for a live ARM64 window. Runner-built apps need their window recipe, for example `bun mac.ts run "./Trail Kit.app" --vm --recipe recipes/trail-kit.json`. Install `c++`, `pkg-config` and development files for Qt 6 Widgets, X11 and Xtst. This streams the main window only. The host sends mouse and keyboard events. The guest has no access to your display, clipboard, system tray or files. Quit in the app for its exit status. Closing the viewer discards the temporary session and returns 130.
 - Setup accepts `--from ./archives` for offline installation. Retain the pinned downloads directory including the guest Linux packages and ARM64 Bun zip. The VM uses its own copies of the runtime libraries. The ARM64 DeepHUD profile adapts WebKit thread storage and the ARM64 Butterfly profile allows longer Vulkan fence waits during software shader compilation.
 
+## Python and Node.js
+
+Install `python` (`python3`), `node` (`nodejs`) or both with `interpreters`. The pinned binaries are [CPython 3.14.11](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) and [Node.js 24.24.0](https://nodejs.org/dist/v24.24.0/) for macOS. Setup uses tar, gzip and Info-ZIP `zip` for Python, and tar with xz for Node.js. Setup checks the archives, executables, licenses and Python libraries against the digests in `tools/profiles/interpreters/releases.ts`.
+
+```sh
+bun mac.ts setup interpreters --arch both --vm
+bun mac.ts plan interpreters --arch both
+bun mac.ts test interpreters --arch both --artifacts ./results
+bun mac.ts test python --recipe recipes/python-wheel.json --arch both
+bun mac.ts test node --recipe recipes/node-package.json --arch both
+bun mac.ts stage python --arch both --vm --output dist/python
+bun mac.ts stage node --arch both --vm --output dist/node
+./dist/python/mac -- -c 'import sys; print(sys.platform)'
+./dist/node/mac --vm --input examples/interpreters --collect totals.z --artifacts ./results -- totals.mjs orders.json totals.z
+```
+
+For native use, omit `--arch both` and `--vm` and skip the last command. Run a script from the current directory with `./dist/node/mac -- app.mjs` or `./dist/python/mac -- app.py`. The examples use SQLite, SHA-256 and zlib. The VM starts fresh on each launch. Use regular files for inputs and collect outputs before exit.
+
+- Python includes a standard library ZIP, pip and 61 native modules. Tk is omitted. Use pip with a local `--target` directory as in the wheel recipe. The ZIP layout can leave virtual environments without activation scripts.
+- Node.js includes its built-ins. Provide other JavaScript dependencies, including npm if needed, as script inputs. The optional recipes test a local wheel and a local Node package without registry access.
+
+For offline setup with `--from ./archives`, put the selected files below alongside the Darling archives and any required VM boot files. Keep the `+` in the Python filenames.
+
+```text
+cpython-3.14.11+20261215-aarch64-apple-darwin-install_only_stripped.tar.gz
+cpython-3.14.11+20261215-x86_64-apple-darwin-install_only_stripped.tar.gz
+node-v24.24.0-darwin-arm64.tar.xz
+node-v24.24.0-darwin-x64.tar.xz
+```
+
 ## Homebrew command-line tools
 
 For a single native tool use `bun mac.ts setup jq` and `bun mac.ts run jq -- -n '[2,3,4] | add'`. The expected answer is `9`. On Intel Linux with the ARM64 prerequisites, test the complete set with the following commands.
@@ -139,9 +169,9 @@ For native use, omit `--arch both` and `--vm` and skip the last command. The two
 
 After the corresponding setup above, use `bun mac.ts check examples/rust-app --recipe recipes/color-notes.json --artifacts ./results` for a temporary build, signature verification and window test. Add `--arch both` on Intel Linux to test the same universal product on Intel and translated ARM64. The report retains the verification details and test results. Use `build` for a product you want to keep. The sample recipes also cover the Rust CLI, Tauri, Flutter and iOS projects. Only build source code you trust.
 
-To verify a full installation on Intel Linux, run `bun tests/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 84 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow tens of minutes for the guests. Use `bun tests/verify.ts --recheck ./results/full-run` to validate those saved reports and hashes with the same toolkit. This reads existing evidence without booting a VM or running the applications.
+To verify a full installation on Intel Linux, run `bun tests/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 88 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow tens of minutes for the guests. Use `bun tests/verify.ts --recheck ./results/full-run` to validate those saved reports and hashes with the same toolkit. This reads existing evidence without booting a VM or running the applications.
 
-Run `bun tests/verify-launch.ts` on a full two-CPU toolkit to check the staged probe, Qt counter, relocation and rejection of altered files. Add `--vm` on Intel Linux to compare the two ripgrep builds and collect a resource archive from macOS AAPT2. Add `--cli-tools` to round-trip a SQLite database, compress and query its exported JSON with Zstandard and jq, run compiled Lua bytecode and reject a modified dependency. Combine it with `--vm` to transfer the database, archive and bytecode between CPUs. Add `--ffmpeg` to check FLAC, PCM, H.264 and AAC with both media commands and reject a changed library. The harness restricts the staged process's executable search path to QEMU.
+Run `bun tests/verify-launch.ts` on a full two-CPU toolkit to check the staged probe, Qt counter, relocation and rejection of altered files. Add `--vm` on Intel Linux to compare the two ripgrep builds and collect a resource archive from macOS AAPT2. Add `--cli-tools` to round-trip a SQLite database, compress and query its exported JSON with Zstandard and jq, run compiled Lua bytecode and reject a modified dependency. Combine it with `--vm` to transfer the database, archive and bytecode between CPUs. Add `--interpreters` to check Python and Node.js after relocation and reject a changed Python library ZIP. With `--vm`, Node.js reads the other CPU's compressed Python report. Add `--ffmpeg` to check FLAC, PCM, H.264 and AAC with both media commands and reject a changed library. The harness restricts the staged process's executable search path to QEMU.
 
 Full ARM64 window packages include a native Linux guest session supervisor. The Bun worker in the guest is used only for automated desktop tests. Interactive runs use the compiled supervisor and the private display client.
 

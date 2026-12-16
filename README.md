@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, [28 Homebrew command-line tools](#run-homebrew-command-line-tools), [FFmpeg and FFprobe](#run-homebrew-ffmpeg-and-ffprobe), an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested three universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application) and [Flutter](#build-a-flutter-widget-application). Physical ARM64 hardware remains untested.
+**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, [Python and Node.js](#run-python-and-nodejs), [28 Homebrew command-line tools](#run-homebrew-command-line-tools), [FFmpeg and FFprobe](#run-homebrew-ffmpeg-and-ffprobe), an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested three universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application) and [Flutter](#build-a-flutter-widget-application). Physical ARM64 hardware remains untested.
 
 **Experimental iOS support.** [Trail Kit](#build-and-test-an-arm64-ios-application) runs its signed ARM64 device executable with a small UIKit adapter in the Linux guest. Both iOS Simulator CPU targets build and pass local signature checks. Simulator execution and device installation are separate, untested steps.
 
@@ -10,7 +10,7 @@ Run the same development checks against ARM64 and Intel macOS binaries. The runn
 
 ## Try it
 
-Use Bun on Linux for setup, builds, staging and tests. The [Rust launcher](crates/launcher) runs a staged application without Bun, Node, Cargo or a compiler. `doctor` shows local dependencies and CPU paths. From source, [prepare the toolchain](crates/macho-probe/README.md#reproduce) once. Local builds use locked Cargo dependencies offline.
+Use Bun on Linux for setup, builds, staging and tests. The [Rust launcher](crates/launcher) runs a staged application without Bun, host Node.js, host Python, Cargo or a compiler. `doctor` shows local dependencies and CPU paths. From source, [prepare the toolchain](crates/macho-probe/README.md#reproduce) once. Local builds use locked Cargo dependencies offline.
 
 ```sh
 bun mac.ts doctor
@@ -61,7 +61,7 @@ bun mac.ts stage "./dist/Trail Kit.app" --recipe recipes/trail-kit.json --vm --o
 ./dist/trail/mac
 ```
 
-The existing `bun mac.ts run` command prepares a temporary launch and calls the same Rust executable. A one-off native run normally uses the original executable and its neighboring resources. Homebrew profiles copy the executable with its verified private libraries. A permanent `stage` takes a snapshot. Stage into a new directory after changing the application.
+The existing `bun mac.ts run` command prepares a temporary launch and calls the same Rust executable. A one-off native run normally uses the original executable and its neighboring resources. Homebrew and interpreter profiles snapshot the executable and its verified private libraries. A permanent `stage` takes a snapshot. Stage into a new directory after changing the application.
 
 | Selected path | What remains necessary at launch |
 | --- | --- |
@@ -100,11 +100,11 @@ Use the [integration suite](tests/verify.ts) on x86_64 Linux after installing th
 bun tests/verify.ts ./results/full-run
 ```
 
-The suite runs 84 jobs sequentially, including [56 Homebrew CLI jobs](#run-homebrew-command-line-tools), each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow tens of minutes for the ARM64 guests. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
+The suite runs 88 jobs sequentially, including [four interpreter jobs](#run-python-and-nodejs), [56 Homebrew CLI jobs](#run-homebrew-command-line-tools), each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow tens of minutes for the ARM64 guests. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
 
 To check saved results, run `bun tests/verify.ts --recheck ./results/full-run`. This reads the summary, validates each workload against the current profiles and rehashes the saved outputs. It leaves the directory untouched and needs no running guest. Use a fresh run to test a changed program or runtime.
 
-Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPUs. It moves the staged packages, limits executable lookup to QEMU and checks that a changed payload fails verification and execution. Add `--vm` to compare both macOS ripgrep builds and verify a resource ZIP collected from ARM64 Darling. Use `--vm --cli-tools` to update an Intel SQLite database on ARM64, send exported JSON through both builds of Zstandard and query the result with both builds of `jq`. The same check compiles Lua bytecode on both CPUs and runs each file on the other CPU. Use `--vm --ffmpeg` to include both media commands, a 96,000-byte audio transfer and a modified library check.
+Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPUs. It moves the staged packages, limits executable lookup to QEMU and checks that a changed payload fails verification and execution. Add `--vm` to compare both macOS ripgrep builds and verify a resource ZIP collected from ARM64 Darling. Use `--vm --cli-tools` to update an Intel SQLite database on ARM64, send exported JSON through both builds of Zstandard and query the result with both builds of `jq`. The same check compiles Lua bytecode on both CPUs and runs each file on the other CPU. Use `--vm --interpreters` to read each CPU's compressed Python report with Node.js on the other CPU and reject a modified standard library. Use `--vm --ffmpeg` to include both media commands, a 96,000-byte audio transfer and a modified library check.
 
 ## Source layout
 
@@ -119,7 +119,7 @@ Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPU
 | [tools/profiles](tools/profiles) | Per-app setup, executable and bundle checks, private libraries and test workflows |
 | [tools/planning](tools/planning) | CPU and runtime selection, prerequisites, prefix policy and dependency checks |
 | [recipes](recipes) | Application identity, build options and test cases |
-| [examples](examples) | Rust, Tauri, Flutter and iOS projects |
+| [examples](examples) | Python and Node.js scripts plus Rust, Tauri, Flutter and iOS projects |
 | [tests](tests) | End-to-end verification and reference screenshots |
 
 The [profile registry](tools/profiles/registry.ts) connects setup, planning, packaging and tests. A name locates an installed app. The runner checks the CPU and executable digest before applying command-specific behavior. Released desktop profiles also check the bundle and version.
@@ -250,6 +250,50 @@ The viewer shows one window at guest resolution. The recipe identifies the app a
 Use the app's own Quit or Close button for a clean exit. **Closing the viewer discards the VM** and returns 130. Every session starts with a fresh prefix. The [display channel](native/display) carries pixels and input events over private pipes. There is no shared clipboard, system tray, host filesystem, host display socket or network connection in the VM. Separate windows and popups outside the main window are unavailable. Keep using native `run` for a persistent session.
 
 For offline desktop setup, keep the [ARM64 package archives](tools/arm64/packages.ts), [graphics dependencies](tools/setup/graphics.ts) and [ARM64 Bun zip](tools/arm64/graphics.ts) alongside the app, Debian and Darling downloads. Reuse the entire `downloads` directory with `--from`. The runner verifies the archives and extracts selected files into private storage without running package scripts.
+
+## Run Python and Node.js
+
+Run the unmodified macOS executables with [managed Darling](#install-the-pinned-darling-runtime). Install one by name or use `interpreters` for both. Setup defaults to the host CPU.
+
+| Target | macOS build | Additional setup tools |
+| --- | --- | --- |
+| `python` or `python3` | [CPython 3.14.11 from Astral](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215) | tar, gzip and Info-ZIP `zip` |
+| `node` or `nodejs` | [Node.js 24.24.0](https://nodejs.org/dist/v24.24.0/) | tar with xz support |
+
+```sh
+bun mac.ts setup interpreters
+bun mac.ts run python -- -c 'import sys, platform; print(sys.platform, platform.machine())'
+bun mac.ts run node -- -p 'process.platform + " " + process.arch'
+bun mac.ts test interpreters
+```
+
+On Intel Linux, install the [ARM64 guest prerequisites](#run-arm64-darling-on-intel-linux) to run both CPUs. The group works with `setup`, `deps`, `plan` and `test`. Select one interpreter for `run`, `stage` or a recipe.
+
+```sh
+bun mac.ts setup interpreters --arch both --vm
+bun mac.ts plan interpreters --arch both
+bun mac.ts test interpreters --arch both --artifacts ./results
+bun mac.ts test python --arch both --recipe recipes/python-wheel.json
+bun mac.ts test node --arch both --recipe recipes/node-package.json
+```
+
+The [sample scripts](examples/interpreters) read UTF-8 orders, total the quantities in SQLite and write compressed JSON. The test checks the SHA-256 printed by each script, then decodes the file in a second process. The optional recipes test [a local wheel](recipes/python-wheel.json) with pip and `unittest` and [conditional package exports](recipes/node-package.json) with `node:test`. Both work offline.
+
+Stage once to run successive script edits with [the Rust launcher](#launch-without-bun). Native scripts use the caller's directory. For the VM, pass a directory with `--input`, use paths relative to that directory and collect any files you want to keep.
+
+```sh
+bun mac.ts stage python --arch both --vm --output dist/python
+bun mac.ts stage node --arch both --vm --output dist/node
+./dist/python/mac -- examples/interpreters/totals.py examples/interpreters/orders.json dist/python.z
+./dist/node/mac --vm --input examples/interpreters --collect node.z --artifacts ./results -- totals.mjs orders.json node.z
+```
+
+Both scripts print the SHA-256 of the uncompressed JSON. The VM has no network access.
+
+- **Python** includes pip, a standard library ZIP and 61 compiled modules. Use the wheel recipe's `--target` directory for dependencies. A virtual environment can lack activation scripts. Tk and native extension builds are outside this CLI profile.
+- **Node.js** includes its built-in modules. Supply project dependencies as regular files alongside the script. You can [run npm as a separate JavaScript input](docs/feasibility.md#python-and-nodejs) from the Node archive.
+
+For offline installation, keep the [pinned archives](tools/profiles/interpreters/releases.ts) and [Darling files](#install-the-pinned-darling-runtime) together. Include the two [boot files](tools/arm64/guest.ts) for `--vm`. Pass `--from ./archives` to setup. Use the literal `+` in Python archive filenames.
 
 ## Run Homebrew command-line tools
 
