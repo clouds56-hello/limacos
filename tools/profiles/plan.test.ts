@@ -183,6 +183,10 @@ test("the whole-system Darling guest is independent of user-mode QEMU and the na
   const intel = mockHost("x86_64");
   expect(plan(native, "x86_64", intel, "test").prefix).toBeUndefined();
   expect(plan(native, "x86_64", intel, "test", { prefix: "chosen" }).prefix).toEndWith("chosen");
+  const recipe = { id: "custom-fd", checks: [{ name: "Help", args: ["--help"], exit: 0 }] };
+  expect(plan(native, "x86_64", intel, "test", { recipe }).prefix).toBeUndefined();
+  expect(plan(native, "x86_64", intel, "test", { recipe, prefix: "chosen" }).prefix).toEndWith("chosen");
+  expect(plan(native, "x86_64", intel, "run", { recipe }).prefix).toBeDefined();
   expect(plan(native, "x86_64", intel, "run").prefix).toBeDefined();
   const bundle = { ...cli, inventory: { ...cli.inventory!, bundleId: "example.test" } };
   expect(plan(bundle, "arm64", host, "run", { vm: true }).missing.join()).toContain("standalone");

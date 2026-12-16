@@ -263,7 +263,7 @@ export function plan(
     const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? (target.metal ? "metal" : "app");
     const base = managed ? join(runnerHome(), "prefixes", managed.build) : join(state, "mac-runner", "prefixes");
     prefix = resolve(options.prefix ?? join(base, key, arch));
-    if ((profile || window || (tool && !recipe && !options.prefix)) && mode === "test") prefix = undefined;
+    if ((profile || window || (tool && !options.prefix)) && mode === "test") prefix = undefined;
     if (managed) notes.push("Managed Darling " + managed.build + ", unprivileged mode");
     notes.push("Darling selects the slice for a direct launch on this host");
     if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");
