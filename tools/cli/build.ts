@@ -1,6 +1,6 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { verifyBundle } from "../build/app";
-import { verifyFile } from "../build/signature";
+import { verifyStandalone } from "../build/signature";
 import { buildRust } from "../build/rust";
 import { buildFlutter } from "../build/flutter";
 import { buildIOS } from "../build/ios";
@@ -31,7 +31,7 @@ export async function build(mode: "build" | "verify-signature", input: string, v
   const archs = chooseArch(values.arch ?? (platform === "ios" ? "arm64" : "both"),
     platform === "ios" ? ["arm64"] : [...architectures]);
   const report = forDisplay(mode === "verify-signature"
-    ? (lstatSync(input).isDirectory() ? verifyBundle(input) : verifyFile(input))
+    ? (lstatSync(input).isDirectory() ? verifyBundle(input) : verifyStandalone(readFileSync(input)))
     : platform !== "macos" ? buildIOS(input, archs, platform, identifier!, values.output, values.resources)
     : values.flutter ? await buildFlutter(input, archs, identifier!, values.output)
     : buildRust(input, archs, values.bin, values.output, identifier !== undefined || values.tauri

@@ -12,7 +12,7 @@ import { capture, evidence, temporary, type Evidence } from "../core/process";
 import { isRipgrep, verifyRipgrep } from "../profiles/ripgrep";
 import type { Health } from "../core/platform";
 import type { Plan, Job } from "../profiles/plan";
-import type { verifyFile } from "../build/signature";
+import type { verifyStandalone } from "../build/signature";
 import type { verifyBundle } from "../build/app";
 import { checkRecipe, type Launch } from "../profiles/recipe";
 import { forDisplay } from "../core/privacy";
@@ -23,7 +23,7 @@ type Result = Plan & Evidence & {
   error?: string;
 };
 
-export type Verification = ReturnType<typeof verifyFile> | ReturnType<typeof verifyBundle>;
+export type Verification = ReturnType<typeof verifyStandalone> | ReturnType<typeof verifyBundle>;
 
 type TestOptions = {
   destination?: string;

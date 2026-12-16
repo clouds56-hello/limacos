@@ -1,5 +1,6 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { verifyStandalone } from "../build/signature";
 import { cacheAsset, runnerHome, verifyHash } from "./download";
 import type { Arch } from "../core/platform";
 import { capture } from "../core/process";
@@ -71,5 +72,8 @@ export function signStaged(host: Arch, ...paths: string[]) {
     const result = capture([signer, "sign", "-C", "/dev/null", "--timestamp-url", "none", resolve(path)],
       cwd, { HOME: cwd, TMPDIR: cwd, LC_ALL: "C", TZ: "UTC" }, undefined, 120_000);
     if (result.status !== 0) throw new Error("Ad hoc signing failed. " + result.stderr.toString().slice(-512));
+    // Check the page hashes on individual CLI images before publishing.
+    // App builders verify the complete bundle and resource seals instead.
+    if (lstatSync(path).isFile()) verifyStandalone(readFileSync(path));
   }
 }

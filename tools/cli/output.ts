@@ -147,7 +147,9 @@ export function showSignature(report: Verification) {
         "  " + lib.resourceCount + " resources");
     }
   }
-  console.log("Executable SHA-256 " + report.sha256);
+  const standalone = report.signature === "ad hoc (standalone rcodesign)" || report.signature === "ad hoc (linker)";
+  if (standalone) console.log("Verified " + report.signature);
+  console.log((standalone ? "Mach-O" : "Executable") + " SHA-256 " + report.sha256);
   for (const slice of report.slices) {
     console.log("Verified " + slice.arch + " ad hoc signature  " + slice.pages + " pages");
   }
