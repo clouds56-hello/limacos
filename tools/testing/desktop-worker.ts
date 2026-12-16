@@ -131,7 +131,8 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       ...(butterfly ? ["--window", id, "660", "160"] : ["100", "400"])]);
 
     const waitForQuit = async () => {
-      const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), translated ? 90_000 : 15_000).unref());
+      const timeout = translated ? (browser === "vscode" ? 180_000 : 90_000) : 15_000;
+      const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), timeout).unref());
       const status = await Promise.race([app.exited, deadline]);
       assert.equal(status, 0, name + " did not quit cleanly");
     };
@@ -139,23 +140,37 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       const code = browser === "vscode";
       const keys = (...args: string[]) => command(["xdotool", ...args]);
       const screen = () => readWindow(command(["xwd", "-root", "-silent"]));
-      const { before, point } = await until(code ? "the first editor line" : "the JavaScript button", () => {
+      if (code) keys("windowfocus", id);
+      const { before, point } = await until(code ? "the editor cursor on the first line" : "the JavaScript button", () => {
         const before = screen();
         const point = control(before, browser, false);
         if (point) return { before, point };
       }, 40_000);
       save(before, code ? "editor" : "page");
-      keys("windowfocus", id, "mousemove", String(point.x), String(point.y), "sleep", "0.3", "click", "1");
       if (code) {
+        // The caret already identifies the focused editor. A startup
+        // banner can move the line between a screenshot and a mouse click.
         await Bun.sleep(translated ? 1200 : 250);
         keys("type", "--delay", translated ? "140" : "65", typedText);
+        // Queue one explicit save after all the keystrokes. Under emulation
+        // even a short line can span several editor auto-save intervals.
+        keys("key", "--clearmodifiers", "Super_L+s");
+      } else {
+        keys("windowfocus", id, "mousemove", String(point.x), String(point.y), "sleep", "0.3", "click", "1");
       }
       keys("mousemove", "1200", "760");
       const after = await until(code ? "the saved editor text" : "a JavaScript title and color change", () => {
-        if (code ? !checkEditor() : keys("getwindowname", id).toString().trim() !== "Runner Passed") return;
+        // The bytes can reach disk while VS Code still shows a dirty title
+        // and is flushing the file. Let it acknowledge the save before quit.
+        if (code && !checkEditor()) throw new Error("The file does not contain the complete input");
+        const title = keys("getwindowname", id).toString().trim();
+        if (title !== (code ? titles.vscode : "Runner Passed")) {
+          throw new Error(code ? "The file is on disk but the editor still marks it as unsaved" : "The page title did not change");
+        }
         const after = screen();
-        if (control(after, browser, true)) return after;
-      }, 35_000);
+        if (!control(after, browser, true)) throw new Error(code ? "The saved text is not visible" : "The page did not repaint");
+        return after;
+      }, code ? 75_000 : 35_000);
       save(after, code ? "typed" : "clicked");
       keys("windowfocus", id);
       if (code) keys("key", "--clearmodifiers", "Super_L+q");

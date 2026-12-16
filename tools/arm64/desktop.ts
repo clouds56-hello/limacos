@@ -55,7 +55,7 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
     return withChromium(runtime, profile, prefix, settings => {
       if (profile === "vscode") settings.push("VSCODE_CLI=1");
       return finish(settings, desktopArgs(profile));
-    });
+    }, "vm");
   }
   if (profile === "uikit") return withUIKit(runtime, prefix, finish);
   if (profile === "flutter") return withFlutter(runtime, prefix, finish, join(dir, executable));

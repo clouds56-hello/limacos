@@ -36,3 +36,13 @@ test.skipIf(!Bun.which("magick"))("real app frames distinguish the editor and th
     expect(control(before, app === "vscode" ? "chromium" : "vscode", false)).toBeUndefined();
   }
 });
+
+test.skipIf(!Bun.which("magick"))("a highlighted line without the insertion cursor is too early to type", () => {
+  const frame = captured("vscode", "editor");
+  const line = control(frame, "vscode", false)!;
+  const start = 3 * frame.width * line.y;
+  for (let i = start; i < start + 3 * frame.width; i += 3) {
+    if (frame.pixels.readUIntBE(i, 3) === 0xffc764) frame.pixels.writeUIntBE(0x23456a, i, 3);
+  }
+  expect(control(frame, "vscode", false)).toBeUndefined();
+});

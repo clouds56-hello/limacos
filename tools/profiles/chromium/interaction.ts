@@ -39,11 +39,12 @@ const editor = {
   "chat.disableAIFeatures": true,
   "window.title": "Runner Code",
   "editor.fontSize": 23,
+  "editor.cursorBlinking": "solid",
+  "editor.cursorWidth": 3,
   "workbench.welcomePage.walkthroughs.openOnInstall": false,
   "workbench.tips.enabled": false,
   "window.restoreWindows": "none",
-  "files.autoSave": "afterDelay",
-  "files.autoSaveDelay": 400,
+  "files.autoSave": "off",
   "editor.minimap.enabled": false,
   "window.confirmBeforeClose": "never",
   "workbench.editor.restoreViewState": false,
@@ -53,6 +54,7 @@ const editor = {
   "workbench.colorCustomizations": {
     "editor.background": "#15243B",
     "editor.foreground": "#D6F5FF",
+    "editorCursor.foreground": "#FFC764",
     "editor.lineHighlightBackground": "#23456A",
     "editorLineNumber.activeForeground": "#7EF0D8",
     "editorGutter.background": "#15243B",
@@ -74,6 +76,18 @@ export function fixture(app: ChromiumApp, data = "./data") {
   writeFileSync("demo.txt", "");
   const url = pathToFileURL(join("/Volumes/SystemRoot", process.cwd(), "demo.txt"));
   return flags.concat("--user-data-dir=" + data, "--skip-welcome", "--file-uri=" + url.href);
+}
+
+// The highlighted line can appear before the editor accepts keyboard
+// input. Look for the solid insertion cursor on that line without skipping
+// pixels the way the larger color regions do.
+function hasCursor(frame: Frame, y: number) {
+  const stride = 3 * frame.width;
+  const match = (offset: number) => frame.pixels.readUIntBE(offset, 3) === 0xffc764;
+  for (let i = y * stride; i < (y + 1) * stride; i += 3) {
+    if (match(i) && match(i - 5 * stride) && match(i + 5 * stride)) return true;
+  }
+  return false;
 }
 
 // Locate the actual control or active line. The menu bar, infobar and
@@ -107,7 +121,7 @@ export function control(frame: Frame, app: ChromiumApp, after: boolean) {
   if (line.width < 360 || line.height < 13 || line.height > 48 || line.count < 550) return;
   if (bounds(frame, 0x15243b).count < 15_000) return;
   const text = bounds(frame, 0xd6f5ff);
-  if (after ? text.count >= 20 && text.width > 100 : text.count < 20) return line;
+  if (after ? text.count >= 20 && text.width > 100 : text.count < 20 && hasCursor(frame, line.y)) return line;
 }
 
 export function checkEditor() {

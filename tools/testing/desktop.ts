@@ -61,7 +61,7 @@ function virtualPhases(plan: Plan, scratch: string, phases: Phase[], test?: Wind
   const outputs = phases.flatMap(phase => names(phase, test).flatMap(name => [name + ".0", name + ".1"]));
   if (profile === "vscode") outputs.push("demo.txt");
   const { cases, files } = runArmGuest(checkedVm(plan), program, scratch, phases.map(p => workerArgs(plan, p, test)), outputs,
-    phases.map(phase => isChromiumApp(phase) ? 1080_000 : 660_000));
+    phases.map(phase => phase === "vscode" ? 1200_000 : phase === "chromium" ? 1080_000 : 660_000));
   let offset = 0;
   return phases.map((phase, index) => {
     const result = cases[index];
@@ -113,7 +113,8 @@ export function verifyDesktop(job: Job, health: Health, report: Evidence, artifa
         assert.ok(text && text.equals(Buffer.from(typedText)), "Unexpected text saved by the editor");
         report.outputs["demo.txt"] = sha256(text);
         if (artifacts) writeFileSync(join(artifacts, "demo.txt"), text);
-        report.checks.push("Opened a local file in the VS Code editor", "Typed and verified the exact saved text",
+        report.checks.push("Opened a local file and located the VS Code insertion cursor",
+          "Typed, saved with Command-S and verified the exact file contents",
           "Quit with Command-Q and exited with status 0");
       } else if (phase === "chromium") {
         report.checks.push("Rendered a local HTML page and found the button",

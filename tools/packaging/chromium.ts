@@ -51,6 +51,7 @@ function imports(name: string) {
 
 export function withChromium<T>(
   runtime: ManagedDarling, app: ChromiumApp, prefix: string, fn: (settings: string[]) => T,
+  execution: "native" | "vm" = "native",
 ) {
   const dir = mkdtempSync(join(libraryDirectory(prefix), ".browser-"));
   const guest = join("/usr/local/lib", basename(dir));
@@ -67,10 +68,13 @@ export function withChromium<T>(
       cpSync(source, join(dir, "Resources"), { recursive: true, verbatimSymlinks: true });
     }
     const library = "Desktop.dylib";
+    const paceEditor = execution === "vm" && app === "vscode";
     compileGuest(runtime, dir, "chromium/desktop.m", library, [
       "-dylib", "-install_name", "@rpath/" + library, "-framework", "Foundation", "-framework", "AppKit",
       ...(app === "chromium" ? ["-framework", "AVFoundation"] : []),
-    ], "12.0", ["-Werror", ...(app === "vscode" ? ["-DVSCODE"] : [])]);
+      ...(paceEditor ? ["-framework", "QuartzCore"] : []),
+    ], "12.0", ["-Werror", ...(app === "vscode" ? ["-DVSCODE"] : []),
+      ...(paceEditor ? ["-DTRANSLATED_EDITOR"] : [])]);
     return fn(["DYLD_FRAMEWORK_PATH=" + guest, "DYLD_INSERT_LIBRARIES=" + join(guest, library)]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

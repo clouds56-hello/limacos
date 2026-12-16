@@ -5,11 +5,65 @@ __attribute__((objc_root_class))
 }
 + (id)alloc;
 - (id)autorelease;
+- (id)retain;
 - (void)release;
 - (void)dealloc;
 @end
 
 #ifdef VSCODE
+#ifdef TRANSLATED_EDITOR
+// A software-rendered frame can last much longer than QuartzCore's 60 Hz
+// timer under emulation. Give Electron a turn to process file I/O before
+// the next frame when this happens. Leave all other timers alone.
+@interface NSTimer : NSObject
+- (_Bool)isValid;
+- (double)timeInterval;
+- (void)setFireDate:(id)date;
+@end
+@interface NSDate : NSObject
++ (id)dateWithTimeIntervalSinceNow:(double)interval;
+- (double)timeIntervalSinceNow;
+@end
+typedef void (*FrameMethod)(id, SEL, NSTimer *);
+extern Class objc_getClass(const char *);
+extern void *class_getInstanceMethod(Class, SEL);
+extern FrameMethod method_setImplementation(void *, FrameMethod);
+extern double CACurrentMediaTime(void);
+extern id objc_getAssociatedObject(id, const void *);
+extern void objc_setAssociatedObject(id, const void *, id, unsigned long);
+
+static FrameMethod renderFrame;
+static const char nextFrameKey;
+
+static void renderAndYield(id context, SEL selector, NSTimer *timer) {
+  // A layer context can replace its timer after each draw. Keep the
+  // deadline on that context so another window still draws independently.
+  NSDate *next = objc_getAssociatedObject(context, &nextFrameKey);
+  if ([next timeIntervalSinceNow] > 0) {
+    [timer setFireDate:next];
+    return;
+  }
+  [timer retain];
+  double start = CACurrentMediaTime();
+  renderFrame(context, selector, timer);
+  double duration = CACurrentMediaTime() - start;
+  if (duration > [timer timeInterval]) {
+    // Give input and IPC as much time as the draw took, up to four
+    // seconds so a single stalled frame can't freeze the next repaint.
+    next = [NSDate dateWithTimeIntervalSinceNow:duration < 4.0 ? duration : 4.0];
+    objc_setAssociatedObject(context, &nextFrameKey, next, 1 /* retain, nonatomic */);
+    if ([timer isValid]) [timer setFireDate:next];
+  }
+  [timer release];
+}
+
+__attribute__((constructor))
+static void scheduleFrames(void) {
+  void *method = class_getInstanceMethod(objc_getClass("CALayerContext"), @selector(timer:));
+  if (method) renderFrame = method_setImplementation(method, renderAndYield);
+}
+#endif
+
 typedef struct { double x, y, width, height; } Rect;
 @interface NSArray : NSObject
 - (unsigned long)count;
