@@ -1,0 +1,93 @@
+{
+  "id": "ffmpeg-codecs",
+  "checks": [
+    {
+      "name": "Encode VP9, HEVC and AV1",
+      "args": [
+        "-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
+        "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=16:duration=0.25",
+        "-c:v", "libvpx-vp9", "-threads", "2", "-deadline", "realtime", "-cpu-used", "8", "vp9.webm",
+        "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:pools=none:frame-threads=1:wpp=0", "hevc.mp4",
+        "-c:v", "libsvtav1", "-preset", "12", "-svtav1-params", "lp=1", "av1.ivf"
+      ],
+      "exit": 0,
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Decode and hash all three video streams",
+      "args": [
+        "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
+        "-threads", "2", "-i", "vp9.webm", "-threads", "2", "-i", "hevc.mp4", "-threads", "2", "-i", "av1.ivf",
+        "-map", "0:v", "-map", "1:v", "-map", "2:v", "-threads", "2", "-f", "streamhash", "-"
+      ],
+      "exit": 0,
+      "stdoutContains": "2,v,SHA256=",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Encode ProRes and MPEG-4 Part 2",
+      "args": [
+        "-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
+        "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=16:duration=0.25",
+        "-c:v", "prores_ks", "-threads", "2", "-pix_fmt", "yuv422p10le", "-profile:v", "1", "prores.mov",
+        "-c:v", "mpeg4", "-threads", "2", "mpeg4.avi"
+      ],
+      "exit": 0,
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Decode and hash ProRes and MPEG-4",
+      "args": [
+        "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
+        "-threads", "2", "-i", "prores.mov", "-threads", "2", "-i", "mpeg4.avi",
+        "-map", "0:v", "-map", "1:v", "-threads", "2", "-f", "streamhash", "-"
+      ],
+      "exit": 0,
+      "stdoutContains": "1,v,SHA256=",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Scale and export PNG and JPEG stills",
+      "args": [
+        "-nostdin", "-v", "error", "-xerror", "-filter_threads", "1",
+        "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=1:duration=1",
+        "-vf", "scale=80:48", "-c:v", "png", "-threads", "2", "-update", "1", "frame.png",
+        "-vf", "scale=80:48", "-c:v", "mjpeg", "-threads", "2", "-update", "1", "frame.jpg"
+      ],
+      "exit": 0,
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Decode and hash both stills",
+      "args": [
+        "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
+        "-i", "frame.png", "-i", "frame.jpg", "-map", "0:v", "-map", "1:v",
+        "-threads", "2", "-f", "streamhash", "-"
+      ],
+      "exit": 0,
+      "stdoutContains": "1,v,SHA256=",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Encode MP3, Opus and Apple Lossless",
+      "args": [
+        "-nostdin", "-v", "error", "-xerror",
+        "-f", "lavfi", "-i", "sine=frequency=997:sample_rate=48000:duration=0.25",
+        "-c:a", "libmp3lame", "audio.mp3", "-c:a", "libopus", "audio.opus", "-c:a", "alac", "audio.m4a"
+      ],
+      "exit": 0,
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Decode and hash all three audio streams",
+      "args": [
+        "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
+        "-i", "audio.mp3", "-i", "audio.opus", "-i", "audio.m4a",
+        "-map", "0:a", "-map", "1:a", "-map", "2:a", "-f", "streamhash", "-"
+      ],
+      "exit": 0,
+      "stdoutContains": "2,a,SHA256=",
+      "timeoutMs": 60000
+    }
+  ]
+}

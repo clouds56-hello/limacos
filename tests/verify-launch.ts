@@ -87,28 +87,42 @@ function verify(work: string, vm: boolean, media: boolean) {
       "sine=frequency=1000:sample_rate=48000:duration=1", "-c:a", "pcm_s16le", "input tone.wav"], 0, {}, input);
     const wav = readFileSync(join(input, "input tone.wav"));
     const dest = join(work, "output");
-    const transfer = vm ? ["--vm", "--input", input, "--artifacts", dest, "--collect", "tone.flac", "--collect", "tone.pcm"] : [];
-    ffmpeg.run([...transfer, ...start, "-i", "input tone.wav", "-c:a", "flac", "tone.flac",
-      "-f", "s16le", "tone.pcm"], 0, {}, input);
+    const files = ["tone.flac", "tone.pcm", "clip.mp4"];
+    const transfer = vm ? ["--vm", "--input", input, "--artifacts", dest,
+      ...files.flatMap(file => ["--collect", file])] : [];
+    ffmpeg.run([...transfer, ...start, "-i", "input tone.wav", "-f", "lavfi", "-i",
+      "testsrc2=size=320x180:rate=24:duration=1", "-map", "0:a", "-c:a", "flac", "tone.flac",
+      "-map", "0:a", "-f", "s16le", "tone.pcm", "-map", "1:v", "-map", "0:a", "-c:v", "libx264",
+      "-threads:v", "2", "-preset", "ultrafast", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
+      "clip.mp4"], 0, {}, input);
     const results = vm ? join(dest, readdirSync(dest)[0]) : input;
     const pcm = readFileSync(join(results, "tone.pcm"));
     assert.equal(pcm.length, 96000);
     assert.ok(pcm.equals(wav.subarray(-pcm.length)), "PCM samples changed in transit");
+    ffmpeg.run(["--arch", "native", ...start, "-xerror", "-i", "clip.mp4", "-map", "0:v", "-map", "0:a",
+      "-f", "null", "-"], 0, {}, results);
     writeFileSync(join(ffmpeg.moved, hostArch(), "app/lib/libavcodec.63.dylib"), "changed");
     ffmpeg.run(["--verify"], 2);
     ffmpeg.run(["--arch", "native", "--", "-version"], 2);
     ffmpeg.discard();
     const ffprobe = stage("ffprobe", "ffprobe", options);
-    const query = ["--", "-v", "error", "-show_entries", "stream=codec_name,sample_rate,duration_ts", "-of", "json", "tone.flac"];
-    const native = ffprobe.run(["--arch", "native", ...query], 0, {}, results);
-    assert.deepEqual(JSON.parse(native.stdout.toString()).streams,
+    const streams = (file: string, fields: string, ...extra: string[]) => {
+      const query = ["--", "-v", "error", "-show_entries", "stream=" + fields, ...extra, "-of", "json", file];
+      const native = ffprobe.run(["--arch", "native", ...query], 0, {}, results);
+      if (vm) {
+        const arm = ffprobe.run(["--vm", "--input", results, ...query]);
+        assert.ok(native.stdout.equals(arm.stdout), "Different FFprobe metadata for " + file);
+      }
+      return JSON.parse(native.stdout.toString()).streams;
+    };
+    assert.deepEqual(streams("tone.flac", "codec_name,sample_rate,duration_ts"),
       [{ codec_name: "flac", sample_rate: "48000", duration_ts: 48000 }]);
-    if (vm) {
-      const arm = ffprobe.run(["--vm", "--input", results, ...query]);
-      assert.ok(native.stdout.equals(arm.stdout), "Different FFprobe metadata");
-    }
+    assert.deepEqual(streams("clip.mp4", "codec_name,sample_rate,width,height,nb_read_frames,duration", "-count_frames"), [
+      { codec_name: "h264", width: 320, height: 180, duration: "1.000000", nb_read_frames: "24" },
+      { codec_name: "aac", sample_rate: "48000", duration: "1.000000", nb_read_frames: "47" },
+    ]);
     ffprobe.discard();
-    console.log("Verified relocated FFmpeg, FLAC metadata, 96000 PCM bytes and rejection of a changed library");
+    console.log("Verified relocated FFmpeg, H.264/AAC, FLAC, 96000 PCM bytes and rejection of a changed library");
   }
   if (!vm) return;
 
