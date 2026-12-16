@@ -21,6 +21,7 @@ test("only the pinned macOS executable and matching engine select the desktop pr
     expect(recipe).toMatchObject({ id: app, compatibility: app, bundleId: release.bundleId, version: release.version });
     const profile = desktopProfile(app)!;
     expect(desktopArgs(app)).toContain("--disable-gpu");
+    expect(desktopArgs(app).includes("--skip-welcome")).toBe(app === "vscode");
     expect(desktopArgs(app)).not.toContain("--no-sandbox");
     expect(chromiumFrameworks(app)).toContain("Accessibility.framework/Versions/A/Accessibility");
     const services = "CoreServices.framework/Versions/A/CoreServices";

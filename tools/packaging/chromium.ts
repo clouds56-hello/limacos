@@ -32,7 +32,10 @@ function frameworks(app: ChromiumApp) {
 // Store these defaults in the package so native and VM launches agree.
 export function desktopArgs(app: ChromiumApp) {
   // Keep the verified installation pinned between launches.
-  if (app === "vscode") return ["--disable-gpu", "--disable-updates", "--disable-telemetry", "--skip-release-notes"];
+  // Fresh profiles would otherwise open the sign-in walkthrough every
+  // time, even in the offline guest.
+  if (app === "vscode") return ["--disable-gpu", "--disable-updates", "--disable-telemetry",
+    "--skip-release-notes", "--skip-welcome"];
   return ["--disable-gpu", "--disable-background-networking", "--disable-component-update",
     "--no-first-run", "--no-default-browser-check"];
 }

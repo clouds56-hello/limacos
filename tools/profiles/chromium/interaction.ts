@@ -81,7 +81,7 @@ export function fixture(app: ChromiumApp, data = "./data") {
   writeFileSync("data/User/settings.json", JSON.stringify(editor));
   writeFileSync("demo.txt", "");
   const url = pathToFileURL(join("/Volumes/SystemRoot", process.cwd(), "demo.txt"));
-  return flags.concat("--user-data-dir=" + data, "--skip-welcome", "--file-uri=" + url.href);
+  return flags.concat("--user-data-dir=" + data, "--file-uri=" + url.href);
 }
 
 // The highlighted line can appear before the editor accepts keyboard
