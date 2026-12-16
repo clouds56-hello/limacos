@@ -10,7 +10,7 @@ import { temporary } from "../tools/core/process";
 import { root, sha256 } from "../tools/core/runtime";
 import { fileHash, runnerHome } from "../tools/setup/download";
 
-function verify(work: string, vm: boolean, media: boolean) {
+function makeStager(work: string, vm: boolean) {
   const path = join(work, "bin");
   mkdirSync(path);
   // Only the two possible QEMU commands may be looked up by name. The
@@ -48,6 +48,100 @@ function verify(work: string, vm: boolean, media: boolean) {
     return { moved, run, discard: () => rmSync(moved, { recursive: true }) };
   }
 
+  return stage;
+}
+
+function collected(directory: string) {
+  const entries = readdirSync(directory);
+  assert.equal(entries.length, 1, "Expected one collection directory");
+  return join(directory, entries[0]);
+}
+
+// Run the other CPU's bytecode, including a 64-bit integer and a double.
+// The output contains NULs and non-UTF-8 bytes on purpose.
+function verifyLua(work: string, vm: boolean, stage: ReturnType<typeof makeStager>, native: string[]) {
+  const options = vm ? ["--arch", "both", "--vm"] : ["--arch", "native"];
+  const code = join(work, "bytecode");
+  const output = join(work, "returned");
+  mkdirSync(code);
+  writeFileSync(join(code, "pack.lua"), 'io.write(string.pack("<i8d", 0x0102030405060708, 1.25))\n');
+  const luac = stage("luac", "compile", options);
+  luac.run([...native, "--", "-s", "-o", "local.luac", "pack.lua"], 0, {}, code);
+  const local = readFileSync(join(code, "local.luac"));
+  assert.ok(local.subarray(0, 4).equals(Buffer.from("\x1bLua")));
+  if (vm) {
+    luac.run(["--vm", "--input", code, "--collect", "guest.luac", "--artifacts", output,
+      "--", "-s", "-o", "guest.luac", "pack.lua"]);
+    assert.ok(local.equals(readFileSync(join(collected(output), "guest.luac"))), "Lua bytecode differs");
+  }
+  luac.discard();
+
+  const lua = stage("lua", "interpret", options);
+  const result = lua.run([...native, "--", "-E", vm ? "guest.luac" : "local.luac"], 0, {}, vm ? collected(output) : code);
+  assert.equal(result.stdout.toString("hex"), "0807060504030201000000000000f43f");
+  if (vm) {
+    const guest = lua.run(["--vm", "--input", code, "--", "-E", "local.luac"]);
+    assert.ok(guest.stdout.equals(result.stdout), "Lua binary output differs");
+  }
+  lua.discard();
+  console.log("Verified Lua bytecode and binary output");
+}
+
+// Exercise real state across separate launches. When the VM is selected,
+// ARM64 modifies an Intel database and decompresses its exported JSON.
+function verifyTools(work: string, vm: boolean, stage: ReturnType<typeof makeStager>) {
+  const options = vm ? ["--arch", "both", "--vm"] : ["--arch", "native"];
+  const native = ["--arch", "native", "--prefix", join(work, "cli-prefix")];
+  const database = join(work, "database");
+  const updated = join(work, "updated");
+  mkdirSync(database);
+  const sqlite = stage("sqlite3", "database", options);
+  sqlite.run([...native, "--", "-batch", "-bail", "rows.db",
+    "CREATE TABLE item(kind TEXT, n INTEGER); INSERT INTO item VALUES ('ok',4),('skip',1);"], 0, {}, database);
+  const writer = vm ? ["--vm", "--input", database, "--collect", "rows.db", "--artifacts", updated] : native;
+  const transaction = sqlite.run([...writer, "--", "-batch", "-bail", "rows.db",
+    "BEGIN; INSERT INTO item VALUES ('ok',8); COMMIT; PRAGMA integrity_check;"], 0, {}, database);
+  assert.equal(transaction.stdout.toString(), "ok\n");
+  const db = vm ? collected(updated) : database;
+  const data = sqlite.run([...native, "--", "-batch", "-json", "rows.db",
+    "SELECT kind,n FROM item ORDER BY rowid;"], 0, {}, db).stdout.toString();
+  assert.deepEqual(JSON.parse(data), [{ kind: "ok", n: 4 }, { kind: "skip", n: 1 }, { kind: "ok", n: 8 }]);
+  sqlite.discard();
+
+  const source = join(work, "compressed");
+  const dest = join(work, "decompressed");
+  mkdirSync(source);
+  writeFileSync(join(source, "data.json"), data);
+  const zstd = stage("zstd", "compress", options);
+  const libs = join(zstd.moved, hostArch(), "app/lib");
+  assert.deepEqual(readdirSync(libs).sort(), ["liblz4.1.dylib", "liblzma.5.dylib", "libzstd.1.dylib"]);
+  zstd.run([...native, "--", "-q", "-T1", "data.json", "-o", "rows.zst"], 0, {}, source);
+  const decoder = vm ? ["--vm", "--input", source, "--collect", "rows.json", "--artifacts", dest] : native;
+  zstd.run([...decoder, "--", "-qd", "rows.zst", "-o", "rows.json"], 0, {}, source);
+  const results = vm ? collected(dest) : source;
+  assert.equal(readFileSync(join(results, "rows.json"), "utf8"), data);
+  zstd.discard();
+
+  const jq = stage("jq", "query", options);
+  const query = ["--", '[.[] | select(.kind | test("^ok$")) | .n] | add', "rows.json"];
+  const matches = jq.run([...native, ...query], 0, {}, results);
+  assert.equal(matches.stdout.toString(), "12\n");
+  if (vm) {
+    const guest = jq.run(["--vm", "--input", results, ...query]);
+    assert.ok(guest.stdout.equals(matches.stdout), "Different jq query results");
+  }
+  const dir = join(jq.moved, hostArch());
+  assert.deepEqual(readdirSync(join(dir, "licenses")).sort(), ["jq", "oniguruma"]);
+  writeFileSync(join(dir, "app/lib/libonig.5.dylib"), "changed");
+  jq.run(["--verify"], 2);
+  jq.run([...native, ...query], 2, {}, results);
+  jq.discard();
+  console.log("Verified SQLite updates, zstd and jq transfers and rejection of a changed transitive dependency");
+  verifyLua(work, vm, stage, native);
+}
+
+function verify(work: string, vm: boolean, media: boolean, cli: boolean) {
+  const stage = makeStager(work, vm);
   const reference = JSON.parse(readFileSync(join(probeDir, "aapt2-reference.json"), "utf8"));
   const probe = stage("aapt2", "probe");
   const counter = stage("counter", "counter");
@@ -77,6 +171,7 @@ function verify(work: string, vm: boolean, media: boolean) {
   console.log("Rejected changed payload at verification and launch");
   probe.discard();
   counter.discard();
+  if (cli) temporary(dir => verifyTools(dir, vm, stage));
   if (media) {
     const options = vm ? ["--arch", "both", "--vm"] : ["--arch", "native"];
     const ffmpeg = stage("ffmpeg", "ffmpeg", options);
@@ -95,7 +190,7 @@ function verify(work: string, vm: boolean, media: boolean) {
       "-map", "0:a", "-f", "s16le", "tone.pcm", "-map", "1:v", "-map", "0:a", "-c:v", "libx264",
       "-threads:v", "2", "-preset", "ultrafast", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
       "clip.mp4"], 0, {}, input);
-    const results = vm ? join(dest, readdirSync(dest)[0]) : input;
+    const results = vm ? collected(dest) : input;
     const pcm = readFileSync(join(results, "tone.pcm"));
     assert.equal(pcm.length, 96000);
     assert.ok(pcm.equals(wav.subarray(-pcm.length)), "PCM samples changed in transit");
@@ -139,20 +234,18 @@ function verify(work: string, vm: boolean, media: boolean) {
   const out = join(work, "collected");
   aapt.run(["--input", join(probeDir, "inputs"), "--collect", "res.zip", "--artifacts", out,
     "--", "compile", "--dir", "res", "-o", "res.zip"]);
-  const entries = readdirSync(out);
-  assert.equal(entries.length, 1);
-  assert.equal(fileHash(join(out, entries[0], "res.zip")), reference.outputs["res.zip"]);
+  assert.equal(fileHash(join(collected(out), "res.zip")), reference.outputs["res.zip"]);
   console.log("Matched the ARM64 resource archive SHA-256");
 }
 
 if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
-    if (args.some(arg => !["--vm", "--ffmpeg"].includes(arg)) || new Set(args).size !== args.length) {
-      throw new Error("Expected bun tests/verify-launch.ts [--vm] [--ffmpeg]");
+    if (args.some(arg => !["--vm", "--ffmpeg", "--cli-tools"].includes(arg)) || new Set(args).size !== args.length) {
+      throw new Error("Expected bun tests/verify-launch.ts [--vm] [--ffmpeg] [--cli-tools]");
     }
     if (args.includes("--vm") && hostArch() !== "x86_64") throw new Error("--vm requires Intel Linux");
-    temporary(work => verify(work, args.includes("--vm"), args.includes("--ffmpeg")));
+    temporary(work => verify(work, args.includes("--vm"), args.includes("--ffmpeg"), args.includes("--cli-tools")));
   } catch (error) {
     console.error(diagnostic(error instanceof Error ? error.message : String(error)));
     process.exitCode = 1;
