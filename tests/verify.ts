@@ -4,6 +4,8 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { isChromiumApp, releases as desktopReleases } from "../tools/profiles/chromium/releases";
+import { typedText } from "../tools/profiles/chromium/interaction";
 import { cliTools } from "../tools/profiles/homebrew/bottles";
 import { cliTool } from "../tools/profiles/homebrew/profile";
 import { totals as orderTotals } from "../tools/profiles/interpreters/checks";
@@ -37,6 +39,8 @@ const workloads = {
   flutter: sample("flutter-app", "orbit-atlas"),
   deephud: test("deephud"),
   butterfly: test("butterfly"),
+  vscode: test("vscode"),
+  chromium: test("chromium"),
 };
 
 type Workload = keyof typeof workloads;
@@ -61,7 +65,7 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
   const args = workloads[name];
   const project = args[0] === "check";
   const recipe = project ? basename(args[args.indexOf("--recipe") + 1], ".json")
-    : name === "deephud" || name === "butterfly" ? name : undefined;
+    : name === "deephud" || name === "butterfly" || isChromiumApp(name) ? name : undefined;
   if (project) {
     assert.ok(report.verification, "Missing signature verification");
     assert.deepEqual(report.verification.slices.map(s => s.arch).sort(), expected);
@@ -82,8 +86,11 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
         const imports = job.dependencies;
         assert.ok(imports?.systemChecked && imports.resolved > 0, "Missing managed dependency check");
         assert.equal(imports.requiredFailures + imports.unchecked, 0, "Unresolved required import");
-        const desktop = name === "butterfly" || name === "flutter";
-        const planned = desktop ? ["Metal", "MetalPerformanceShaders", ...(name === "butterfly" ? ["Network"] : [])]
+        const flutter = name === "butterfly" || name === "flutter";
+        const planned = flutter ? ["Metal", "MetalPerformanceShaders", ...(name === "butterfly" ? ["Network"] : [])]
+          : isChromiumApp(name) ? ["Accessibility", "AuthenticationServices", "CoreText", "CoreVideo", "MediaPlayer",
+            ...(name === "vscode" ? ["CoreServices"] : ["CFNetwork", "CoreGraphics", "CoreMIDI", "LocalAuthenticationEmbeddedUI",
+              "UserNotifications", "VideoToolbox"])].sort()
           : name === "ios" ? ["UIKit"] : [];
         assert.deepEqual(imports.plannedOverrides.map(path => basename(path)), planned, "Unexpected framework overrides");
         if (name === "cli-tools") {
@@ -108,7 +115,22 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
           assert.equal(job.mediaCommand, name);
           assert.equal(imports.images, 21, "Expected the command, 19 Homebrew libraries and the CoreMedia wrapper");
         }
-        if (desktop) {
+        if (isChromiumApp(name)) {
+          const release = desktopReleases[name];
+          assert.equal(job.name, release.title + ".app");
+          assert.equal(job.sha256, release[job.arch].executable, "Unexpected desktop executable");
+          assert.equal(job.compatibility, name, "Wrong desktop adapter");
+          const editor = name === "vscode";
+          assert.equal(imports.images, editor ? 6 : 3, "Unexpected linked app images");
+          const embedded = editor ? (job.arch === "arm64" ? 38 : 40) : 9;
+          assert.equal(imports.embeddedOnly, embedded, "Unexpected embedded app images");
+          assert.ok(job.checks.length >= 3, "Missing desktop interaction checks");
+          const [before, after] = editor ? ["editor.png", "typed.png"] : ["page.png", "clicked.png"];
+          assert.deepEqual(Object.keys(job.outputs).sort(), [before, after, ...(editor ? ["demo.txt"] : [])].sort());
+          assert.notEqual(job.outputs[before], job.outputs[after], "The app window never changed");
+          if (editor) assert.equal(job.outputs["demo.txt"], sha256(typedText), "Incorrect saved editor text");
+        }
+        if (flutter) {
           assert.equal(imports.images, name === "butterfly" ? 4 : 2, "Unexpected linked images");
           assert.equal(imports.embeddedOnly, name === "butterfly" ? 5 : 1, "Unexpected extra embedded images");
         }

@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { architectures } from "../tools/core/platform";
+import { chromiumApps, releases as desktopReleases } from "../tools/profiles/chromium/releases";
+import { chromiumFrameworks } from "../tools/packaging/chromium";
 import { cliTools } from "../tools/profiles/homebrew/bottles";
 import { interpreters, releases } from "../tools/profiles/interpreters/releases";
 import { temporary } from "../tools/core/process";
@@ -10,6 +12,59 @@ import type { runTests } from "../tools/testing/test";
 import { recheckReport, verifyReport } from "./verify";
 
 type Report = ReturnType<typeof runTests>;
+
+test("desktop reports need both pinned apps, real frame transitions and the saved editor file", () => {
+  for (const app of chromiumApps) temporary(directory => {
+    const artifacts = "run-" + app;
+    const release = desktopReleases[app];
+    const names = app === "vscode" ? ["editor.png", "typed.png"] : ["page.png", "clicked.png"];
+    const results = architectures.map(arch => {
+      const folder = join(directory, artifacts, arch, app);
+      mkdirSync(folder, { recursive: true });
+      const outputs: Record<string, string> = {};
+      for (const name of names) {
+        const image = readFileSync(join(import.meta.dir, "evidence", app, name));
+        writeFileSync(join(folder, name), image);
+        outputs[name] = sha256(image);
+      }
+      if (app === "vscode") {
+        writeFileSync(join(folder, "demo.txt"), "hello from macos 42");
+        outputs["demo.txt"] = sha256("hello from macos 42");
+      }
+      return {
+        name: release.title + ".app", arch, runtime: "darling", recipe: app, compatibility: app,
+        managedBuild: "build", sha256: release[arch].executable, translator: arch === "arm64" ? "qemu" : null,
+        vm: arch === "arm64" ? "linux-arm64" : undefined,
+        dependencies: {
+          systemChecked: true, resolved: 4, requiredFailures: 0, unchecked: 0,
+          plannedOverrides: chromiumFrameworks(app).filter(path => path.includes("Versions/A")).sort(),
+          images: app === "vscode" ? 6 : 3,
+          embeddedOnly: app === "vscode" ? (arch === "arm64" ? 38 : 40) : 9,
+        },
+        outputs, status: "passed", checks: ["Opened", "Interacted", "Quit"], missing: [], elapsedMs: 1,
+      };
+    });
+    const check = (jobs: unknown[]) => {
+      const json = JSON.stringify({ artifacts, host: "x86_64", passed: true, results: jobs });
+      writeFileSync(join(directory, artifacts, "report.json"), json);
+      return verifyReport(app, directory, JSON.parse(json) as Report);
+    };
+    expect(check(results).jobs).toHaveLength(2);
+    const [first, last] = results;
+    expect(() => check([first])).toThrow();
+    expect(() => check([first, { ...last, sha256: first.sha256 }])).toThrow("executable");
+    const incomplete = { ...last.dependencies, embeddedOnly: 0 };
+    expect(() => check([first, { ...last, dependencies: incomplete }])).toThrow("embedded app images");
+    expect(() => check([first, { ...last, checks: ["Opened"] }])).toThrow("interaction checks");
+    expect(() => check([first, { ...last, outputs: {} }])).toThrow();
+    const unchanged = { ...last.outputs, [names[1]]: last.outputs[names[0]] };
+    expect(() => check([first, { ...last, outputs: unchanged }])).toThrow("never changed");
+    if (app === "vscode") {
+      const different = { ...last.outputs, "demo.txt": sha256("hello") };
+      expect(() => check([first, { ...last, outputs: different }])).toThrow("saved editor text");
+    }
+  });
+});
 
 test("a read-only recheck rejects incomplete suites and leaves saved data untouched", () => {
   temporary(directory => {
