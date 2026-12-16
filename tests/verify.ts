@@ -4,6 +4,8 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { cliTools } from "../tools/setup/cli-bottles";
+import { cliTool } from "../tools/profiles/cli-tools";
 import { fileHash } from "../tools/setup/download";
 import { diagnostic } from "../tools/core/privacy";
 import { root } from "../tools/core/runtime";
@@ -19,6 +21,7 @@ const sample = (source: string, recipe: string) => [
 
 const workloads = {
   probe: ["test", "all", "--runtime", "probe", ...both],
+  "cli-tools": test("cli-tools"),
   aapt2: test("aapt2"),
   ripgrep: test("ripgrep"),
   ffmpeg: test("ffmpeg"),
@@ -46,15 +49,24 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
   const folder = join(directory, report.artifacts);
   assert.deepEqual(JSON.parse(readFileSync(join(folder, "report.json"), "utf8")), report, "Saved report differs from CLI");
   const probe = name === "probe";
+  const tools = name === "cli-tools";
   const expected = probe ? ["aapt2:arm64", "aapt2:x86_64", "counter:arm64", "counter:x86_64", "hello:x86_64"]
+    : tools ? cliTools.flatMap(tool => [tool.name + ":arm64", tool.name + ":x86_64"]).sort()
     : name === "ios" ? ["arm64"] : ["arm64", "x86_64"];
-  assert.deepEqual(report.results.map(r => probe ? r.name + ":" + r.arch : r.arch).sort(), expected);
-  const project = workloads[name][0] === "check";
+  assert.deepEqual(report.results.map(r => probe || tools ? r.name + ":" + r.arch : r.arch).sort(), expected);
+  const args = workloads[name];
+  const project = args[0] === "check";
+  const recipe = project ? basename(args[args.indexOf("--recipe") + 1], ".json")
+    : name === "deephud" || name === "butterfly" ? name : undefined;
   if (project) {
     assert.ok(report.verification, "Missing signature verification");
     assert.deepEqual(report.verification.slices.map(s => s.arch).sort(), expected);
   }
   const jobs = report.results.map(job => {
+    assert.equal(job.recipe, recipe, "Unexpected recipe for " + name);
+    if (!recipe && !tools && !probe) {
+      assert.equal(job.name, name === "ripgrep" ? "rg" : name, "Unexpected command for " + name);
+    }
     assert.equal(job.runtime, probe ? "probe" : "darling");
     assert.equal(job.status, "passed");
     assert.ok(!job.error && !job.missing.length && job.checks.length);
@@ -70,6 +82,16 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
         const planned = desktop ? ["Metal", "MetalPerformanceShaders", ...(name === "butterfly" ? ["Network"] : [])]
           : name === "ios" ? ["UIKit"] : [];
         assert.deepEqual(imports.plannedOverrides.map(path => basename(path)), planned, "Unexpected framework overrides");
+        if (tools) {
+          const tool = cliTool(job.name);
+          assert.ok(tool && job.cliCommand === tool.name, "Unexpected CLI profile");
+          assert.equal(job.inputSha256, tool[job.arch]);
+          assert.equal(job.sha256, tool[job.arch]);
+          assert.equal(imports.images, 1 + tool.libraries.length, "Unexpected private library set");
+          assert.deepEqual(Object.keys(job.outputs), ["results.json"]);
+          const other = report.results.find(r => r.name === job.name && r.arch !== job.arch);
+          assert.deepEqual(job.outputs, other?.outputs, "CLI results differ across CPUs");
+        }
         if (name === "ffmpeg" || name === "ffprobe") {
           assert.equal(job.mediaCommand, name);
           assert.equal(imports.images, 21, "Expected the command, 19 Homebrew libraries and the CoreMedia wrapper");
@@ -86,17 +108,56 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
     for (const [file, hash] of files) {
       assert.equal(fileHash(join(base, relative(file))), hash, "Output checksum mismatch");
     }
-    return { arch: job.arch, status: job.status, checks: job.checks.length, files: files.length, elapsedMs: job.elapsedMs };
+    return { name: job.name, arch: job.arch, status: job.status, checks: job.checks.length, files: files.length,
+      elapsedMs: job.elapsedMs };
   });
-  return { passed: true, report: report.artifacts + "/report.json", jobs };
+  return { passed: true as const, report: report.artifacts + "/report.json", jobs };
+}
+
+type Entry = ReturnType<typeof verifyReport> | { passed: false; error: string; report?: string };
+type Summary = Partial<Record<Workload, Entry>>;
+
+function totals(summary: Summary, action: string) {
+  let jobs = 0, checks = 0, files = 0, failures = 0;
+  for (const entry of Object.values(summary)) {
+    if (!entry.passed) { failures++; continue; }
+    for (const job of entry.jobs) {
+      jobs++;
+      checks += job.checks;
+      files += job.files;
+    }
+  }
+  console.log(jobs + " jobs " + action + ", " + checks + " checks, " + files + " output hashes matched");
+  return failures ? 1 : 0;
+}
+
+// A recheck reads an existing run without staging packages or booting VMs.
+// Never let a partial, failed or duplicated run count as a complete suite.
+export function recheckReport(name: Workload, directory: string, entry?: Entry) {
+  assert.ok(entry?.passed, "Missing or failed workload " + name);
+  assert.match(entry.report, /^run-[a-zA-Z0-9_-]+\/report\.json$/, "Invalid report path");
+  const report = JSON.parse(readFileSync(join(directory, entry.report), "utf8"));
+  assert.deepEqual(verifyReport(name, directory, report), entry, "Summary differs from " + name + " report");
+  return entry.report;
+}
+
+function recheck(directory: string) {
+  const summary: Summary = JSON.parse(readFileSync(join(directory, "summary.json"), "utf8"));
+  assert.deepEqual(Object.keys(summary).sort(), Object.keys(workloads).sort(), "Unexpected or missing workloads");
+  const paths = new Set<string>();
+  for (const name of Object.keys(workloads) as Workload[]) {
+    const entry = summary[name];
+    if (entry?.report) assert.ok(!paths.has(entry.report), "Repeated report for " + name);
+    paths.add(recheckReport(name, directory, entry));
+  }
+  return totals(summary, "rechecked");
 }
 
 function verify(destination: string) {
   if (process.platform !== "linux" || process.arch !== "x64") throw new Error("The full suite requires x86_64 Linux");
   const directory = resolve(destination);
   if (!mkdirSync(directory, { recursive: true, mode: 0o700 })) throw new Error("Choose a new results directory");
-  const summary: Record<string, ReturnType<typeof verifyReport> | { passed: false; error: string; report?: string }> = {};
-  let jobs = 0, checks = 0, files = 0, failures = 0;
+  const summary: Summary = {};
   for (const name of Object.keys(workloads) as Workload[]) {
     console.log("Checking " + name);
     let saved: string | undefined;
@@ -112,30 +173,26 @@ function verify(destination: string) {
       if (result.exitCode !== 0) throw new Error("Runner returned " + result.exitCode);
       const entry = verifyReport(name, directory, data);
       summary[name] = entry;
-      for (const job of entry.jobs) {
-        jobs++;
-        checks += job.checks;
-        files += job.files;
-      }
       console.log("  Passed " + entry.report);
     } catch (error) {
-      failures++;
       const message = diagnostic(error instanceof Error ? error.message : String(error));
       summary[name] = { passed: false, error: message, report: saved };
       console.error("  Failed " + (saved ? saved + "  " : "") + message);
     }
     writeFileSync(join(directory, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   }
-  console.log(jobs + " jobs passed, " + checks + " checks, " + files + " output hashes matched");
-  return failures ? 1 : 0;
+  return totals(summary, "passed");
 }
 
 if (import.meta.main) {
   try {
-    if (process.argv.length !== 3 || !process.argv[2] || process.argv[2].startsWith("-")) {
-      throw new Error("Expected bun tests/verify.ts <new-results-directory>");
+    const args = process.argv.slice(2);
+    const saved = args[0] === "--recheck";
+    if (saved) args.shift();
+    if (args.length !== 1 || !args[0] || args[0].startsWith("-")) {
+      throw new Error("Expected bun tests/verify.ts [--recheck] <results-directory>");
     }
-    process.exitCode = verify(process.argv[2]);
+    process.exitCode = saved ? recheck(args[0]) : verify(args[0]);
   } catch (error) {
     console.error(diagnostic(error instanceof Error ? error.message : String(error)));
     process.exitCode = 2;

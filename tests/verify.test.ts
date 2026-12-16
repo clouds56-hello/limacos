@@ -1,12 +1,66 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { architectures } from "../tools/core/platform";
+import { cliTools } from "../tools/setup/cli-bottles";
 import { temporary } from "../tools/core/process";
 import { sha256 } from "../tools/core/runtime";
 import type { runTests } from "../tools/testing/test";
-import { verifyReport } from "./verify";
+import { recheckReport, verifyReport } from "./verify";
 
 type Report = ReturnType<typeof runTests>;
+
+test("a read-only recheck rejects incomplete suites and leaves saved data untouched", () => {
+  temporary(directory => {
+    const file = join(directory, "summary.json");
+    const original = JSON.stringify({ "cli-tools": { passed: true } });
+    writeFileSync(file, original);
+    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "verify.ts"), "--recheck", directory]);
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr.toString()).toContain("missing workloads");
+    expect(readdirSync(directory)).toEqual(["summary.json"]);
+    expect(readFileSync(file, "utf8")).toBe(original);
+  });
+});
+
+test("a CLI report needs every pinned command on both CPUs with matching output and private dependencies", () => {
+  temporary(directory => {
+    const artifacts = "run-cli";
+    const base = join(directory, artifacts);
+    const results = cliTools.flatMap(tool => architectures.map(arch => {
+      const folder = join(base, arch, tool.name);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "results.json"), "[]");
+      return {
+        name: tool.name, cliCommand: tool.name, arch, runtime: "darling", managedBuild: "build",
+        sha256: tool[arch], inputSha256: tool[arch], translator: arch === "arm64" ? "qemu" : null,
+        vm: arch === "arm64" ? "linux-arm64" : undefined,
+        dependencies: { systemChecked: true, resolved: 3, requiredFailures: 0, unchecked: 0,
+          plannedOverrides: [], images: 1 + tool.libraries.length },
+        outputs: { "results.json": sha256("[]") }, status: "passed", checks: ["Compared"], missing: [], elapsedMs: 1,
+      };
+    }));
+    const verify = (jobs: unknown[]) => {
+      const json = JSON.stringify({ host: "x86_64", passed: true, artifacts, results: jobs });
+      writeFileSync(join(base, "report.json"), json);
+      return verifyReport("cli-tools", directory, JSON.parse(json) as Report);
+    };
+    const entry = verify(results);
+    expect(entry.jobs).toHaveLength(2 * cliTools.length);
+    expect(recheckReport("cli-tools", directory, entry)).toBe("run-cli/report.json");
+    expect(() => recheckReport("cli-tools", directory, { passed: false, error: "stopped" })).toThrow("failed");
+    expect(() => recheckReport("cli-tools", directory, { ...entry, report: "../report.json" })).toThrow("path");
+    expect(() => recheckReport("cli-tools", directory, { ...entry, jobs: entry.jobs.slice(1) })).toThrow("Summary");
+    const [first, ...rest] = results;
+    expect(() => verify(rest)).toThrow();
+    expect(() => verify([rest[0], ...rest])).toThrow();
+    expect(() => verify([{ ...first, sha256: rest[0].sha256 }, ...rest])).toThrow();
+    expect(() => verify([{ ...first, dependencies: { ...first.dependencies, images: 0 } }, ...rest]))
+      .toThrow("private library");
+    expect(() => verify([{ ...first, outputs: { "results.json": sha256("changed") } }, ...rest]))
+      .toThrow("across CPUs");
+  });
+});
 
 test("verification requires the requested CPUs, the same signed build and matching saved evidence", () => {
   temporary(directory => {
@@ -35,6 +89,7 @@ test("verification requires the requested CPUs, the same signed build and matchi
     };
     expect(verify(report).jobs.map(job => job.files)).toEqual([1, 1]);
     const [arm, intel] = report.results;
+    expect(() => verify({ ...report, results: [{ ...arm, recipe: "other" }, intel] })).toThrow("recipe");
     expect(() => verify({ ...report, results: [arm] })).toThrow();
     expect(() => verify({ ...report, results: [intel, intel] })).toThrow();
     expect(() => verify({ ...report, results: [{ ...arm, translator: null }, intel] })).toThrow();
