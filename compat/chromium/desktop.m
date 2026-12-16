@@ -112,6 +112,17 @@ typedef _Bool BOOL;
 typedef signed char BOOL;
 #endif
 
+// Chromium parses its own URLs. AppKit also interprets process arguments
+// as switch/value pairs and otherwise asks the delegate to open documents.
+// That second request can keep a headless command alive after it finishes.
+@interface NSApplication : NSObject @end
+@implementation NSApplication (BrowserArguments)
+- (BOOL)_openArgumentDocuments:(id)documents {
+  (void)documents;
+  return 0;
+}
+@end
+
 @interface _NSServiceEntry : NSObject
 @property(copy) id bundleIdentifier;
 @end

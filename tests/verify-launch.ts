@@ -45,9 +45,22 @@ function makeStager(work: string, vm: boolean) {
       assert.equal(r.exitCode, status, name + " returned " + r.exitCode + ". " + r.stderr);
       return r;
     };
+    const runOnDisplay = (args: string[]) => {
+      // The macOS browser initializes AppKit even for --dump-dom. Only
+      // the display and bus helpers get the host's executable search path.
+      const result = Bun.spawnSync([
+        "xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp", "dbus-run-session", "--",
+        "env", "PATH=" + path, mac, ...args,
+      ], {
+        cwd: work, env: { ...env, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR },
+        stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 180_000,
+      });
+      assert.equal(result.exitCode, 0, name + " display command failed. " + result.stderr.toString().slice(-500));
+      return result;
+    };
     run(["--verify"]);
     // Keep at most one staged VM image alongside the per-run boot copy.
-    return { moved, run, discard: () => rmSync(moved, { recursive: true }) };
+    return { moved, run, runOnDisplay, discard: () => rmSync(moved, { recursive: true }) };
   }
 
   return stage;
@@ -197,6 +210,12 @@ function verifyChromiumApps(work: string, stage: ReturnType<typeof makeStager>) 
   const browser = stage("chromium", "browser", options);
   const chrome = browser.run(["--prefix", join(work, "browser"), "--", "--version"]);
   assert.equal(chrome.stdout.toString().trim(), "Chromium " + releases.chromium.version);
+  // This combination of switches used to open a second document through
+  // AppKit and leave Chromium running after it printed the correct HTML.
+  const dom = browser.runOnDisplay(["--prefix", join(work, "browser"), "--",
+    "--headless", "--dump-dom", "--disable-extensions", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND",
+    "data:text/html,<p>pending</p><script>document.querySelector('p').textContent=6*7</script>"]);
+  assert.match(dom.stdout.toString(), /<p>42<\/p>/);
   browser.discard();
 
   const code = stage("vscode", "editor", options);
@@ -217,7 +236,7 @@ function verifyChromiumApps(work: string, stage: ReturnType<typeof makeStager>) 
   code.run(["--verify"], 2);
   code.run([...native, "--version"], 2);
   code.discard();
-  console.log("Verified relocated Chromium and VS Code CLI queries and rejected a changed editor script");
+  console.log("Verified relocated Chromium DOM output, VS Code CLI queries and rejection of a changed editor script");
 }
 
 function verify(work: string, flags: string[]) {
