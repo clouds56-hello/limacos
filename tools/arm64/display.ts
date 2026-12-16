@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { capture } from "../core/process";
 import { root, verifyElf } from "../core/runtime";
+import { isChromiumApp } from "../profiles/chromium/releases";
+import type { Desktop } from "./graphics";
 
 export function viewerRequirements(requireDisplay = true) {
   const missing = ["c++", "pkg-config"].filter(tool => !Bun.which(tool));
@@ -24,10 +26,13 @@ function build(stage: string, args: string[]) {
 const source = join(root, "native/display");
 const warnings = ["-O2", "-Wall", "-Wextra", "-Werror"];
 
-export function buildViewer(stage: string) {
+export function buildViewer(stage: string, profile?: Desktop) {
   const flags = build(stage, ["pkg-config", "--cflags", "--libs", "Qt6Widgets"]);
   const file = join(stage, "viewer");
-  build(stage, ["c++", "-std=c++17", "-fPIC", ...warnings, join(source, "viewer.cpp"), ...flags.split(/\s+/), "-o", file]);
+  // Both engines can spend minutes on their initial solid-color surface.
+  const startup = isChromiumApp(profile) ? ["-DEMPTY_FRAME_GRACE_MS=300000"] : [];
+  build(stage, ["c++", "-std=c++17", "-fPIC", ...warnings, ...startup,
+    join(source, "viewer.cpp"), ...flags.split(/\s+/), "-o", file]);
   verifyElf(file, "x86_64");
   return file;
 }

@@ -279,7 +279,10 @@ export function stageArmGuest(
     copyFileSync(guest.kernel, kernel);
     verifyHash(kernel, bootFiles[0].sha256);
     copyFileSync(boot, join(directory, "boot.img"), constants.COPYFILE_FICLONE);
-    if (typeof graphics === "object") copyFileSync(buildViewer(scratch), join(directory, "viewer"));
+    if (typeof graphics === "object") {
+      const profile = "profile" in program ? program.profile : undefined;
+      copyFileSync(buildViewer(scratch, profile), join(directory, "viewer"));
+    }
   });
 }
 

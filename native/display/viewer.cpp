@@ -17,6 +17,10 @@
 #include <cstdio>
 #include <cstring>
 
+#ifndef EMPTY_FRAME_GRACE_MS
+#define EMPTY_FRAME_GRACE_MS 30000
+#endif
+
 class Viewer final : public QWidget {
     QProcess vm;
     const QString title;
@@ -70,17 +74,19 @@ class Viewer final : public QWidget {
         if (bytes.size() < size) return;
         if (bytes.size() != size) return fail("extra frame data");
 
-        // WebKit and Flutter open an empty surface before painting. Keep
-        // the status visible during startup. An intentionally solid-color
-        // window still appears once the short grace period has elapsed.
+        // A mapped window can stay blank while its renderer starts. Keep
+        // the status visible until the first paint, with a bounded fallback
+        // for apps that intentionally show a solid color.
         if (screen.isNull()) {
             if (!drawing.isValid()) drawing.start();
             const char *data = bytes.constData() + sizeof(head);
-            if (drawing.elapsed() < 30000 && std::memcmp(data, data + 4, head.bytes - 4) == 0) {
+            if (drawing.elapsed() < EMPTY_FRAME_GRACE_MS && std::memcmp(data, data + 4, head.bytes - 4) == 0) {
                 progress = "Waiting for app content";
                 bytes.clear();
                 awaiting = false;
-                refresh.start(160);
+                // A blank full-size frame still takes nearly 4 MiB over
+                // the emulated display channel. Back off during long starts.
+                refresh.start(drawing.elapsed() < 5000 ? 160 : 750);
                 return;
             }
         }
