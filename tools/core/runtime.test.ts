@@ -1,11 +1,13 @@
 import { expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { temporary } from "./process";
 import { checkBundle, sha256 } from "./runtime";
 
 test("workloads use private directories on disk and clean up after failures", () => {
   temporary(root => {
+    const systemTemp = tmpdir();
     const saved = { MAC_RUNNER_HOME: process.env.MAC_RUNNER_HOME, MAC_RUNNER_WORKDIR: process.env.MAC_RUNNER_WORKDIR,
       TMPDIR: process.env.TMPDIR };
     try {
@@ -26,6 +28,10 @@ test("workloads use private directories on disk and clean up after failures", ()
         throw new Error("stopped");
       })).toThrow("stopped");
       expect(readdirSync(other)).toEqual([]);
+      if (existsSync(systemTemp) && [0x01021994, 0x858458f6].includes(Number(statfsSync(systemTemp).type) >>> 0)) {
+        process.env.MAC_RUNNER_WORKDIR = systemTemp;
+        expect(() => temporary(() => {})).toThrow("RAM-backed");
+      }
       process.env.MAC_RUNNER_WORKDIR = "";
       expect(() => temporary(() => {})).toThrow("MAC_RUNNER_WORKDIR");
     } finally {

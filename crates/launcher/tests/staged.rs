@@ -201,5 +201,24 @@ printf 'MR1 MACHINE 0 6 61726d36340a\nMR1 CASE 0 0 0\nMR1 STDOUT 0 0 \nMR1 STDER
         assert_eq!(fs::read(&image)?, b"original");
         assert_eq!(fs::read_dir(root.join(base))?.count(), 0);
     }
+    // On hosts with an in-memory temp directory, exercise the rejection
+    // path with the eight-byte fixture. The emulator must never start.
+    if let Ok(ram) = tempfile::tempdir()
+        && matches!(
+            rustix::fs::statfs(ram.path())?.f_type as u32,
+            0x0102_1994 | 0x8584_58f6
+        )
+    {
+        let result = Command::new(&mac)
+            .env_clear()
+            .current_dir(root)
+            .env("MAC_RUNNER_WORKDIR", ram.path())
+            .env("QEMU_SYSTEM_AARCH64", &emulator)
+            .output()?;
+        assert_eq!(result.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&result.stderr).contains("RAM-backed"));
+        assert_eq!(fs::read_dir(ram.path())?.count(), 0);
+        assert_eq!(fs::read(&image)?, b"original");
+    }
     Ok(())
 }
