@@ -1,0 +1,35 @@
+{
+  "id": "python-wheel",
+  "inputs": {
+    "example_add.py": "def add(a, b):\n  return a + b\n",
+    "example_add-1.0.dist-info/METADATA": "Metadata-Version: 2.1\nName: example-add\nVersion: 1.0\n\n",
+    "example_add-1.0.dist-info/WHEEL": "Wheel-Version: 1.0\nGenerator: mac-runner\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+    "example_add-1.0.dist-info/RECORD": "example_add.py,sha256=9YsvMIugEJoG1fXCfqREPIhspyYr9e1dBnP_WkVOL84,30\nexample_add-1.0.dist-info/METADATA,sha256=K7z3FH_JYWdz6hRkwhJs1g4-S0yoAp4jdIv7PJb_EOg,54\nexample_add-1.0.dist-info/WHEEL,sha256=if9AMImrvEJchN63MAFSFdISPeYV0F184veVlbxKHKs,81\nexample_add-1.0.dist-info/RECORD,,\n",
+    "test_add.py": "import unittest\nfrom vendor.example_add import add\n\nclass Addition(unittest.TestCase):\n  def test_add(self):\n    self.assertEqual(add(19, 23), 42)\n"
+  },
+  "checks": [
+    {
+      "name": "Build a local pure Python wheel with the standard library",
+      "args": ["-m", "zipfile", "-c", "example_add-1.0-py3-none-any.whl", "example_add.py", "example_add-1.0.dist-info"],
+      "exit": 0,
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Install into the working directory without a package index",
+      "args": [
+        "-m", "pip", "--isolated", "--disable-pip-version-check", "--no-cache-dir", "install",
+        "--no-index", "--no-deps", "--no-compile", "--target", "vendor", "./example_add-1.0-py3-none-any.whl"
+      ],
+      "exit": 0,
+      "stdoutContains": "Successfully installed example-add-1.0",
+      "timeoutMs": 120000
+    },
+    {
+      "name": "Run unittest against the installed module",
+      "args": ["-m", "unittest", "test_add"],
+      "exit": 0,
+      "stderrContains": "OK",
+      "timeoutMs": 60000
+    }
+  ]
+}

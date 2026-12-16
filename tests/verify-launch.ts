@@ -2,12 +2,13 @@
 // End-to-end check for the Rust CLI, from either the checkout or the
 // prepared developer package. Only the test driver and staging use Bun.
 import { strict as assert } from "node:assert";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { architectures, hostArch, probeDir } from "../tools/core/platform";
 import { diagnostic } from "../tools/core/privacy";
 import { temporary } from "../tools/core/process";
 import { root, sha256 } from "../tools/core/runtime";
+import { readTotals, totals } from "../tools/profiles/interpreters/checks";
 import { fileHash, runnerHome } from "../tools/setup/download";
 
 function makeStager(work: string, vm: boolean) {
@@ -36,9 +37,9 @@ function makeStager(work: string, vm: boolean) {
     const moved = join(work, "moved " + name);
     renameSync(source, moved);
     const mac = join(moved, "mac");
-    const run = (args: string[], status = 0, extra: NodeJS.ProcessEnv = {}, cwd = join(root, "recipes")) => {
+    const run = (args: string[], status = 0, extra: NodeJS.ProcessEnv = {}, cwd = join(root, "recipes"), stdin?: Buffer) => {
       const r = Bun.spawnSync([mac, ...args], {
-        env: { ...env, ...extra }, cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+        env: { ...env, ...extra }, cwd, stdin: stdin ?? "ignore", stdout: "pipe", stderr: "pipe",
       });
       assert.equal(r.exitCode, status, name + " returned " + r.exitCode + ". " + r.stderr);
       return r;
@@ -140,7 +141,56 @@ function verifyTools(work: string, vm: boolean, stage: ReturnType<typeof makeSta
   verifyLua(work, vm, stage, native);
 }
 
-function verify(work: string, vm: boolean, media: boolean, cli: boolean) {
+// Read each Python report with Node on the other CPU. Discard Python before
+// staging Node so only one boot image is needed at a time.
+function verifyInterpreters(work: string, vm: boolean, stage: ReturnType<typeof makeStager>) {
+  const options = vm ? ["--arch", "both", "--vm"] : ["--arch", "native"];
+  const native = ["--arch", "native", "--prefix", join(work, "prefix"), "--"];
+  const input = join(work, "orders");
+  const returned = join(work, "returned");
+  mkdirSync(input);
+  for (const file of ["orders.json", "totals.py"]) {
+    copyFileSync(join(root, "examples/interpreters", file), join(input, file));
+  }
+  const python = stage("python3", "python", options);
+  const piped = [...native, "-", "two words", "茶"];
+  const py = python.run(piped, 0, {}, input, Buffer.from("import sys; print(sys.platform, *sys.argv[1:])\n"));
+  assert.equal(py.stdout.toString(), "darwin two words 茶\n");
+  const args = ["totals.py", "orders.json", "local.z"];
+  const result = python.run([...native, ...args], 0, {}, input);
+  assert.equal(result.stdout.toString(), sha256(totals) + "\n");
+  const repeat = python.run([...native, ...readTotals("python", "local.z")], 0, {}, input);
+  assert.equal(repeat.stdout.toString(), totals + "\n");
+  python.run(["--verify"]);
+  if (vm) {
+    const other = python.run(["--vm", "--input", input, "--collect", "guest.z", "--artifacts", returned,
+      "--", "totals.py", "orders.json", "guest.z"]);
+    assert.ok(other.stdout.equals(result.stdout), "Different Python totals");
+  }
+  const dir = join(python.moved, hostArch());
+  assert.ok(readFileSync(join(dir, "licenses/python/LICENSE")).length > 0);
+  writeFileSync(join(dir, "app/lib/python314.zip"), "changed");
+  python.run(["--verify"], 2);
+  python.run([...native, "--version"], 2);
+  python.discard();
+
+  const node = stage("nodejs", "node", options);
+  const js = node.run(piped, 0, {}, input, Buffer.from("console.log(process.platform, ...process.argv.slice(2));\n"));
+  assert.ok(js.stdout.equals(py.stdout), "Stdin script or Unicode argument mismatch");
+  const local = node.run([...native, ...readTotals("node", vm ? "guest.z" : "local.z")], 0, {}, vm ? collected(returned) : input);
+  assert.ok(local.stdout.equals(repeat.stdout), "Node failed to read the Python report");
+  if (vm) {
+    const other = node.run(["--vm", "--input", input, "--", ...readTotals("node", "local.z")]);
+    assert.ok(other.stdout.equals(repeat.stdout), "Node guest failed to read the Python report");
+  }
+  assert.ok(readFileSync(join(node.moved, hostArch(), "licenses/node/LICENSE")).length > 0);
+  node.run(["--verify"]);
+  node.discard();
+  console.log("Verified relocated Python and Node.js, report transfers and rejection of a changed standard library");
+}
+
+function verify(work: string, flags: string[]) {
+  const vm = flags.includes("--vm");
   const stage = makeStager(work, vm);
   const reference = JSON.parse(readFileSync(join(probeDir, "aapt2-reference.json"), "utf8"));
   const probe = stage("aapt2", "probe");
@@ -171,8 +221,9 @@ function verify(work: string, vm: boolean, media: boolean, cli: boolean) {
   console.log("Rejected changed payload at verification and launch");
   probe.discard();
   counter.discard();
-  if (cli) temporary(dir => verifyTools(dir, vm, stage));
-  if (media) {
+  if (flags.includes("--cli-tools")) temporary(dir => verifyTools(dir, vm, stage));
+  if (flags.includes("--interpreters")) temporary(dir => verifyInterpreters(dir, vm, stage));
+  if (flags.includes("--ffmpeg")) {
     const options = vm ? ["--arch", "both", "--vm"] : ["--arch", "native"];
     const ffmpeg = stage("ffmpeg", "ffmpeg", options);
     const input = join(work, "inputs");
@@ -241,11 +292,12 @@ function verify(work: string, vm: boolean, media: boolean, cli: boolean) {
 if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
-    if (args.some(arg => !["--vm", "--ffmpeg", "--cli-tools"].includes(arg)) || new Set(args).size !== args.length) {
-      throw new Error("Expected bun tests/verify-launch.ts [--vm] [--ffmpeg] [--cli-tools]");
+    if (args.some(arg => !["--vm", "--ffmpeg", "--cli-tools", "--interpreters"].includes(arg)) ||
+        new Set(args).size !== args.length) {
+      throw new Error("Expected bun tests/verify-launch.ts [--vm] [--ffmpeg] [--cli-tools] [--interpreters]");
     }
     if (args.includes("--vm") && hostArch() !== "x86_64") throw new Error("--vm requires Intel Linux");
-    temporary(work => verify(work, args.includes("--vm"), args.includes("--ffmpeg"), args.includes("--cli-tools")));
+    temporary(work => verify(work, args));
   } catch (error) {
     console.error(diagnostic(error instanceof Error ? error.message : String(error)));
     process.exitCode = 1;

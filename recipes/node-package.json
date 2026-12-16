@@ -1,0 +1,26 @@
+{
+  "id": "node-package",
+  "inputs": {
+    "package.json": "{\"private\":true,\"type\":\"module\"}\n",
+    "node_modules/example-add/package.json": "{\"name\":\"example-add\",\"version\":\"1.0.0\",\"exports\":{\"import\":\"./index.mjs\",\"require\":\"./index.cjs\"}}\n",
+    "node_modules/example-add/index.mjs": "export const kind = 'esm';\nexport const add = (a, b) => a + b;\n",
+    "node_modules/example-add/index.cjs": "exports.kind = 'cjs';\nexports.add = (a, b) => a + b;\n",
+    "add.test.js": "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { add, kind } from 'example-add';\n\ntest('addition', () => {\n  assert.equal(kind, 'esm');\n  assert.equal(add(19, 23), 42);\n});\n"
+  },
+  "checks": [
+    {
+      "name": "Resolve the CommonJS package export",
+      "args": ["-p", "const pkg = require('example-add'); pkg.kind + ' ' + pkg.add(19, 23)"],
+      "exit": 0,
+      "stdoutEquals": "cjs 42\n",
+      "timeoutMs": 60000
+    },
+    {
+      "name": "Run the built-in test runner against the ES module export",
+      "args": ["--test", "--test-reporter=tap", "add.test.js"],
+      "exit": 0,
+      "stdoutContains": "ok 1 - addition",
+      "timeoutMs": 90000
+    }
+  ]
+}

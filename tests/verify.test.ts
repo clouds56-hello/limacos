@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { architectures } from "../tools/core/platform";
 import { cliTools } from "../tools/profiles/homebrew/bottles";
+import { interpreters, releases } from "../tools/profiles/interpreters/releases";
 import { temporary } from "../tools/core/process";
 import { sha256 } from "../tools/core/runtime";
 import type { runTests } from "../tools/testing/test";
@@ -59,6 +60,39 @@ test("a CLI report needs every pinned command on both CPUs with matching output 
       .toThrow("private library");
     expect(() => verify([{ ...first, outputs: { "results.json": sha256("changed") } }, ...rest]))
       .toThrow("across CPUs");
+  });
+});
+
+test("interpreter evidence requires four pinned binaries and the same correct UTF-8 report", () => {
+  temporary(directory => {
+    const artifacts = "run-interpreters";
+    const base = join(directory, artifacts);
+    const totals = '[["café",4],["pear",10],["茶",8]]\n';
+    const results = interpreters.flatMap(name => architectures.map(arch => {
+      const folder = join(base, arch, name);
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "totals.json"), totals);
+      const hash = releases[name][arch].executable;
+      return {
+        name, cliCommand: name, arch, runtime: "darling", managedBuild: "build", sha256: hash, inputSha256: hash,
+        translator: arch === "arm64" ? "qemu" : null, vm: arch === "arm64" ? "linux-arm64" : undefined,
+        dependencies: { systemChecked: true, resolved: 2, requiredFailures: 0, unchecked: 0, plannedOverrides: [] },
+        outputs: { "totals.json": sha256(totals) }, status: "passed", checks: ["Compared"], missing: [], elapsedMs: 1,
+      };
+    }));
+    const verify = (jobs: unknown[]) => {
+      const json = JSON.stringify({ host: "x86_64", artifacts, passed: true, results: jobs });
+      writeFileSync(join(base, "report.json"), json);
+      return verifyReport("interpreters", directory, JSON.parse(json) as Report);
+    };
+    expect(verify(results).jobs).toHaveLength(4);
+    const [first, ...rest] = results;
+    expect(() => verify(rest)).toThrow();
+    expect(() => verify([{ ...first, cliCommand: "other" }, ...rest])).toThrow("profile");
+    expect(() => verify([{ ...first, inputSha256: rest[0].sha256 }, ...rest])).toThrow("different interpreter");
+    expect(() => verify([{ ...first, outputs: {} }, ...rest])).toThrow("order totals");
+    writeFileSync(join(base, first.arch, first.name, "totals.json"), "[]\n");
+    expect(() => verify(results)).toThrow("checksum");
   });
 });
 

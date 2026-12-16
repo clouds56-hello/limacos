@@ -6,9 +6,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { cliTools } from "../tools/profiles/homebrew/bottles";
 import { cliTool } from "../tools/profiles/homebrew/profile";
+import { totals as orderTotals } from "../tools/profiles/interpreters/checks";
+import { interpreters, releases } from "../tools/profiles/interpreters/releases";
 import { fileHash } from "../tools/setup/download";
 import { diagnostic } from "../tools/core/privacy";
-import { root } from "../tools/core/runtime";
+import { root, sha256 } from "../tools/core/runtime";
 import type { runTests } from "../tools/testing/test";
 
 type Report = ReturnType<typeof runTests>;
@@ -22,6 +24,7 @@ const sample = (source: string, recipe: string) => [
 const workloads = {
   probe: ["test", "all", "--runtime", "probe", ...both],
   "cli-tools": test("cli-tools"),
+  interpreters: test("interpreters"),
   aapt2: test("aapt2"),
   ripgrep: test("ripgrep"),
   ffmpeg: test("ffmpeg"),
@@ -49,11 +52,12 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
   const folder = join(directory, report.artifacts);
   assert.deepEqual(JSON.parse(readFileSync(join(folder, "report.json"), "utf8")), report, "Saved report differs from CLI");
   const probe = name === "probe";
-  const tools = name === "cli-tools";
+  const group = name === "cli-tools" ? cliTools.map(tool => tool.name)
+    : name === "interpreters" ? interpreters : undefined;
   const expected = probe ? ["aapt2:arm64", "aapt2:x86_64", "counter:arm64", "counter:x86_64", "hello:x86_64"]
-    : tools ? cliTools.flatMap(tool => [tool.name + ":arm64", tool.name + ":x86_64"]).sort()
+    : group ? group.flatMap(command => [command + ":arm64", command + ":x86_64"]).sort()
     : name === "ios" ? ["arm64"] : ["arm64", "x86_64"];
-  assert.deepEqual(report.results.map(r => probe || tools ? r.name + ":" + r.arch : r.arch).sort(), expected);
+  assert.deepEqual(report.results.map(r => probe || group ? r.name + ":" + r.arch : r.arch).sort(), expected);
   const args = workloads[name];
   const project = args[0] === "check";
   const recipe = project ? basename(args[args.indexOf("--recipe") + 1], ".json")
@@ -64,7 +68,7 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
   }
   const jobs = report.results.map(job => {
     assert.equal(job.recipe, recipe, "Unexpected recipe for " + name);
-    if (!recipe && !tools && !probe) {
+    if (!recipe && !group && !probe) {
       assert.equal(job.name, name === "ripgrep" ? "rg" : name, "Unexpected command for " + name);
     }
     assert.equal(job.runtime, probe ? "probe" : "darling");
@@ -82,7 +86,7 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
         const planned = desktop ? ["Metal", "MetalPerformanceShaders", ...(name === "butterfly" ? ["Network"] : [])]
           : name === "ios" ? ["UIKit"] : [];
         assert.deepEqual(imports.plannedOverrides.map(path => basename(path)), planned, "Unexpected framework overrides");
-        if (tools) {
+        if (name === "cli-tools") {
           const tool = cliTool(job.name);
           assert.ok(tool && job.cliCommand === tool.name, "Unexpected CLI profile");
           assert.equal(job.inputSha256, tool[job.arch]);
@@ -91,6 +95,14 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
           assert.deepEqual(Object.keys(job.outputs), ["results.json"]);
           const other = report.results.find(r => r.name === job.name && r.arch !== job.arch);
           assert.deepEqual(job.outputs, other?.outputs, "CLI results differ across CPUs");
+        }
+        if (name === "interpreters") {
+          const command = interpreters.find(command => command === job.name);
+          assert.ok(command && job.cliCommand === command, "Unexpected interpreter profile");
+          const pin = releases[command][job.arch];
+          assert.equal(job.sha256, pin.executable, "Unexpected interpreter binary");
+          assert.equal(job.inputSha256, pin.executable, "Tested a different interpreter");
+          assert.deepEqual(job.outputs, { "totals.json": sha256(orderTotals + "\n") }, "Incorrect order totals");
         }
         if (name === "ffmpeg" || name === "ffprobe") {
           assert.equal(job.mediaCommand, name);
