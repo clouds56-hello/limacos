@@ -10,7 +10,7 @@ import { withNative } from "../packaging/stage";
 import { plan, resolveTarget } from "../profiles/plan";
 import { doctor, type Arch, type Health } from "../core/platform";
 import { capture } from "../core/process";
-import { signStagedBundle, verifiedSigner } from "../setup/signing";
+import { signStaged, verifiedSigner } from "../setup/signing";
 
 function tool(args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
   const result = capture(args, cwd, env ?? { PATH: process.env.PATH, HOME: cwd, LC_ALL: "C", TZ: "UTC" },
@@ -106,7 +106,7 @@ export async function buildFlutter(input: string, archs: Arch[], identifier: str
     }
     merge(dir, libraries, join(app, "App"));
     merge(dir, programs, join(contents, "MacOS", spec.name));
-    signStagedBundle(host.host, bundle);
+    signStaged(host.host, bundle);
     const result = verifyBundle(bundle);
     if (result.identifier !== identifier || result.executable !== spec.name || result.version !== spec.version ||
         !result.frameworks || result.slices.length !== archs.length || !result.slices.every(s => archs.includes(s.arch))) {

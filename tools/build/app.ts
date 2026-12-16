@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { Arch } from "../core/platform";
 import { sha256 } from "../core/runtime";
 import { verifyAdHoc, type IOSPlatform } from "./signature";
-import { signStagedBundle } from "../setup/signing";
+import { signStaged } from "../setup/signing";
 
 export type AppInfo = { identifier: string; name: string; executable: string; version: string };
 
@@ -243,7 +243,7 @@ export function createBundle(host: Arch, app: string, executable: string, info: 
     copyFileSync(join(resources!, file), target);
     chmodSync(target, 0o644);
   }
-  signStagedBundle(host, app);
+  signStaged(host, app);
   const result = verifyBundle(app);
   if (result.mobile !== mobile || result.identifier !== info.identifier || result.executable !== info.executable ||
       result.resourceCount !== files.length || result.version !== info.version) throw new Error("Signed app metadata changed");

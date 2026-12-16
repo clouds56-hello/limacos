@@ -62,11 +62,14 @@ export function setupSigning(host: Arch, from?: string) {
   return { tool: "rcodesign", version, host, sha256: linux[host].binary, reused };
 }
 
-// Only sign a new, private staging bundle. No signing identity, user config,
+// Only sign new, private files or bundles. No signing identity, user config,
 // timestamp server or keychain is involved in the ad hoc development build.
-export function signStagedBundle(host: Arch, bundle: string) {
-  const cwd = dirname(resolve(bundle));
-  const result = capture([verifiedSigner(host), "sign", "-C", "/dev/null", "--timestamp-url", "none", resolve(bundle)],
-    cwd, { HOME: cwd, TMPDIR: cwd, LC_ALL: "C", TZ: "UTC" }, undefined, 120_000);
-  if (result.status !== 0) throw new Error("Ad hoc bundle signing failed. " + result.stderr.toString().slice(-512));
+export function signStaged(host: Arch, ...paths: string[]) {
+  const signer = verifiedSigner(host);
+  for (const path of paths) {
+    const cwd = dirname(resolve(path));
+    const result = capture([signer, "sign", "-C", "/dev/null", "--timestamp-url", "none", resolve(path)],
+      cwd, { HOME: cwd, TMPDIR: cwd, LC_ALL: "C", TZ: "UTC" }, undefined, 120_000);
+    if (result.status !== 0) throw new Error("Ad hoc signing failed. " + result.stderr.toString().slice(-512));
+  }
 }

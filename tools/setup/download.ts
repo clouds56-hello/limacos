@@ -32,9 +32,14 @@ export function verifyHash(file: string, expected: string) {
 // archive or file contents before publishing the download.
 export function fetchArchive(asset: Pick<Asset, "name" | "url">, path: string, maxSize?: number) {
   if (!Bun.which("curl")) throw new Error("Install curl or use --from with verified local archives");
+  // GHCR requires a bearer header even for anonymous Homebrew pulls. This
+  // public placeholder carries no account credentials. curl drops it on a
+  // cross-host redirect to the blob store.
+  const bottle = asset.url.startsWith("https://ghcr.io/v2/homebrew/core/");
   const result = Bun.spawnSync({
     cmd: ["curl", "-q", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
       "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", "1200", "--retry", "2",
+      ...(bottle ? ["--header", "Authorization: Bearer QQ=="] : []),
       ...(maxSize ? ["--max-filesize", String(maxSize)] : []), "--output", path, asset.url],
     stdin: "ignore", stdout: "ignore", stderr: "pipe",
   });

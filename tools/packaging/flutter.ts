@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { verifyBundle } from "../build/app";
+import { rewriteInstallNames } from "./install-names";
 import { compileGuest, libraryDirectory } from "./compat";
 import type { ManagedDarling } from "../setup/darling";
 import { verifyHash } from "../setup/download";
@@ -25,31 +26,11 @@ export const flutterFrameworks = frameworks.flatMap(([name]) => [
 // namespace would also bind AppKit to the FreeType bundled with PDFium.
 // LLVM's install-name tool rejects LC_SEGMENT_SPLIT_INFO in these libraries.
 export function setPrivateId(file: Buffer, expected: string, replacement: string) {
-  const invalid = () => new Error("Unexpected Darling library identity");
-  if (file.length < 32 || file.readUInt32LE(0) !== 0xfeedfacf || file.readUInt32LE(12) !== 6 ||
-      replacement.includes("\0")) throw invalid();
-  const count = file.readUInt32LE(16);
-  const limit = 32 + file.readUInt32LE(20);
-  if (limit > file.length) throw invalid();
-  let name = 0, end = 0, position = 32;
-  for (let i = 0; i < count; i++) {
-    if (position + 8 > limit) throw invalid();
-    const size = file.readUInt32LE(position + 4);
-    if (size < 8 || size % 8 || position + size > limit) throw invalid();
-    if (file.readUInt32LE(position) === 13) { // LC_ID_DYLIB
-      if (name || size < 24) throw invalid();
-      name = position + file.readUInt32LE(position + 8);
-      end = position + size;
-      if (name < position + 24 || name >= end) throw invalid();
-    }
-    position += size;
-  }
-  if (!name || position !== limit || name + Buffer.byteLength(replacement) >= end ||
-      !file.subarray(name, end).subarray(0, Buffer.byteLength(expected) + 1).equals(Buffer.from(expected + "\0"))) {
-    throw invalid();
-  }
-  file.fill(0, name, end);
-  file.write(replacement, name);
+  rewriteInstallNames(file, "dylib", (name, identity) => {
+    if (!identity) return;
+    if (name !== expected) throw new Error("Unexpected Darling library identity");
+    return replacement;
+  });
 }
 
 function buildWrappers(runtime: ManagedDarling, dir: string, guest: string) {
