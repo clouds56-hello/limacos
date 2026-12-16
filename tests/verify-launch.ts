@@ -8,6 +8,7 @@ import { architectures, hostArch, probeDir } from "../tools/core/platform";
 import { diagnostic } from "../tools/core/privacy";
 import { temporary } from "../tools/core/process";
 import { root, sha256 } from "../tools/core/runtime";
+import { codeRevision, releases } from "../tools/profiles/chromium/releases";
 import { readTotals, totals } from "../tools/profiles/interpreters/checks";
 import { fileHash, runnerHome } from "../tools/setup/download";
 
@@ -189,6 +190,36 @@ function verifyInterpreters(work: string, vm: boolean, stage: ReturnType<typeof 
   console.log("Verified relocated Python and Node.js, report transfers and rejection of a changed standard library");
 }
 
+// The editor and browser use their real macOS CLI entry points here.
+// Mutate only our throwaway staged copy after both version checks.
+function verifyChromiumApps(work: string, stage: ReturnType<typeof makeStager>) {
+  const options = ["--arch", "native"];
+  const browser = stage("chromium", "browser", options);
+  const chrome = browser.run(["--prefix", join(work, "browser"), "--", "--version"]);
+  assert.equal(chrome.stdout.toString().trim(), "Chromium " + releases.chromium.version);
+  browser.discard();
+
+  const code = stage("vscode", "editor", options);
+  const native = ["--prefix", join(work, "editor"), "--"];
+  const version = code.run([...native, "--version"]);
+  assert.deepEqual(version.stdout.toString().trim().split("\n"), [releases.vscode.version, codeRevision, process.arch]);
+  assert.ok(code.run([...native, "--help"]).stdout.includes("Usage: code"));
+  const fixture = join(work, "extensions/runner.sample-1.2.3");
+  mkdirSync(fixture, { recursive: true });
+  writeFileSync(join(fixture, "package.json"), JSON.stringify({
+    name: "sample", version: "1.2.3", publisher: "runner", engines: { vscode: "*" },
+  }));
+  const listing = code.run([...native, "--extensions-dir=./extensions", "--user-data-dir=./data",
+    "--list-extensions", "--show-versions"], 0, {}, work);
+  assert.ok(listing.stdout.toString().trim().split("\n").includes("runner.sample@1.2.3"));
+  const script = join(code.moved, hostArch(), "app", releases.vscode.title + ".app/Contents/Resources/app/out/cli.js");
+  writeFileSync(script, "changed");
+  code.run(["--verify"], 2);
+  code.run([...native, "--version"], 2);
+  code.discard();
+  console.log("Verified relocated Chromium and VS Code CLI queries and rejected a changed editor script");
+}
+
 function verify(work: string, flags: string[]) {
   const vm = flags.includes("--vm");
   const stage = makeStager(work, vm);
@@ -222,6 +253,7 @@ function verify(work: string, flags: string[]) {
   probe.discard();
   counter.discard();
   if (flags.includes("--cli-tools")) temporary(dir => verifyTools(dir, vm, stage));
+  if (flags.includes("--chromium-apps")) temporary(dir => verifyChromiumApps(dir, stage));
   if (flags.includes("--interpreters")) temporary(dir => verifyInterpreters(dir, vm, stage));
   if (flags.includes("--ffmpeg")) {
     const options = vm ? ["--arch", "both", "--vm"] : ["--arch", "native"];
@@ -292,9 +324,9 @@ function verify(work: string, flags: string[]) {
 if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
-    if (args.some(arg => !["--vm", "--ffmpeg", "--cli-tools", "--interpreters"].includes(arg)) ||
+    if (args.some(arg => !["--vm", "--ffmpeg", "--cli-tools", "--interpreters", "--chromium-apps"].includes(arg)) ||
         new Set(args).size !== args.length) {
-      throw new Error("Expected bun tests/verify-launch.ts [--vm] [--ffmpeg] [--cli-tools] [--interpreters]");
+      throw new Error("Expected bun tests/verify-launch.ts [--vm] [--ffmpeg] [--cli-tools] [--interpreters] [--chromium-apps]");
     }
     if (args.includes("--vm") && hostArch() !== "x86_64") throw new Error("--vm requires Intel Linux");
     temporary(work => verify(work, args));
