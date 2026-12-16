@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { checkedVm, runArmGuest } from "../arm64/guest";
 import { drawn, editor, pen, templates } from "../profiles/butterfly/canvas";
 import { control, typedText } from "../profiles/chromium/interaction";
@@ -41,11 +41,26 @@ function nativePhase(job: Job, health: Health, scratch: string, phase: Phase, te
       HOME: runtime, XDG_RUNTIME_DIR: runtime, PATH: launch.PATH, DPREFIX: prefix,
       MAC_RUNNER_HOME: launch.MAC_RUNNER_HOME, LIBGL_ALWAYS_SOFTWARE: "1", LC_ALL: "C.UTF-8", TZ: "UTC",
     };
-    const result = capture([
-      "xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp", "dbus-run-session", "--",
-      process.execPath, join(import.meta.dir, "desktop-worker.ts"), ...workerArgs(plan, phase, test), ...cmd,
-    ], cwd, env, undefined, 180_000);
-    if (result.status !== 0) throw new Error("Desktop test failed. " + result.stderr.toString().slice(-1536));
+    try {
+      const result = capture([
+        "xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp", "dbus-run-session", "--",
+        process.execPath, join(import.meta.dir, "desktop-worker.ts"), ...workerArgs(plan, phase, test), ...cmd,
+      ], cwd, env, undefined, 360_000);
+      if (result.status !== 0) throw new Error("Desktop test failed. " + result.stderr.toString().slice(-1536));
+    } catch (error) {
+      // A timeout can terminate the Rust supervisor before its shutdown
+      // step. Only address this test's private, still-running server.
+      const darling = health.managed?.launcher;
+      if (darling && lstatSync(join(prefix, ".darlingserver.sock"), { throwIfNoEntry: false })?.isSocket()) {
+        const home = prefix + ".home";
+        Bun.spawnSync([darling, "shutdown"], {
+          cwd, env: { ...env, HOME: home, XDG_RUNTIME_DIR: home, DARLING_NONROOT: "1",
+            PATH: dirname(darling) + ":" + env.PATH },
+          stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 20_000,
+        });
+      }
+      throw error;
+    }
   }));
   return {
     images: names(phase, test).map(name => readFileSync(join(cwd, name + ".png"))),

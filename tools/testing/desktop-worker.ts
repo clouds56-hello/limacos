@@ -117,11 +117,14 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
   }
 
   try {
+    // A native launch first initializes a fresh Darling prefix. The Rust
+    // launcher allows that step alone up to 120 seconds, before AppKit runs.
+    const startup = translated ? (browser ? 80_000 : 60_000) : 150_000;
     const id = await until("a visible window", () => {
       const pattern = windowPattern(name, process.arch === "arm64" ? "arm64" : "x86_64");
       const ids = command(["xdotool", "search", "--onlyvisible", "--name", pattern]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
-    }, browser ? 80_000 : 60_000);
+    }, startup);
     const frame = (name: string, check: (image: Frame) => boolean, timeout?: number) => until(name, () => {
       const shot = screenshot(id);
       return check(shot) ? shot : undefined;
@@ -131,7 +134,8 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       ...(butterfly ? ["--window", id, "660", "160"] : ["100", "400"])]);
 
     const waitForQuit = async () => {
-      const timeout = translated ? (browser === "vscode" ? 180_000 : 90_000) : 15_000;
+      // Native status includes up to 20 seconds for Darling shutdown.
+      const timeout = translated ? (browser === "vscode" ? 180_000 : 90_000) : 35_000;
       const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), timeout).unref());
       const status = await Promise.race([app.exited, deadline]);
       assert.equal(status, 0, name + " did not quit cleanly");
