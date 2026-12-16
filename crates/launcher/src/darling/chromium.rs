@@ -1,7 +1,12 @@
 //! Argument handling for the pinned macOS browser and editor.
 use anyhow::{Context, Result};
 use serde::Deserialize;
-use std::{ffi::OsString, fmt::Write, os::unix::ffi::OsStrExt, path::Path};
+use std::{
+  ffi::{OsStr, OsString},
+  fmt::Write,
+  os::unix::ffi::OsStrExt,
+  path::Path,
+};
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -20,6 +25,49 @@ fn file_url(path: &Path) -> String {
     }
   }
   url
+}
+
+// Unlike --file-uri, these VS Code options take filesystem paths. The
+// extension host resolves relative paths from the guest root, so translate
+// existing inputs from the caller's directory before Darling starts.
+fn append_editor_options(out: &mut Vec<OsString>, args: &[OsString]) {
+  let mut rest = args.iter().peekable();
+  while let Some(arg) = rest.next() {
+    if arg == "--" {
+      out.push(arg.clone());
+      out.extend(rest.cloned());
+      break;
+    }
+    let mut parts = arg.as_bytes().splitn(2, |byte| *byte == b'=');
+    let name = parts.next().unwrap_or_default();
+    if matches!(
+      name,
+      b"--extensionDevelopmentPath" | b"--extensionTestsPath"
+    ) {
+      let inline = parts.next();
+      let value = inline.or_else(|| {
+        rest
+          .peek()
+          .map(|next| next.as_bytes())
+          .filter(|v| !v.starts_with(b"-"))
+      });
+      if let Some(raw) = value
+        && !raw.is_empty()
+        && let Ok(path) = Path::new(OsStr::from_bytes(raw)).canonicalize()
+        && (path.is_dir() || (name == b"--extensionTestsPath" && path.is_file()))
+      {
+        let mut mapped = OsString::from(OsStr::from_bytes(name));
+        mapped.push("=/Volumes/SystemRoot");
+        mapped.push(path);
+        out.push(mapped);
+        if inline.is_none() {
+          rest.next();
+        }
+        continue;
+      }
+    }
+    out.push(arg.clone());
+  }
 }
 
 impl App {
@@ -71,6 +119,8 @@ impl App {
       }
       arg.push(file_url(&path));
       result.push(arg);
+    } else if code {
+      append_editor_options(&mut result, args);
     } else {
       result.extend_from_slice(args);
     }
@@ -145,6 +195,57 @@ mod tests {
     assert_eq!(
       App::Chromium.arguments(&folder, &[], &mut settings, &args)?,
       args
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn extension_options_accept_local_paths_in_both_forms() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let project = dir.path().join("Extension #42% = 测试");
+    std::fs::create_dir(&project)?;
+    let suite = project.join("suite.js");
+    std::fs::write(&suite, b"")?;
+    let args = [
+      "--disable-extensions".into(),
+      format!("--extensionDevelopmentPath={}", project.display()).into(),
+      "--extensionTestsPath".into(),
+      suite.clone().into_os_string(),
+      "--".into(),
+      "--extensionTestsPath".into(),
+      suite.clone().into_os_string(),
+    ];
+    let editor = App::Vscode.arguments(&suite, &[], &mut Vec::new(), &args)?;
+    let root = project.canonicalize()?;
+    assert_eq!(editor[0], args[0]);
+    assert_eq!(
+      editor[1],
+      OsString::from(format!(
+        "--extensionDevelopmentPath=/Volumes/SystemRoot{}",
+        root.display()
+      ))
+    );
+    assert_eq!(
+      editor[2],
+      OsString::from(format!(
+        "--extensionTestsPath=/Volumes/SystemRoot{}/suite.js",
+        root.display()
+      ))
+    );
+    assert_eq!(&editor[3..], &args[4..]);
+    assert_eq!(
+      App::Chromium.arguments(&suite, &[], &mut Vec::new(), &args)?,
+      args
+    );
+    let missing = [
+      "--extensionDevelopmentPath".into(),
+      "--disable-extensions".into(),
+      "--extensionTestsPath=".into(),
+      "--extensionTestsPath=missing/suite.js".into(),
+    ];
+    assert_eq!(
+      App::Vscode.arguments(&suite, &[], &mut Vec::new(), &missing)?,
+      missing
     );
     Ok(())
   }
