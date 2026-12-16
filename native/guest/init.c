@@ -26,6 +26,7 @@
 #define SESSION "/usr/bin/mac-runner-session"
 #define VIEWER "/usr/bin/mac-runner-display"
 #define MAX_DATA 65536
+#define MAX_TRANSFER (64 * 1024 * 1024)
 #define MAX_ARGS 128
 
 static void fail(const char *why) {
@@ -91,25 +92,45 @@ static size_t read_file(const char *path, unsigned char *data, size_t limit) {
 
 // Only return ordinary files inside the guest's working directory. Avoid
 // following symlinks in any component or blocking on a named pipe.
-static size_t read_output(const char *name, unsigned char *data, size_t limit) {
+static FILE *open_output(const char *name, size_t limit, size_t *length) {
     struct open_how how = {
         .flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC,
         .resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV,
     };
     struct stat st;
     int fd = syscall(SYS_openat2, AT_FDCWD, name, &how, sizeof(how));
-    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size > (off_t)limit) {
+    if (fd < 0 || fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > (off_t)limit) {
         puts("MR1 OUTPUT ERROR");
         exit(1);
     }
-    return read_stream(fdopen(fd, "rb"), data, limit);
+    if (length) *length = (size_t)st.st_size;
+    FILE *file = fdopen(fd, "rb");
+    if (!file) fail("open output");
+    return file;
 }
 
-// Hex makes stdout, stderr and the small binary resources transparent to
-// the serial console's line discipline. The host rejects incomplete frames.
+// The staged CLI returns media through a dedicated virtio port. Keep file
+// names on the host and put only the ordered lengths on the text console.
+static void transfer_file(FILE *port, unsigned index, const char *name, size_t *remaining) {
+    size_t length;
+    FILE *file = open_output(name, *remaining, &length);
+    unsigned char data[MAX_DATA];
+    for (size_t left = length; left;) {
+        size_t n = left < sizeof(data) ? left : sizeof(data);
+        if (fread(data, 1, n, file) != n || fwrite(data, 1, n, port) != n)
+            fail("transfer guest output");
+        left -= n;
+    }
+    if (fgetc(file) != EOF || ferror(file) || fclose(file)) fail("guest output changed");
+    *remaining -= length;
+    printf("MR1 BYTES %u %zu\n", index, length);
+}
+
+// Hex keeps stdout, stderr and small automated test outputs transparent
+// to the serial console's line discipline.
 static void emit(const char *type, unsigned index, const char *path) {
     unsigned char data[MAX_DATA];
-    size_t n = !strcmp(type, "FILE") ? read_output(path, data, sizeof(data))
+    size_t n = !strcmp(type, "FILE") ? read_stream(open_output(path, sizeof(data), NULL), data, sizeof(data))
                                     : read_file(path, data, sizeof(data));
     printf("MR1 %s %u %zu ", type, index, n);
     for (size_t i = 0; i < n; ++i) printf("%02x", data[i]);
@@ -196,6 +217,15 @@ static int run_case(unsigned index, const char *file, int desktop) {
 }
 
 static int workload(void) {
+    // Open the root-owned port before dropping privileges. No process
+    // launched by exec can inherit or reopen this descriptor.
+    FILE *port = NULL;
+    if (!access("/input/transfer", F_OK)) {
+        const char *device = "/dev/vport0p1";
+        for (int i = 0; i < 100 && access(device, F_OK); ++i) usleep(50000);
+        int fd = open(device, O_WRONLY | O_CLOEXEC);
+        if (fd < 0 || !(port = fdopen(fd, "wb"))) fail("file transfer channel");
+    }
     if (setgroups(0, NULL) || setgid(1000) || setuid(1000) || chdir(HOME)) fail("guest identity");
     int input = open("/dev/null", O_RDONLY);
     if (input < 0 || dup2(input, STDIN_FILENO) < 0) fail("guest input");
@@ -243,6 +273,7 @@ static int workload(void) {
     if (!files) fail("output manifest");
     char name[256];
     unsigned index = 0;
+    size_t remaining = MAX_TRANSFER;
     while (fgets(name, sizeof(name), files)) {
         // Preserve an individual command's failure and diagnostics even
         // if the requested output was never created.
@@ -252,8 +283,10 @@ static int workload(void) {
         }
         if (!strchr(name, '\n')) fail("invalid output name");
         name[strcspn(name, "\n")] = 0;
-        emit("FILE", index++, name);
+        if (port) transfer_file(port, index++, name, &remaining);
+        else emit("FILE", index++, name);
     }
+    if (port && fclose(port)) fail("close file transfer");
     fclose(files);
     return 0;
 }

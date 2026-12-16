@@ -7,7 +7,7 @@ pub struct Reply {
     pub status: i32,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
-    pub files: Vec<Vec<u8>>,
+    pub lengths: Vec<u32>,
 }
 
 fn data<'a>(
@@ -42,7 +42,7 @@ pub fn decode(console: &[u8], count: usize) -> Result<Reply> {
         match line {
             "TIMEOUT" => bail!("Darling command timed out inside the ARM64 VM"),
             "OUTPUT ERROR" => {
-                bail!("Missing or invalid guest output. Expected a regular file of at most 64 KiB")
+                bail!("Expected regular guest output files of at most 64 MiB in total")
             }
             _ if line.starts_with("ERROR ") => bail!("Guest startup failed"),
             _ if line.starts_with("DESKTOP ") => bail!("ARM64 desktop session failed"),
@@ -71,7 +71,7 @@ pub fn decode(console: &[u8], count: usize) -> Result<Reply> {
     );
     let stdout = data(&mut frames, "STDOUT", 0)?;
     let stderr = data(&mut frames, "STDERR", 0)?;
-    let mut files = Vec::new();
+    let mut lengths = Vec::new();
     if count > 0 && status != 0 {
         ensure!(
             frames.next() == Some("SKIP FILES"),
@@ -79,7 +79,13 @@ pub fn decode(console: &[u8], count: usize) -> Result<Reply> {
         );
     } else {
         for index in 0..count {
-            files.push(data(&mut frames, "FILE", index)?);
+            let size = frames
+                .next()
+                .and_then(|line| line.strip_prefix(&format!("BYTES {index} ")))
+                .context("Missing or out-of-order guest file")?;
+            let length = size.parse::<u32>().context("Invalid guest file length")?;
+            ensure!(size == length.to_string(), "Invalid guest file length");
+            lengths.push(length);
         }
     }
     ensure!(
@@ -90,7 +96,7 @@ pub fn decode(console: &[u8], count: usize) -> Result<Reply> {
         status,
         stdout,
         stderr,
-        files,
+        lengths,
     })
 }
 
@@ -111,21 +117,25 @@ mod tests {
     const START: &str = "Linux boot\r\nMR1 MACHINE 0 6 61726d36340a\r\nMR1 CASE 0 0 0\nMR1 STDOUT 0 2 00ff\nMR1 STDERR 0 0 \n";
     #[test]
     fn one_complete_reply_only() {
-        let data = format!("{START}MR1 FILE 0 0 \nMR1 END 0\r\n");
+        let data = format!("{START}MR1 BYTES 0 0\nMR1 END 0\r\n");
         let r = decode(data.as_bytes(), 1).unwrap();
         assert_eq!(r.stdout, [0, 255]);
-        assert_eq!(r.files, [Vec::<u8>::new()]);
+        assert_eq!(r.lengths, [0]);
         for bad in [
             data.repeat(2),
             data.replace("00ff", "00fg"),
             data.replace("00ff", "ff"),
             data.replace("END 0", "END 1"),
             data.replace("CASE 0", "CASE 2"),
-            data.replace("FILE 0", "FILE 3"),
+            data.replace("BYTES 0", "BYTES 3"),
+            data.replace("BYTES 0 0", "BYTES 0 +1"),
+            data.replace("BYTES 0 0", "BYTES 0 01"),
+            data.replace("BYTES 0 0", "BYTES 0 0 extra"),
+            data.replace("BYTES 0 0", "BYTES 0 4294967296"),
             data.replace("61726d", "62726d"),
             data.replace("CASE 0 0", "CASE 0 256"),
             data.replace("MR1 END 0", "MR1 TIMEOUT"),
-            data.replace("FILE 0 0 ", "SKIP FILES"),
+            data.replace("BYTES 0 0", "SKIP FILES"),
         ] {
             assert!(decode(bad.as_bytes(), 1).is_err());
         }
@@ -140,7 +150,7 @@ mod tests {
         );
         let r = decode(log.as_bytes(), 2).unwrap();
         assert_eq!(r.status, 23);
-        assert!(r.files.is_empty());
+        assert!(r.lengths.is_empty());
         assert!(decode(log.as_bytes(), 0).is_err());
     }
 }

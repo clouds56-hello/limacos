@@ -1,5 +1,6 @@
 //! QEMU owns no host filesystem mount, network device or desktop connection.
-//! Interactive apps talk to the native viewer via its private pair of pipes.
+//! Interactive apps talk to the viewer via its private pair of pipes. CLI
+//! collection uses a write-only virtio port backed by a private scratch file.
 mod archive;
 mod protocol;
 
@@ -191,6 +192,16 @@ impl Guest {
             ensure!(status.success(), "The ARM64 display stopped");
             read_limited(&mut File::open(work.join("boot.log"))?, 1024 * 1024)?
         } else {
+            if !opts.collect.is_empty() {
+                cmd.args([
+                    "-device",
+                    "virtio-serial-pci",
+                    "-chardev",
+                    "file,id=collected,path=files.bin",
+                    "-device",
+                    "virtserialport,chardev=collected,name=collected,nr=1",
+                ]);
+            }
             let (status, console) = capture(&mut cmd, 600, 16 * 1024 * 1024)?;
             ensure!(status.success(), "QEMU could not run the guest");
             console
@@ -205,7 +216,12 @@ impl Guest {
         if result.status == 0
             && let Some(dest) = &opts.artifacts
         {
-            archive::save(dest, &opts.collect, &result.files)?;
+            archive::save(
+                dest,
+                &opts.collect,
+                &result.lengths,
+                File::open(work.join("files.bin"))?,
+            )?;
         }
         Ok(result.status)
     }

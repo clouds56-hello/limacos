@@ -197,7 +197,9 @@ bun mac.ts run aapt2 --vm --input crates/macho-probe/inputs \
 
 After a successful exit, the runner saves `res.zip` in a new `run-*` directory under `./results`. Repeat `--collect` for several files. Only the requested files come back. Changes inside the guest never update the source directory. The app's stdout and stderr are forwarded as received, with a save confirmation on stderr. A missing or oversized result fails the transfer.
 
-Use a trusted input directory. **Hidden files are included.** The copy accepts regular files and directories with UTF-8 names, up to 4,096 entries, 32 levels and 64 MiB total. Symlinks and special files are rejected. There is no stdin or host mount. Output is limited to 64 KiB per stream or file and 32 files. Use a relative output name of at most 254 UTF-8 bytes without control characters, backslashes or parent traversal. File transfer applies only to CLI runs in the ARM64 VM.
+Use a trusted input directory. **Hidden files are included.** The copy accepts regular files and directories with UTF-8 names, up to 4,096 entries, 32 levels and 64 MiB total. Symlinks and special files are rejected. There is no stdin or host mount.
+
+Each console stream is limited to 64 KiB. For larger results use `--collect` with up to 32 regular files totaling **64 MiB** per run. Use relative names of at most 254 UTF-8 bytes without control characters, backslashes or parent traversal. File transfer applies only to CLI runs in the ARM64 VM.
 
 ### Test both desktop architectures
 

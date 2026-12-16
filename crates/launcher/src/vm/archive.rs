@@ -182,37 +182,52 @@ pub fn append(mut file: File, opts: &Options, metal: bool) -> Result<()> {
         manifest.push('\n');
     }
     archive.entry("input/outputs", 0o100600, manifest.as_bytes())?;
+    if !opts.collect.is_empty() {
+        archive.entry("input/transfer", 0o100600, &[])?;
+    }
     archive.entry("TRAILER!!!", 0, &[])?;
     archive.out.flush()?;
     Ok(())
 }
 
-pub fn save(folder: &Path, names: &[String], files: &[Vec<u8>]) -> Result<()> {
+// Stream the declared lengths in order. Truncated or extra bytes discard
+// the entire result directory, even if earlier files were already complete.
+pub fn save(folder: &Path, names: &[String], lengths: &[u32], mut input: impl Read) -> Result<()> {
+    validate_names(names)?;
     ensure!(
-        files.len() == names.len() && !files.is_empty() && files.iter().all(|b| b.len() <= 65536),
+        lengths.len() == names.len()
+            && !lengths.is_empty()
+            && lengths.iter().copied().map(u64::from).sum::<u64>() <= MAX_BYTES,
         "Invalid guest file list"
     );
-    validate_names(names)?;
     fs::create_dir_all(folder)?;
     let dest = private_dir("run-").tempdir_in(folder)?;
-    for (name, data) in names.iter().zip(files) {
+    for (name, &length) in names.iter().zip(lengths) {
         let file = dest.path().join(name);
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(file.parent().unwrap())?;
-        OpenOptions::new()
+        let mut output = OpenOptions::new()
             .create_new(true)
             .write(true)
             .mode(0o600)
-            .open(file)?
-            .write_all(data)?;
+            .open(file)?;
+        let size = u64::from(length);
+        ensure!(
+            std::io::copy(&mut input.by_ref().take(size), &mut output)? == size,
+            "Incomplete guest file transfer"
+        );
     }
+    ensure!(
+        input.read(&mut [0])? == 0,
+        "Extra data in guest file transfer"
+    );
     let path = dest.keep();
     eprintln!(
         "Saved {} guest file{} in {}",
-        files.len(),
-        if files.len() == 1 { "" } else { "s" },
+        names.len(),
+        if names.len() == 1 { "" } else { "s" },
         path.file_name().unwrap().to_string_lossy()
     );
     Ok(())
@@ -297,14 +312,23 @@ mod tests {
     fn private_outputs_are_bounded_and_preserve_bytes() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let target = temp.path().join("artifacts");
-        let names = ["out/二.bin".to_owned(), "empty".to_owned()];
-        let data = [vec![0, 255, 10], vec![]];
-        assert!(save(&target, &names, &data[..1]).is_err());
-        assert!(save(&target, &names[..1], &[vec![0; 65537]]).is_err());
-        assert!(save(&target, &["../escape".to_owned()], &data[..1]).is_err());
+        let names = [
+            "out/二.bin".to_owned(),
+            "empty".to_owned(),
+            "tail".to_owned(),
+        ];
+        let data = [[0, 255, 10].repeat(65537), vec![], vec![42, 0, 13]];
+        let lengths = data.each_ref().map(|bytes| bytes.len() as u32);
+        let raw = data.concat();
+        assert!(save(&target, &names, &lengths[..1], &raw[..]).is_err());
+        assert!(save(&target, &names, &[MAX_BYTES as u32, 0, 1], &raw[..]).is_err());
+        assert!(save(&target, &["../escape".to_owned()], &[0], &raw[..]).is_err());
         assert!(!target.exists());
+        assert!(save(&target, &names, &lengths, &raw[..raw.len() - 1]).is_err());
+        assert!(save(&target, &names, &[0, 0, 0], &raw[..]).is_err());
+        assert_eq!(fs::read_dir(&target)?.count(), 0);
         for _ in 0..2 {
-            save(&target, &names, &data)?;
+            save(&target, &names, &lengths, &raw[..])?;
         }
         let dirs: Vec<_> = fs::read_dir(target)?.collect::<std::io::Result<_>>()?;
         assert_eq!(dirs.len(), 2);
