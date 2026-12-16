@@ -2,7 +2,7 @@
 // End-to-end check for the Rust CLI, from either the checkout or the
 // prepared developer package. Only the test driver and staging use Bun.
 import { strict as assert } from "node:assert";
-import { mkdirSync, readdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { architectures, hostArch, probeDir } from "../tools/core/platform";
 import { diagnostic } from "../tools/core/privacy";
@@ -10,7 +10,7 @@ import { temporary } from "../tools/core/process";
 import { root, sha256 } from "../tools/core/runtime";
 import { fileHash, runnerHome } from "../tools/setup/download";
 
-function verify(work: string, vm: boolean) {
+function verify(work: string, vm: boolean, media: boolean) {
   const path = join(work, "bin");
   mkdirSync(path);
   // Only the two possible QEMU commands may be looked up by name. The
@@ -36,15 +36,16 @@ function verify(work: string, vm: boolean) {
     const moved = join(work, "moved " + name);
     renameSync(source, moved);
     const mac = join(moved, "mac");
-    const run = (args: string[], status = 0, extra: NodeJS.ProcessEnv = {}) => {
+    const run = (args: string[], status = 0, extra: NodeJS.ProcessEnv = {}, cwd = join(root, "recipes")) => {
       const r = Bun.spawnSync([mac, ...args], {
-        env: { ...env, ...extra }, cwd: join(root, "recipes"), stdin: "ignore", stdout: "pipe", stderr: "pipe",
+        env: { ...env, ...extra }, cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe",
       });
       assert.equal(r.exitCode, status, name + " returned " + r.exitCode + ". " + r.stderr);
       return r;
     };
     run(["--verify"]);
-    return { moved, run };
+    // Keep at most one staged VM image alongside the per-run boot copy.
+    return { moved, run, discard: () => rmSync(moved, { recursive: true }) };
   }
 
   const reference = JSON.parse(readFileSync(join(probeDir, "aapt2-reference.json"), "utf8"));
@@ -74,6 +75,41 @@ function verify(work: string, vm: boolean) {
   probe.run(["--verify"], 2);
   probe.run(["--", "version"], 2);
   console.log("Rejected changed payload at verification and launch");
+  probe.discard();
+  counter.discard();
+  if (media) {
+    const options = vm ? ["--arch", "both", "--vm"] : ["--arch", "native"];
+    const ffmpeg = stage("ffmpeg", "ffmpeg", options);
+    const input = join(work, "inputs");
+    mkdirSync(input);
+    const start = ["--", "-nostdin", "-v", "error"];
+    ffmpeg.run(["--arch", "native", ...start, "-f", "lavfi", "-i",
+      "sine=frequency=1000:sample_rate=48000:duration=1", "-c:a", "pcm_s16le", "input tone.wav"], 0, {}, input);
+    const wav = readFileSync(join(input, "input tone.wav"));
+    const dest = join(work, "output");
+    const transfer = vm ? ["--vm", "--input", input, "--artifacts", dest, "--collect", "tone.flac", "--collect", "tone.pcm"] : [];
+    ffmpeg.run([...transfer, ...start, "-i", "input tone.wav", "-c:a", "flac", "tone.flac",
+      "-f", "s16le", "tone.pcm"], 0, {}, input);
+    const results = vm ? join(dest, readdirSync(dest)[0]) : input;
+    const pcm = readFileSync(join(results, "tone.pcm"));
+    assert.equal(pcm.length, 96000);
+    assert.ok(pcm.equals(wav.subarray(-pcm.length)), "PCM samples changed in transit");
+    writeFileSync(join(ffmpeg.moved, hostArch(), "app/lib/libavcodec.63.dylib"), "changed");
+    ffmpeg.run(["--verify"], 2);
+    ffmpeg.run(["--arch", "native", "--", "-version"], 2);
+    ffmpeg.discard();
+    const ffprobe = stage("ffprobe", "ffprobe", options);
+    const query = ["--", "-v", "error", "-show_entries", "stream=codec_name,sample_rate,duration_ts", "-of", "json", "tone.flac"];
+    const native = ffprobe.run(["--arch", "native", ...query], 0, {}, results);
+    assert.deepEqual(JSON.parse(native.stdout.toString()).streams,
+      [{ codec_name: "flac", sample_rate: "48000", duration_ts: 48000 }]);
+    if (vm) {
+      const arm = ffprobe.run(["--vm", "--input", results, ...query]);
+      assert.ok(native.stdout.equals(arm.stdout), "Different FFprobe metadata");
+    }
+    ffprobe.discard();
+    console.log("Verified relocated FFmpeg, FLAC metadata, 96000 PCM bytes and rejection of a changed library");
+  }
   if (!vm) return;
 
   const rg = stage("ripgrep", "search", ["--arch", "both", "--vm"]);
@@ -83,6 +119,7 @@ function verify(work: string, vm: boolean) {
   assert.ok(native.stdout.includes("bundleId"));
   assert.ok(native.stdout.equals(guest.stdout), "Guest and native search results differ");
   console.log("Matched native and ARM64 macOS ripgrep results");
+  rg.discard();
 
   const aapt = stage("aapt2", "compiler", ["--vm"]);
   const out = join(work, "collected");
@@ -97,9 +134,11 @@ function verify(work: string, vm: boolean) {
 if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
-    if (args.length > 1 || (args.length && args[0] !== "--vm")) throw new Error("Expected bun tests/verify-launch.ts [--vm]");
-    if (args.length && hostArch() !== "x86_64") throw new Error("--vm requires Intel Linux");
-    temporary(work => verify(work, args.length === 1));
+    if (args.some(arg => !["--vm", "--ffmpeg"].includes(arg)) || new Set(args).size !== args.length) {
+      throw new Error("Expected bun tests/verify-launch.ts [--vm] [--ffmpeg]");
+    }
+    if (args.includes("--vm") && hostArch() !== "x86_64") throw new Error("--vm requires Intel Linux");
+    temporary(work => verify(work, args.includes("--vm"), args.includes("--ffmpeg")));
   } catch (error) {
     console.error(diagnostic(error instanceof Error ? error.message : String(error)));
     process.exitCode = 1;

@@ -21,6 +21,8 @@ const workloads = {
   probe: ["test", "all", "--runtime", "probe", ...both],
   aapt2: test("aapt2"),
   ripgrep: test("ripgrep"),
+  ffmpeg: test("ffmpeg"),
+  ffprobe: test("ffprobe"),
   metal: test("metal"),
   rust: sample("rust-cli", "count-lines"),
   appkit: sample("rust-app", "color-notes"),
@@ -68,6 +70,10 @@ export function verifyReport(name: Workload, directory: string, report: Report) 
         const planned = desktop ? ["Metal", "MetalPerformanceShaders", ...(name === "butterfly" ? ["Network"] : [])]
           : name === "ios" ? ["UIKit"] : [];
         assert.deepEqual(imports.plannedOverrides.map(path => basename(path)), planned, "Unexpected framework overrides");
+        if (name === "ffmpeg" || name === "ffprobe") {
+          assert.equal(job.mediaCommand, name);
+          assert.equal(imports.images, 21, "Expected the command, 19 Homebrew libraries and the CoreMedia wrapper");
+        }
         if (desktop) {
           assert.equal(imports.images, name === "butterfly" ? 4 : 2, "Unexpected linked images");
           assert.equal(imports.embeddedOnly, name === "butterfly" ? 5 : 1, "Unexpected extra embedded images");
