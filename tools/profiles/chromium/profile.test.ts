@@ -23,6 +23,8 @@ test("only the pinned macOS executable and matching engine select the desktop pr
     expect(desktopArgs(app)).toContain("--disable-gpu");
     expect(desktopArgs(app)).not.toContain("--no-sandbox");
     expect(chromiumFrameworks(app)).toContain("Accessibility.framework/Versions/A/Accessibility");
+    const services = "CoreServices.framework/Versions/A/CoreServices";
+    expect(chromiumFrameworks(app).includes(services)).toBe(app === "vscode");
     for (const arch of architectures) {
       const pin = release[arch];
       const archive = appArchive(app, arch);

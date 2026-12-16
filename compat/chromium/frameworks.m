@@ -42,6 +42,16 @@ _Bool AXPrefersNonBlinkingTextInsertionIndicator(void) {
 @end
 #endif
 
+#ifdef BUILD_CoreServices
+// Darling supports file events, but cannot filter the stream at source.
+// Report failure so clients can still apply exclusions in their callbacks.
+unsigned char FSEventStreamSetExclusionPaths(void *stream, const void *paths) {
+  (void)stream;
+  (void)paths;
+  return 0;
+}
+#endif
+
 #ifdef BUILD_CoreText
 // Cocotron aborts in its internal entry point. Use the public font query.
 extern const void *CTFontCopyVariationAxes(const void *font);

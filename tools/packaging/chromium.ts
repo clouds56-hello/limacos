@@ -8,6 +8,7 @@ import { treeHash } from "./inventory";
 
 const hashes: Record<string, string | undefined> = {
   AuthenticationServices: "e7b00405900330209c30d535da8525fac4842ad609138d5d25fd2fec0605e011",
+  CoreServices: "357adcacb3552947363c4ca94b1e959b52df4f9e2c9a56fbe8642bd18ff99416",
   MediaPlayer: "1106e739b919aac4473e9d26afd681265ae5b6c485c3182d4ab202928ea63391",
   CoreVideo: "980b91853f08defe4855ec9fc2d8d69d807958d3027c54f3a67a2ab2162d3f83",
   CoreGraphics: "1be18aa812376bcc9be3fcac17fea726edb0001cdaeb18ad683ae360f78b34af",
@@ -20,11 +21,12 @@ const hashes: Record<string, string | undefined> = {
 
 const backends = "0aecd1c49152173d7cae31d899782e71a5861fe6dc4f7bdc6daa716a74b07a15";
 const shared = ["Accessibility", "AuthenticationServices", "CoreText", "CoreVideo", "MediaPlayer"];
+const editor = [...shared, "CoreServices"];
 const browser = [...shared, "CFNetwork", "CoreGraphics", "CoreMIDI", "LocalAuthenticationEmbeddedUI",
   "UserNotifications", "VideoToolbox"];
 
 function frameworks(app: ChromiumApp) {
-  return app === "vscode" ? shared : browser;
+  return app === "vscode" ? editor : browser;
 }
 
 // Store these defaults in the package so native and VM launches agree.
