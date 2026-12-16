@@ -15,7 +15,7 @@ export async function setup(input: string, values: Options) {
   const app = setupFor(input);
   if ((!app && !["darling", "desktop", "metal", "signing", "flutter"].includes(input)) ||
       values.recipe || values.prefix || values.runtime || values["cli-only"]) {
-    throw new Error("Expected setup darling, desktop, metal, ripgrep, ffmpeg, interpreters, cli-tools, a CLI name, deephud, butterfly, flutter or signing");
+    throw new Error("Expected setup darling, desktop, metal, ripgrep, ffmpeg, interpreters, cli-tools, a CLI name, deephud, butterfly, vscode, chromium, flutter or signing");
   }
   if (input === "signing") {
     if (values.arch !== undefined || values.vm) throw new Error("Signing uses only the Linux host CPU");

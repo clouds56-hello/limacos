@@ -1,0 +1,10 @@
+{
+  "id": "vscode",
+  "bundleId": "com.microsoft.VSCode",
+  "version": "1.151.0",
+  "compatibility": "vscode",
+  "manual": [
+    "Open a local text file and type a line in the editor.",
+    "Save the file, quit VS Code and verify the new contents."
+  ]
+}

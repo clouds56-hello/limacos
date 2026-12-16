@@ -1,5 +1,6 @@
 import type { Arch } from "../core/platform";
 import { butterflyProfile } from "./butterfly/profile";
+import { chromiumProfiles } from "./chromium/profile";
 import { deephudProfile } from "./deephud/profile";
 import { ffmpegProfiles } from "./ffmpeg/profile";
 import { cliGroup, homebrewProfiles } from "./homebrew/profile";
@@ -8,7 +9,7 @@ import { interpreters } from "./interpreters/releases";
 import { ripgrepProfile } from "./ripgrep/profile";
 
 const commands = [...homebrewProfiles, ...ffmpegProfiles, ...interpreterProfiles, ripgrepProfile];
-const desktops = [deephudProfile, butterflyProfile];
+const desktops = [deephudProfile, butterflyProfile, ...chromiumProfiles];
 
 export const cliNames = homebrewProfiles.map(profile => profile.name);
 const groups = [

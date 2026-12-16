@@ -1,5 +1,7 @@
 //! Manage one native Darling session. The external launcher mode deliberately
 //! leaves prefix initialization, environment and server lifetime to its owner.
+mod chromium;
+
 use crate::{
     args::Options,
     package::{self, Arch, check_hash, component, relative},
@@ -47,6 +49,11 @@ enum Adapter {
     Tauri { directory: String, library: String },
     Uikit { directory: String },
     Flutter { directory: String, library: String },
+    Chromium {
+        app: chromium::App,
+        directory: String,
+        defaults: Vec<String>,
+    },
     Metal,
 }
 
@@ -342,10 +349,12 @@ impl Native {
         command.arg("exec");
         let mut libraries = None;
         let mut settings = Vec::new();
+        let mut arguments = None;
         if let Some(adapter) = &self.adapter {
             let folder = match adapter {
                 Adapter::Metal => None,
                 Adapter::Tauri { directory, .. }
+                | Adapter::Chromium { directory, .. }
                 | Adapter::Uikit { directory }
                 | Adapter::Flutter { directory, .. } => Some(directory),
             };
@@ -366,6 +375,11 @@ impl Native {
                             "DYLD_INSERT_LIBRARIES={guest}/{}",
                             component(library)?
                         ));
+                    }
+                    Adapter::Chromium { app, defaults, .. } => {
+                        settings.push(format!("DYLD_FRAMEWORK_PATH={guest}"));
+                        settings.push(format!("DYLD_INSERT_LIBRARIES={guest}/Desktop.dylib"));
+                        arguments = Some(app.arguments(file, defaults, &mut settings, &opts.trailing)?);
                     }
                     Adapter::Metal => unreachable!(),
                 }
@@ -402,7 +416,7 @@ impl Native {
                 .arg(program);
         }
         let status = command
-            .args(&opts.trailing)
+            .args(arguments.as_deref().unwrap_or(&opts.trailing))
             .status()
             .context("Cannot start the Darling app")?;
         drop(libraries);

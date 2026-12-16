@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { checkedVm, runArmGuest } from "../arm64/guest";
 import { drawn, editor, pen, templates } from "../profiles/butterfly/canvas";
+import { control, typedText } from "../profiles/chromium/interaction";
+import { isChromiumApp } from "../profiles/chromium/releases";
 import { toPng, unpackFrame } from "./frame";
 import { withNative } from "../packaging/stage";
 import type { Health } from "../core/doctor";
@@ -13,6 +15,8 @@ import { savedTimer, timerImage } from "../profiles/deephud/timer";
 import { matchesWindow, type WindowTest } from "./window";
 
 const windows = {
+  vscode: ["editor", "typed"],
+  chromium: ["page", "clicked"],
   draw: ["templates", "canvas", "stroke", "undo"],
   first: ["ready", "running", "paused", "resumed", "compact"],
   reopen: ["recovery", "recovered"],
@@ -45,7 +49,8 @@ function nativePhase(job: Job, health: Health, scratch: string, phase: Phase, te
   }));
   return {
     images: names(phase, test).map(name => readFileSync(join(cwd, name + ".png"))),
-    stored: phase === "draw" || phase === "window" ? 0 : savedTimer(prefix),
+    stored: phase === "first" || phase === "reopen" ? savedTimer(prefix) : 0,
+    text: phase === "vscode" ? readFileSync(join(cwd, "demo.txt")) : undefined,
   };
 }
 
@@ -54,8 +59,9 @@ function virtualPhases(plan: Plan, scratch: string, phases: Phase[], test?: Wind
   assert.ok(profile && plan.file && plan.sha256);
   const program = { profile, file: plan.file, sha256: plan.sha256 } as const;
   const outputs = phases.flatMap(phase => names(phase, test).flatMap(name => [name + ".0", name + ".1"]));
+  if (profile === "vscode") outputs.push("demo.txt");
   const { cases, files } = runArmGuest(checkedVm(plan), program, scratch, phases.map(p => workerArgs(plan, p, test)), outputs,
-    phases.map(() => 660_000));
+    phases.map(phase => isChromiumApp(phase) ? 1080_000 : 660_000));
   let offset = 0;
   return phases.map((phase, index) => {
     const result = cases[index];
@@ -65,17 +71,19 @@ function virtualPhases(plan: Plan, scratch: string, phases: Phase[], test?: Wind
       assert.ok(Number.isFinite(stored) && stored >= 1000, "Missing saved timer in guest");
     }
     const images = names(phase, test).map((name, i) => {
-      const [width, height] = test ? test.size : phase === "draw" ? [800, 600] : name === "recovery" ? [420, 420]
+      const [width, height] = test ? test.size : isChromiumApp(phase) ? [1280, 800]
+        : phase === "draw" ? [800, 600] : name === "recovery" ? [420, 420]
         : name === "compact" || name === "recovered" ? [280, 86] : [340, 286];
       const frame = unpackFrame(files.slice(offset, offset + 2), width, height);
       offset += 2;
       const matches = test ? matchesWindow(frame, test, test.steps[i])
+        : isChromiumApp(phase) ? control(frame, phase, i > 0)
         : phase !== "draw" ? timerImage(frame, name) : name === "templates" ? templates(frame)
         : name === "stroke" ? drawn(frame) : editor(frame) && pen(frame);
       assert.ok(matches, "Unexpected ARM64 screenshot for " + name);
       return toPng(frame);
     });
-    return { images, stored };
+    return { images, stored, text: phase === "vscode" ? files.at(-1) : undefined };
   });
 }
 
@@ -86,10 +94,11 @@ export function verifyDesktop(job: Job, health: Health, report: Evidence, artifa
   const scratch = mkdtempSync(join(workDirectory(), ".desktop-"));
   try {
     let elapsed = 0;
-    const phases: Phase[] = test ? ["window"] : plan.compatibility === "butterfly" ? ["draw"] : ["first", "reopen"];
+    const phases: Phase[] = test ? ["window"] : isChromiumApp(plan.compatibility) ? [plan.compatibility]
+      : plan.compatibility === "butterfly" ? ["draw"] : ["first", "reopen"];
     const guest = plan.vm ? virtualPhases(plan, scratch, phases, test) : undefined;
     for (const [index, phase] of phases.entries()) {
-      const { images, stored } = guest?.[index] ?? nativePhase(job, health, scratch, phase, test);
+      const { images, stored, text } = guest?.[index] ?? nativePhase(job, health, scratch, phase, test);
       for (const [i, name] of names(phase, test).entries()) {
         const file = name + ".png";
         report.outputs[file] = sha256(images[i]);
@@ -100,6 +109,16 @@ export function verifyDesktop(job: Job, health: Health, report: Evidence, artifa
         if (plan.compatibility === "flutter") report.checks.push("Flutter used the Skia Metal renderer");
         for (const step of test.steps) report.checks.push(step.name + " matched " + step.pixels.length + " RGB samples");
         report.checks.push("Quit by mouse and exited with status 0");
+      } else if (phase === "vscode") {
+        assert.ok(text && text.equals(Buffer.from(typedText)), "Unexpected text saved by the editor");
+        report.outputs["demo.txt"] = sha256(text);
+        if (artifacts) writeFileSync(join(artifacts, "demo.txt"), text);
+        report.checks.push("Opened a local file in the VS Code editor", "Typed and verified the exact saved text",
+          "Quit with Command-Q and exited with status 0");
+      } else if (phase === "chromium") {
+        report.checks.push("Rendered a local HTML page and found the button",
+          "Clicked the button and verified the JavaScript title, color and button changes",
+          "Quit with Command-Q and exited with status 0");
       } else if (phase === "draw") {
         report.checks.push("Opened the Plain template in Butterfly with Skia and Metal",
           "Selected the pen and matched both arms of a drawn check mark",

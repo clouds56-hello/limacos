@@ -1,0 +1,10 @@
+{
+  "id": "chromium",
+  "bundleId": "org.chromium.Chromium",
+  "version": "162.0.8221.0",
+  "compatibility": "chromium",
+  "manual": [
+    "Open a local HTML page with a button.",
+    "Click the button, verify the page changes and quit Chromium."
+  ]
+}

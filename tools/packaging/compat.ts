@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isChromiumApp } from "../profiles/chromium/releases";
 import type { ManagedDarling } from "../setup/darling";
 import { capture } from "../core/process";
 import { root } from "../core/runtime";
@@ -11,11 +12,11 @@ export function desktopRequirements(profile: Desktop,
   const tools = profile === "window" ? [] : ["clang", "ld64.lld"];
   const flutter = profile === "butterfly" || profile === "flutter";
   const frameworks = flutter ? ["AppKit", "Metal", "MetalPerformanceShaders"]
-    : profile === "window" || profile === "uikit" ? ["AppKit"] : ["AppKit", "WebKit"];
+    : profile === "window" || profile === "uikit" || isChromiumApp(profile) ? ["AppKit"] : ["AppKit", "WebKit"];
   if (!runtime) missing.push("Desktop compatibility needs managed Darling. Unset DARLING_BIN and run setup " +
     (profile === "window" || profile === "tauri" || profile === "uikit" ? "desktop" : profile));
   else missing.push(...frameworks.filter(name => !runtime.frameworks.includes(name)));
-  if (flutter) tools.push("llvm-lipo");
+  if (flutter || isChromiumApp(profile)) tools.push("llvm-lipo");
   if (profile === "flutter") tools.push("llvm-nm", "llvm-otool");
   if (automated) {
     tools.push("xvfb-run", "Xvfb", "xauth", "xdotool", "xwd", "dbus-run-session");

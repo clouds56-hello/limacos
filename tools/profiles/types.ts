@@ -1,6 +1,7 @@
 import type { inspect } from "../core/inspect";
 import type { Arch } from "../core/platform";
 import type { capture, Evidence } from "../core/process";
+import type { ChromiumApp } from "./chromium/releases";
 import type { FFmpegCommand } from "./ffmpeg/bottles";
 import type { CliName } from "./homebrew/bottles";
 import type { Interpreter } from "./interpreters/releases";
@@ -49,8 +50,9 @@ export type CommandProfile = InstalledProfile & {
 
 export type DesktopProfile = InstalledProfile & {
   kind: "desktop";
-  name: "deephud" | "butterfly";
+  name: "deephud" | "butterfly" | ChromiumApp;
   title: string;
+  initialWindow?: string;
   mismatch: string;
   note: string;
   warning: string;

@@ -11,7 +11,7 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts setup desktop [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup flutter [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup metal [--arch native|both] [--vm] [--from directory] [--json]
-  bun mac.ts setup butterfly [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup butterfly|vscode|chromium [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ffmpeg [--arch native|both] [--vm] [--from directory] [--json]
@@ -37,7 +37,7 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts test [target] [options] [--artifacts directory]
 
 Targets
-  aapt2, counter, metal, ripgrep, ffmpeg, ffprobe, deephud, butterfly, a local Mach-O executable or a .app directory
+  aapt2, counter, metal, ripgrep, ffmpeg, ffprobe, deephud, butterfly, vscode, chromium, a local Mach-O executable or a .app directory
   setup ffmpeg installs both ffmpeg and ffprobe from the macOS Homebrew bottles
   Python (python or python3) and Node.js (node or nodejs) are available together as interpreters
   interpreters and cli-tools work with setup, deps, plan and test. Use an individual name to run or stage

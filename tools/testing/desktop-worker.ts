@@ -1,11 +1,15 @@
 // The desktop test starts this worker on a private X display and session bus.
 // Everything it observes comes from the running app's window and tray menu.
 import { strict as assert } from "node:assert";
-import { closeSync, fstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { capture } from "../core/process";
 import { packFrame, readWindow, toPng, type Frame } from "./frame";
 import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "../profiles/deephud/timer";
 import { discardPrompt, drawn, editor, pen, stroke, templates } from "../profiles/butterfly/canvas";
+import { isChromiumApp } from "../profiles/chromium/releases";
+import { checkEditor, control, fixture, titles, typedText } from "../profiles/chromium/interaction";
 import { matchesWindow, windowPattern, windowTest } from "./window";
 
 const cwd = process.cwd();
@@ -78,16 +82,18 @@ function checkSkia() {
     "Flutter encountered an unsupported graphics operation");
 }
 
-async function desktop(phase: string, cmd: string[]) {
+async function desktop(phase: string, cmd: string[], alias?: string) {
   const reopen = phase === "reopen";
   const butterfly = phase === "draw";
   const flutter = phase === "flutter";
   const steps = phase === "window" || flutter ? windowTest(JSON.parse(cmd.shift()!)) : undefined;
-  const name = steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
+  const browser = isChromiumApp(phase) ? phase : undefined;
+  const name = browser ? titles[browser] : steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
   const expected = translated ? cmd[1] === "exec" : cmd[1] === "--source" && cmd.at(-1) === "--";
   if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || !expected) {
     throw new Error("Run the desktop worker through the test command");
   }
+  if (browser) cmd.push(...fixture(browser, alias && join("/Volumes/SystemRoot", alias, "work/data")));
   const fd = openSync("guest.log", "w", 0o600);
   const app = Bun.spawn({ cmd, stdin: "ignore", stdout: fd, stderr: fd });
   closeSync(fd);
@@ -105,7 +111,7 @@ async function desktop(phase: string, cmd: string[]) {
       } catch (error) {
         last = String(error);
       }
-      await Bun.sleep(200);
+      await Bun.sleep(translated && browser ? 1500 : 200);
     } while (performance.now() < deadline);
     throw new Error("Timed out waiting for " + message + (last ? ". " + last : ""));
   }
@@ -115,7 +121,7 @@ async function desktop(phase: string, cmd: string[]) {
       const pattern = windowPattern(name, process.arch === "arm64" ? "arm64" : "x86_64");
       const ids = command(["xdotool", "search", "--onlyvisible", "--name", pattern]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
-    }, 60_000);
+    }, browser ? 80_000 : 60_000);
     const frame = (name: string, check: (image: Frame) => boolean, timeout?: number) => until(name, () => {
       const shot = screenshot(id);
       return check(shot) ? shot : undefined;
@@ -129,6 +135,38 @@ async function desktop(phase: string, cmd: string[]) {
       const status = await Promise.race([app.exited, deadline]);
       assert.equal(status, 0, name + " did not quit cleanly");
     };
+    if (browser) {
+      const code = browser === "vscode";
+      const keys = (...args: string[]) => command(["xdotool", ...args]);
+      const screen = () => readWindow(command(["xwd", "-root", "-silent"]));
+      const { before, point } = await until(code ? "the first editor line" : "the JavaScript button", () => {
+        const before = screen();
+        const point = control(before, browser, false);
+        if (point) return { before, point };
+      }, 40_000);
+      save(before, code ? "editor" : "page");
+      keys("windowfocus", id, "mousemove", String(point.x), String(point.y), "sleep", "0.3", "click", "1");
+      if (code) {
+        await Bun.sleep(translated ? 1200 : 250);
+        keys("type", "--delay", translated ? "140" : "65", typedText);
+      }
+      keys("mousemove", "1200", "760");
+      const after = await until(code ? "the saved editor text" : "a JavaScript title and color change", () => {
+        if (code ? !checkEditor() : keys("getwindowname", id).toString().trim() !== "Runner Passed") return;
+        const after = screen();
+        if (control(after, browser, true)) return after;
+      }, 35_000);
+      save(after, code ? "typed" : "clicked");
+      keys("windowfocus", id);
+      if (code) keys("key", "--clearmodifiers", "Super_L+q");
+      else {
+        // Chromium can require a sustained Command-Q to confirm quitting.
+        keys("keydown", "Super_L", "keydown", "q", "sleep", translated ? "5" : "2.5",
+          "keyup", "q", "keyup", "Super_L");
+      }
+      await waitForQuit();
+      return;
+    }
     if (steps) {
       command(["xdotool", "windowfocus", id]);
       for (const step of steps.steps) {
@@ -244,6 +282,9 @@ async function desktop(phase: string, cmd: string[]) {
     event("quit");
     await waitForQuit();
   } catch (error) {
+    // These apps log full file URLs and private profile paths. Retain the
+    // failed interaction or exit status without copying their logs to reports.
+    if (browser) throw error;
     const detail = guestDiagnostic();
     throw new Error((error instanceof Error ? error.message : String(error)) + "\n" + detail);
   } finally {
@@ -252,8 +293,12 @@ async function desktop(phase: string, cmd: string[]) {
 }
 
 if (import.meta.main) {
+  // The editor listens on a Unix socket below the data directory. Use
+  // just a short link in temporary storage and keep all contents on disk.
+  const alias = process.argv[2] === "vscode" && !translated ? mkdtempSync(join(tmpdir(), "mac-")) : undefined;
   try {
-    await desktop(process.argv[2], process.argv.slice(3));
+    if (alias) symlinkSync(cwd, join(alias, "work"));
+    await desktop(process.argv[2], process.argv.slice(3), alias);
     if (translated) {
       command(["darling", "shutdown"]);
       if (["first", "reopen"].includes(process.argv[2])) process.stdout.write(String(savedTimer(process.env.DPREFIX!)));
@@ -261,5 +306,7 @@ if (import.meta.main) {
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
+  } finally {
+    if (alias) rmSync(alias, { recursive: true, force: true });
   }
 }

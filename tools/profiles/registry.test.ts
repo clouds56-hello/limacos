@@ -38,7 +38,7 @@ test("the media commands share a single installer and retain distinct identity c
 });
 
 test("only released desktop profiles select a default recipe and desktop setup", () => {
-  for (const name of ["deephud", "butterfly"] as const) {
+  for (const name of ["deephud", "butterfly", "vscode", "chromium"] as const) {
     const desktop = desktopProfile(name)!;
     expect(installedProfile(name)).toBe(desktop);
     expect(desktop.matches({}, "arm64")).toBe(false);

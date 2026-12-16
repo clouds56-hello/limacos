@@ -1,0 +1,115 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { Frame } from "../../testing/frame";
+import type { ChromiumApp } from "./releases";
+
+export const titles = { vscode: "Runner Code", chromium: "Runner Chromium" };
+export const typedText = "hello from macos 42";
+
+const page = `<!doctype html>
+<meta charset=utf-8><title>Runner Chromium</title>
+<style>
+  body { margin: 0; background: #152749; color: white; font: 28px Helvetica, sans-serif }
+  main { padding: 56px }
+  button { font: inherit; color: #073142; background: #5ce7ce; border: none; padding: 18px 48px; border-radius: 9px }
+  h1 { font-size: 56px }
+</style>
+<main>
+  <p>LOCAL BROWSER TEST</p>
+  <h1>Chromium on macOS</h1>
+  <button>Run JavaScript</button>
+</main>
+<script>
+  document.querySelector('button').onclick = function () {
+    this.textContent = 6 * 7;
+    document.body.style.background = '#0e735d';
+    document.title = 'Runner Passed';
+  };
+</script>`;
+
+// Keep welcome, update and AI prompts away from the editor. A fixed title
+// and hidden breadcrumbs also keep local paths out of the screenshot.
+const editor = {
+  "update.mode": "none",
+  "extensions.autoCheckUpdates": false,
+  "extensions.autoUpdate": false,
+  "workbench.startupEditor": "newUntitledFile",
+  "telemetry.telemetryLevel": "off",
+  "chat.disableAIFeatures": true,
+  "window.title": "Runner Code",
+  "editor.fontSize": 23,
+  "workbench.welcomePage.walkthroughs.openOnInstall": false,
+  "workbench.tips.enabled": false,
+  "window.restoreWindows": "none",
+  "files.autoSave": "afterDelay",
+  "files.autoSaveDelay": 400,
+  "editor.minimap.enabled": false,
+  "window.confirmBeforeClose": "never",
+  "workbench.editor.restoreViewState": false,
+  "workbench.editor.enablePreview": false,
+  "breadcrumbs.enabled": false,
+  "editor.renderLineHighlight": "all",
+  "workbench.colorCustomizations": {
+    "editor.background": "#15243B",
+    "editor.foreground": "#D6F5FF",
+    "editor.lineHighlightBackground": "#23456A",
+    "editorLineNumber.activeForeground": "#7EF0D8",
+    "editorGutter.background": "#15243B",
+    "statusBar.background": "#126562",
+    "statusBar.noFolderBackground": "#126562",
+    "titleBar.activeBackground": "#162339"
+  }
+};
+
+export function fixture(app: ChromiumApp, data = "./data") {
+  const flags = ["--disable-extensions"];
+  if (app === "chromium") {
+    return flags.concat("--user-data-dir=./data", "--disable-sync", "--window-size=800,540",
+      "--window-position=40,64", "--disable-breakpad", "--host-resolver-rules=MAP * ~NOTFOUND",
+      "--app=data:text/html," + encodeURIComponent(page));
+  }
+  mkdirSync("data/User", { recursive: true });
+  writeFileSync("data/User/settings.json", JSON.stringify(editor));
+  writeFileSync("demo.txt", "");
+  const url = pathToFileURL(join("/Volumes/SystemRoot", process.cwd(), "demo.txt"));
+  return flags.concat("--user-data-dir=" + data, "--skip-welcome", "--file-uri=" + url.href);
+}
+
+// Locate the actual control or active line. The menu bar, infobar and
+// sidebars can shift the content on either CPU.
+function bounds(frame: Frame, rgb: number) {
+  const { width, height, pixels } = frame;
+  let left = width, top = height, right = -1, bottom = -1, count = 0;
+  for (let y = 0; y < height; y += 3) {
+    for (let x = 0; x < width; x += 3) {
+      if (pixels.readUIntBE(3 * (width * y + x), 3) !== rgb) continue;
+      ++count;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  return { x: Math.floor((left + right) / 2), y: Math.floor((top + bottom) / 2),
+    width: right - left, height: bottom - top, count };
+}
+
+export function control(frame: Frame, app: ChromiumApp, after: boolean) {
+  if (frame.width !== 1280 || frame.height !== 800 || frame.pixels.length !== 3 * 1280 * 800) return;
+  if (app === "chromium") {
+    const button = bounds(frame, 0x5ce7ce);
+    if (button.height < 48 || button.count < 500 || (after ? button.width > 180 : button.width < 200)) return;
+    if (bounds(frame, after ? 0x0e735d : 0x152749).count > 18_000) return button;
+    return;
+  }
+  const line = bounds(frame, 0x23456a);
+  if (line.width < 360 || line.height < 13 || line.height > 48 || line.count < 550) return;
+  if (bounds(frame, 0x15243b).count < 15_000) return;
+  const text = bounds(frame, 0xd6f5ff);
+  if (after ? text.count >= 20 && text.width > 100 : text.count < 20) return line;
+}
+
+export function checkEditor() {
+  return readFileSync("demo.txt", "utf8") === typedText;
+}

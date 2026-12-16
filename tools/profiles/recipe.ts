@@ -5,6 +5,7 @@ import { resourceName } from "../build/app";
 import { sha256 } from "../build/probe";
 import { capture, temporary, type Evidence } from "../core/process";
 import { diagnostic } from "../core/privacy";
+import { isChromiumApp, type ChromiumApp } from "./chromium/releases";
 import { windowTest, type WindowTest } from "../testing/window";
 
 type Check = {
@@ -23,7 +24,7 @@ export type Recipe = {
   bundleId?: string;
   version?: string;
   sha256?: string;
-  compatibility?: "deephud" | "butterfly" | "tauri" | "flutter" | "uikit";
+  compatibility?: "deephud" | "butterfly" | ChromiumApp | "tauri" | "flutter" | "uikit";
   build?: { name: string; bin?: string; resources?: string };
   window?: WindowTest;
   inputs?: Record<string, string>;
@@ -64,7 +65,7 @@ export function readRecipe(path: string): Recipe {
   }
   if ("compatibility" in recipe) {
     assert.ok((development && "window" in recipe) ||
-      ((recipe.compatibility === "deephud" || recipe.compatibility === "butterfly") &&
+      ((recipe.compatibility === "deephud" || recipe.compatibility === "butterfly" || isChromiumApp(recipe.compatibility)) &&
         recipe.id === recipe.compatibility && !("checks" in recipe)),
       "Unknown compatibility profile or conflicting checks");
   }

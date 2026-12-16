@@ -6,8 +6,11 @@ import type { Health } from "../core/doctor";
 import type { Arch } from "../core/platform";
 import { capture, temporary } from "../core/process";
 import { uiKitFramework } from "../packaging/compat";
+import { chromiumFrameworks } from "../packaging/chromium";
 import { flutterFrameworks } from "../packaging/flutter";
 import { isButterfly } from "../profiles/butterfly/profile";
+import { matchesChromiumApp } from "../profiles/chromium/profile";
+import { isChromiumApp } from "../profiles/chromium/releases";
 import type { Job } from "./plan";
 import { appRoot, recipeMismatches, type Target } from "./target";
 import type { Recipe } from "../profiles/recipe";
@@ -44,6 +47,7 @@ type Settings = {
 };
 
 function wrappers(profile: Recipe["compatibility"]) {
+  if (isChromiumApp(profile)) return chromiumFrameworks(profile);
   if (profile === "flutter" || profile === "butterfly") return flutterFrameworks;
   if (profile === "uikit") return [uiKitFramework];
   // Tauri and DeepHUD inject a library without replacing any framework.
@@ -60,6 +64,10 @@ export function wrapperIssue(target: Target, arch: Arch, recipe: Recipe) {
   if (recipe.compatibility === "uikit") {
     if (arch !== "arm64" || platform !== "iOS" || !info || !("flat" in info && info.flat)) {
       return "UIKit needs a flat ARM64 iOS device app";
+    }
+  } else if (isChromiumApp(recipe.compatibility)) {
+    if (!matchesChromiumApp(recipe.compatibility, info, arch)) {
+      return recipe.compatibility + " needs its pinned executable and framework for this CPU";
     }
   } else if (recipe.compatibility === "butterfly") {
     if (!isButterfly(info, arch)) return "Butterfly needs its pinned executable and frameworks";

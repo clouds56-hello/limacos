@@ -9,19 +9,23 @@ import type { Health } from "../core/doctor";
 import { temporary } from "../core/process";
 import { checkBundle, root, verifyElf } from "../core/runtime";
 import { verifyButterfly } from "../profiles/butterfly/profile";
-import { matchCommand } from "../profiles/registry";
+import { verifyChromiumApp } from "../profiles/chromium/profile";
+import { isChromiumApp, type ChromiumApp } from "../profiles/chromium/releases";
+import { desktopProfile, matchCommand } from "../profiles/registry";
 import type { Plan } from "../planning/plan";
 import { prefixKey } from "../planning/prefix";
 import { appRoot, type Target } from "../planning/target";
 import { installation, runtimePins, verifyDarling, type ManagedDarling } from "../setup/darling";
 import { fileHash, verifyHash } from "../setup/download";
 import { addFenceWait, nativeGraphics } from "../setup/graphics";
+import { desktopArgs, withChromium } from "./chromium";
 import { buildMetal, prepareTauri, withUIKit } from "./compat";
 import { withFlutter } from "./flutter";
 import { writeCli, type CliProgram } from "./cli";
 
 type Adapter =
   | { kind: "tauri" | "flutter"; directory: string; library: string }
+  | { kind: "chromium"; app: ChromiumApp; directory: string; defaults: string[] }
   | { kind: "uikit"; directory: string }
   | { kind: "metal" };
 
@@ -63,7 +67,7 @@ function vm(directory: string, plan: Plan): Route {
     if (!plan.file || !plan.sha256) throw new Error("Missing ARM64 application");
     stageArmGuest(directory, guest, {
       profile: plan.compatibility ?? "window", file: plan.file, sha256: plan.sha256,
-    }, { viewer });
+    }, { viewer: desktopProfile(plan.compatibility)?.initialWindow ?? viewer });
   } else if (plan.metal) {
     const bytes = temporary(dir => readFileSync(buildMetal(guest.runtime, dir)));
     stageArmGuest(directory, guest, { executable: bytes }, "metal");
@@ -82,7 +86,7 @@ function graphics(directory: string, runtime: ManagedDarling, flutter: boolean) 
   if (flutter) addFenceWait("clang", dest, runtime.arch);
 }
 
-// Compile in a disposable prefix. Flutter's private library IDs include this
+// Compile in a disposable prefix. Private library IDs include this
 // guest directory name, which must also be used in the real prefix at launch.
 function adapter(directory: string, runtime: ManagedDarling, plan: Plan, file: string): Adapter | undefined {
   if (plan.metal) {
@@ -105,6 +109,7 @@ function adapter(directory: string, runtime: ManagedDarling, plan: Plan, file: s
       cpSync(join(libs, directory), dest, {
         recursive: true, verbatimSymlinks: true, filter: path => !path.endsWith(".o"),
       });
+      if (isChromiumApp(profile)) return { kind: "chromium", app: profile, directory, defaults: desktopArgs(profile) };
       return profile === "uikit" ? { kind: "uikit", directory }
         : { kind: "flutter", directory, library: basename(settings[1]) };
     };
@@ -112,6 +117,10 @@ function adapter(directory: string, runtime: ManagedDarling, plan: Plan, file: s
       const app = verifyBundle(dirname(file));
       if (app.mobile !== "ios" || app.sha256 !== plan.sha256) throw new Error("iOS bundle changed after inspection");
       return withUIKit(runtime, prefix, save);
+    }
+    if (isChromiumApp(profile)) {
+      verifyChromiumApp(profile, plan.arch, dirname(dirname(dirname(file))));
+      return withChromium(runtime, profile, prefix, save);
     }
     if (profile === "butterfly") verifyButterfly(file);
     graphics(directory, runtime, true);
