@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { architectures, chooseArch, type Arch, type Health } from "../core/platform";
 import { plan, resolveTarget, type Target } from "./plan";
+import { cliTool } from "./cli-tools";
 import { macAaptHash } from "../build/probe";
 import { checkRecipe, readRecipe } from "./recipe";
 import { capture, evidence, temporary } from "../core/process";
@@ -172,6 +173,17 @@ test("the whole-system Darling guest is independent of user-mode QEMU and the na
   expect(plan(cli, "arm64", host, "run").missing.join()).toContain("No verified Darling translator");
   expect(plan(cli, "arm64", host, "run", { vm: true })).toMatchObject({ missing: [], standaloneVm: true });
   expect(plan(cli, "arm64", host, "test", { vm: true }).missing.join()).toContain("automated checks");
+  const fd = cliTool("fd")!;
+  const known = { ...cli, sha256: fd.arm64 };
+  expect(plan(known, "arm64", host, "test")).toMatchObject({
+    cliCommand: "fd", vm: "linux-arm64", managedBuild: "vm-test", missing: [],
+  });
+  expect(plan({ ...cli, name: "fd" }, "arm64", host, "run").vm).toBeUndefined();
+  const native = { ...cli, name: "fd", file: "fd", archs: ["x86_64"], sha256: fd.x86_64, inventory: undefined };
+  const intel = mockHost("x86_64");
+  expect(plan(native, "x86_64", intel, "test").prefix).toBeUndefined();
+  expect(plan(native, "x86_64", intel, "test", { prefix: "chosen" }).prefix).toEndWith("chosen");
+  expect(plan(native, "x86_64", intel, "run").prefix).toBeDefined();
   const bundle = { ...cli, inventory: { ...cli.inventory!, bundleId: "example.test" } };
   expect(plan(bundle, "arm64", host, "run", { vm: true }).missing.join()).toContain("standalone");
   const hud = readRecipe(join(import.meta.dir, "../../recipes/deephud.json"));

@@ -5,6 +5,8 @@ import { architectures, chooseArch, doctor, hostArch, type Arch } from "../core/
 import { diagnostic, forDisplay } from "../core/privacy";
 import { packaged, readBundle, root } from "../core/runtime";
 import { runNative, stage } from "../packaging/stage";
+import { cliTools } from "../setup/cli-bottles";
+import { cliPath, cliTool } from "../profiles/cli-tools";
 import { deepHudPath, isDeepHud } from "../profiles/deephud";
 import { ffmpegCommand, ffmpegPath } from "../profiles/ffmpeg";
 import { isRipgrep, ripgrepPath } from "../profiles/ripgrep";
@@ -16,6 +18,31 @@ import { discoverDarling } from "../setup/darling";
 import { runTests } from "../testing/test";
 import type { Options } from "./arguments";
 import { print, showDependencies, showReport, showPlan } from "./output";
+
+type InstalledProfile = {
+  path: (arch: Arch) => string;
+  matches: (target: Target, arch: Arch) => boolean;
+  setup?: string;
+};
+
+function installedProfile(name: string): InstalledProfile | undefined {
+  const tool = cliTool(name);
+  if (tool) return {
+    path: arch => cliPath(tool.name, arch),
+    matches: (target, arch) => target.sha256 === tool[arch],
+  };
+  if (name === "ffmpeg" || name === "ffprobe") return {
+    path: arch => ffmpegPath(name, arch),
+    matches: (target, arch) => ffmpegCommand(target.sha256, arch) === name,
+    setup: "ffmpeg",
+  };
+  if (name === "deephud") return { path: deepHudPath, matches: (target, arch) => isDeepHud(target.inventory, arch) };
+  if (name === "butterfly") return { path: butterflyPath, matches: (target, arch) => isButterfly(target.inventory, arch) };
+  if (name === "ripgrep") return {
+    path: arch => ripgrepPath("macos", arch),
+    matches: (target, arch) => isRipgrep(target.sha256, arch),
+  };
+}
 
 export async function targets(mode: Mode | "deps", input: string, values: Options, trailing: string[]) {
   if (mode === "run" && values.json) throw new Error("run forwards guest output. Use plan --json or test --json");
@@ -29,7 +56,9 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
   const name = input ?? (mode === "test" ? (runtime === "darling" ? "aapt2" : cliOnly ? "cli" : "all") : "");
   if (!name) throw new Error("Provide an executable, a bundle or a built-in target");
   const group = mode === "test" && (name === "all" || name === "cli");
-  if (group && values.recipe) throw new Error("A recipe needs one test target");
+  const tools = name === "cli-tools";
+  if (tools && (mode === "stage" || mode === "run")) throw new Error(mode + " needs one CLI name, such as jq");
+  if ((group || tools) && values.recipe) throw new Error("A recipe needs one target");
   const recipe = values.recipe ? readRecipe(values.recipe)
     : ["deephud", "butterfly"].includes(name) ? readRecipe(join(root, "recipes", name + ".json")) : undefined;
   const host = hostArch();
@@ -38,22 +67,19 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
     throw new Error("--vm needs Darling on Intel Linux and --arch arm64 or both");
   }
   const requested = values.arch ?? (values.vm ? "arm64" : undefined);
-  const suites = group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
+  const suites = tools ? cliTools.map(tool => tool.name)
+    : group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
   const inputs: { target: Target; arch: Arch }[] = [];
   for (const suite of suites) {
-    const media = suite === "ffmpeg" || suite === "ffprobe";
-    if (suite === "deephud" || suite === "ripgrep" || suite === "butterfly" || media) {
+    const profile = installedProfile(suite);
+    if (profile) {
       for (const arch of chooseArch(requested ?? "native", [...architectures], host)) {
-        const path = media ? ffmpegPath(suite, arch) : suite === "deephud" ? deepHudPath(arch) :
-          suite === "butterfly" ? butterflyPath() : ripgrepPath("macos", arch);
-        if (!existsSync(path)) throw new Error("Run bun mac.ts setup " + (media ? "ffmpeg" : suite) + " --arch " + arch);
-        const target = await resolveTarget(path);
-        const valid = media ? ffmpegCommand(target.sha256, arch) === suite :
-          suite === "deephud" ? isDeepHud(target.inventory, arch) :
-          suite === "butterfly" ? isButterfly(target.inventory, arch) : isRipgrep(target.sha256, arch);
-        if (!valid) {
-          throw new Error("Unexpected installed " + suite + " executable for " + arch);
+        const path = profile.path(arch);
+        if (!existsSync(path)) {
+          throw new Error("Run bun mac.ts setup " + (tools ? name : profile.setup ?? suite) + " --arch " + arch);
         }
+        const target = await resolveTarget(path);
+        if (!profile.matches(target, arch)) throw new Error("Unexpected installed " + suite + " executable for " + arch);
         inputs.push({ target, arch });
       }
       continue;
@@ -72,9 +98,13 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
   }
   if (mode === "deps") {
     const mac = launcher();
+    const systems = new Map<Arch, string | undefined>();
+    for (const arch of new Set(inputs.map(input => input.arch))) {
+      systems.set(arch, values.system ?? discoverDarling(arch).managed?.system);
+    }
     const reports = inputs.map(({ target, arch }) => dependencies(mac, target, arch, {
       recipe, frameworkPath: values["framework-path"],
-      system: values.system ?? discoverDarling(arch).managed?.system,
+      system: systems.get(arch),
     }));
     if (values.deps) print(forDisplay({ ...inputs[0].target.inventory, dependencies: reports }));
     else if (values.json) print(forDisplay(reports));
@@ -92,7 +122,12 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
     return jobs.some(j => j.plan.missing.length) ? 2 : 0;
   }
   if (mode === "test") {
-    const report = runTests(jobs, health, values.artifacts);
+    const report = runTests(jobs, health, {
+      destination: values.artifacts,
+      onStart: tools && !values.json ? (plan, index) => {
+        console.error("Testing " + index + "/" + jobs.length + "  " + plan.name + "  " + plan.arch);
+      } : undefined,
+    });
     values.json ? print(report) : showReport(report);
     return report.passed ? 0 : 1;
   }

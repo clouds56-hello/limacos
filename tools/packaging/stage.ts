@@ -120,7 +120,9 @@ export function withNative<T>(job: Job, health: Health, args: string[], files: R
   return temporary(root => {
     const mac = assemble(root, [job], health, true);
     const cmd = [mac];
-    if (plan.runtime === "darling" && !plan.vm && plan.file && !plan.mediaCommand) cmd.push("--source", plan.file);
+    if (plan.runtime === "darling" && !plan.vm && plan.file && !plan.mediaCommand && !plan.cliCommand) {
+      cmd.push("--source", plan.file);
+    }
     if (plan.prefix) cmd.push("--prefix", plan.prefix);
     if (files.input !== undefined) cmd.push("--input", files.input);
     for (const name of files.collect ?? []) cmd.push("--collect", name);

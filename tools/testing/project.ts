@@ -65,7 +65,7 @@ export async function checkProject(input: string, recipe: Recipe, options: Check
       return { target, recipe, plan: selected };
     });
     preflight(jobs, health);
-    return runTests(jobs, health, options.artifacts, verification);
+    return runTests(jobs, health, { destination: options.artifacts, verification });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

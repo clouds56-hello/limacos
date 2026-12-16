@@ -8,15 +8,20 @@ import { setupSigning } from "../setup/signing";
 import { setupFlutter } from "../setup/flutter-sdk";
 import { setupDeepHud } from "../profiles/deephud";
 import { setupRipgrep } from "../profiles/ripgrep";
+import { cliTools } from "../setup/cli-bottles";
+import { cliTool, setupCliTools } from "../profiles/cli-tools";
 import { setupFFmpeg } from "../profiles/ffmpeg";
 import { setupButterfly } from "../profiles/butterfly";
 import type { Options } from "./arguments";
 import { print } from "./output";
 
 export async function setup(input: string, values: Options) {
-  if (!["darling", "desktop", "metal", "deephud", "butterfly", "ripgrep", "ffmpeg", "signing", "flutter"].includes(input) ||
+  const tool = cliTool(input);
+  const selected = input === "cli-tools" ? cliTools : tool ? [tool] : [];
+  const other = ["darling", "desktop", "metal", "deephud", "butterfly", "ripgrep", "ffmpeg", "signing", "flutter"];
+  if ((!selected.length && !other.includes(input)) ||
       values.recipe || values.prefix || values.runtime || values["cli-only"]) {
-    throw new Error("Expected setup darling, desktop, metal, ripgrep, ffmpeg, deephud, butterfly, flutter or signing");
+    throw new Error("Expected setup darling, desktop, metal, ripgrep, ffmpeg, cli-tools, a CLI name, deephud, butterfly, flutter or signing");
   }
   if (input === "signing") {
     if (values.arch !== undefined || values.vm) throw new Error("Signing uses only the Linux host CPU");
@@ -34,13 +39,15 @@ export async function setup(input: string, values: Options) {
   const result = forDisplay({
     ...setupDarling(runtimes, values.from), boot: values.vm ? setupArmGuest(values.from) : undefined,
     flutter: input === "flutter" ? await setupFlutter(hostArch(), values.from) : undefined,
-    signer: input === "flutter" || input === "ffmpeg" ? setupSigning(hostArch(), values.from) : undefined,
+    signer: input === "flutter" || input === "ffmpeg" || selected.some(tool => tool.libraries.length)
+      ? setupSigning(hostArch(), values.from) : undefined,
     graphics: graphics ? archs.map(arch => setupGraphics(arch, values.from))
       : values.vm && desktop ? [setupGraphics("arm64", values.from)] : undefined,
     guestGraphics: values.vm && (graphics || desktop) ? setupArmGraphics(values.from, desktop) : undefined,
     apps: input === "deephud" ? await setupDeepHud(archs, values.from)
       : input === "butterfly" ? await setupButterfly(archs, values.from)
       : input === "ffmpeg" ? setupFFmpeg(archs, values.from)
+      : selected.length ? setupCliTools(selected, archs, values.from)
       : input === "ripgrep" ? setupRipgrep(hostArch(), archs, values.from) : undefined,
   });
   if (values.json) print(result);

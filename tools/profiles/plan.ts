@@ -13,6 +13,7 @@ import { viewerRequirements } from "../arm64/display";
 import { isDeepHud } from "./deephud";
 import { isButterfly } from "./butterfly";
 import { isRipgrep, ripgrepPath } from "./ripgrep";
+import { cliCommand, cliLibraries, cliRelease } from "./cli-tools";
 import { ffmpegCommand, ffmpegLibraries, ffmpegRelease } from "./ffmpeg";
 import type { Recipe } from "./recipe";
 import type { DependencyCheck } from "./dependencies";
@@ -93,10 +94,11 @@ export function plan(
   const matchesProfile = profile === "deephud" ? isDeepHud(info, arch) : profile === "butterfly" && isButterfly(info, arch);
   const ripgrep = isRipgrep(target.sha256, arch);
   const mediaCommand = ffmpegCommand(target.sha256, arch);
+  const tool = cliCommand(target.sha256, arch);
   const standalone = !!(options.vm && target.file && info && !("bundleId" in info) &&
     selected?.platform === "macOS" && selected.entry && !profile);
   const guest = runtime === "darling" && health.host === "x86_64" && arch === "arm64"
-    && (standalone || target.metal || matchesProfile || (window && options.vm && bundleId) || ripgrep || mediaCommand ||
+    && (standalone || target.metal || matchesProfile || (window && options.vm && bundleId) || ripgrep || mediaCommand || tool ||
       (target.suite === "aapt2" && target.sha256 && probeInputs.has(target.sha256)))
     ? health.armGuest : undefined;
   const managed = guest ? guest.runtime : runtime === "darling" ? health.managed : undefined;
@@ -123,11 +125,13 @@ export function plan(
   if (ripgrep && mode === "test" && !recipe && !existsSync(ripgrepPath("linux", health.host))) {
     missing.push("Missing Linux reference. Run bun mac.ts setup ripgrep");
   }
-  if (mediaCommand) {
-    notes.push("Homebrew " + mediaCommand + " " + ffmpegRelease + " with private libraries and a CoreMedia re-export");
+  if (mediaCommand || tool) {
+    notes.push(tool ? "Homebrew " + tool + " " + cliRelease(tool)
+      : "Homebrew " + mediaCommand + " " + ffmpegRelease + " with private libraries and a CoreMedia re-export");
     try {
-      if (!target.file) throw new Error("Missing " + mediaCommand + " executable");
-      ffmpegLibraries(target.file, arch);
+      if (!target.file) throw new Error("Missing " + (mediaCommand ?? tool) + " executable");
+      if (tool) cliLibraries(target.file, tool, arch);
+      else ffmpegLibraries(target.file, arch);
     } catch (error) {
       missing.push(error instanceof Error ? error.message : String(error));
     }
@@ -217,7 +221,7 @@ export function plan(
 
   missing.push(...recipeMismatches(target, recipe));
   if (mode === "test" && recipe && !recipe.checks && !matchesProfile && !window) missing.push("Manual recipe. Use run and follow the checklist");
-  if (mode === "test" && !recipe && !ripgrep && !mediaCommand && !target.metal &&
+  if (mode === "test" && !recipe && !ripgrep && !mediaCommand && !tool && !target.metal &&
       (!target.suite || (runtime !== "probe" && target.suite !== "aapt2"))) {
     missing.push("Specify --recipe with automated checks");
   }
@@ -259,7 +263,7 @@ export function plan(
     const key = recipe?.id ?? target.sha256?.slice(0, 16) ?? (target.metal ? "metal" : "app");
     const base = managed ? join(runnerHome(), "prefixes", managed.build) : join(state, "mac-runner", "prefixes");
     prefix = resolve(options.prefix ?? join(base, key, arch));
-    if ((profile || window) && mode === "test") prefix = undefined;
+    if ((profile || window || (tool && !recipe && !options.prefix)) && mode === "test") prefix = undefined;
     if (managed) notes.push("Managed Darling " + managed.build + ", unprivileged mode");
     notes.push("Darling selects the slice for a direct launch on this host");
     if (info && info.main.slices.length > 1) notes.push("Darling slice selection is unverified for universal files");
@@ -269,7 +273,7 @@ export function plan(
     for (const tool of health.missing.launcher) if (!missing.includes(tool)) missing.push(tool);
   }
   return {
-    name: target.name, host: health.host, arch, runtime, translator, prefix, mediaCommand,
+    name: target.name, host: health.host, arch, runtime, translator, prefix, mediaCommand, cliCommand: tool,
     vm: guest ? "linux-arm64" : undefined, viewer,
     standaloneVm: guest && standalone ? true : undefined,
     managedBuild: managed?.build,

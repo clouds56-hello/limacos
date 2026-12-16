@@ -5,6 +5,7 @@ import { verify, verifyDarlingAapt } from "./probe";
 import { virtualCli, virtualMetal } from "./guest";
 import { withNative } from "../packaging/stage";
 import { verifyDesktop } from "./desktop";
+import { verifyCliTool } from "./cli-tools";
 import { verifyFFmpeg } from "./ffmpeg";
 import { buildProbe } from "../build/probe";
 import { capture, evidence, temporary, type Evidence } from "../core/process";
@@ -24,7 +25,21 @@ type Result = Plan & Evidence & {
 
 export type Verification = ReturnType<typeof verifyFile> | ReturnType<typeof verifyBundle>;
 
-export function runTests(jobs: Job[], health: Health, destination?: string, verification?: Verification) {
+type TestOptions = {
+  destination?: string;
+  verification?: Verification;
+  onStart?: (plan: Plan, index: number) => void;
+};
+
+export function runTests(jobs: Job[], health: Health, options: TestOptions = {}) {
+  // Native Darling prefixes are large. Give the verified CLI workflows one
+  // disposable prefix for the run, while preserving explicit user prefixes.
+  const disposable = jobs.some(({ plan }) => plan.cliCommand && !plan.vm && !plan.prefix && !plan.missing.length);
+  return disposable ? temporary(dir => runJobs(jobs, health, options, join(dir, "prefix")))
+    : runJobs(jobs, health, options);
+}
+
+function runJobs(jobs: Job[], health: Health, { destination, verification, onStart }: TestOptions, prefix?: string) {
   let artifacts: string | undefined;
   if (destination) {
     mkdirSync(destination, { recursive: true });
@@ -38,12 +53,15 @@ export function runTests(jobs: Job[], health: Health, destination?: string, veri
     const { arch, runtime } = plan;
     const item: Result = { ...plan, ...evidence(), status: "blocked", elapsedMs: 0 };
     results.push(item);
+    onStart?.(plan, results.length);
     if (plan.missing.length) continue;
     const start = performance.now();
     try {
       const dir = artifacts && join(artifacts, arch, recipe?.id ?? plan.name);
       if (dir) mkdirSync(dir, { recursive: true });
-      const native = <T>(fn: (launch: Launch) => T) => withNative(job, health, [], {}, (cmd, env) => fn({ cmd, env }));
+      const local = prefix && plan.cliCommand && !plan.prefix && !plan.vm
+        ? { ...job, plan: { ...plan, prefix } } : job;
+      const native = <T>(fn: (launch: Launch) => T) => withNative(local, health, [], {}, (cmd, env) => fn({ cmd, env }));
       if (plan.compatibility || recipe?.window) {
         verifyDesktop(job, health, item, dir);
       } else if (plan.metal) {
@@ -62,12 +80,13 @@ export function runTests(jobs: Job[], health: Health, destination?: string, veri
         }
       } else {
         const live = health.host === "x86_64" && !health.missing.aapt2.length;
-        if (plan.mediaCommand || isRipgrep(plan.sha256, arch)) {
+        if (plan.cliCommand || plan.mediaCommand || isRipgrep(plan.sha256, arch)) {
           item.inputSha256 = plan.sha256;
           const run = (cwd: string, cases: string[][]) => plan.vm ? virtualCli(plan, cwd, cases, []).cases
             : native(launch =>
               cases.map(args => capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000)));
-          if (plan.mediaCommand) verifyFFmpeg(plan.mediaCommand, run, item, dir);
+          if (plan.cliCommand) verifyCliTool(plan.cliCommand, run, item, dir);
+          else if (plan.mediaCommand) verifyFFmpeg(plan.mediaCommand, run, item, dir);
           else verifyRipgrep(health.host, run, item, dir);
         } else if (plan.vm) {
           verifyDarlingAapt((cwd, cases, outputs) => virtualCli(plan, cwd, cases, outputs),

@@ -1,3 +1,4 @@
+import { cliTools } from "../setup/cli-bottles";
 import type { Health } from "../core/platform";
 import { dependencyLine, dependencyProblem, type Dependencies } from "../profiles/dependencies";
 import type { Plan } from "../profiles/plan";
@@ -14,6 +15,7 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ffmpeg [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup <cli-tools|tool-name> [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup signing [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
   bun mac.ts check <project> --recipe <file> [--arch both] [--vm] [--artifacts directory] [--json]
@@ -36,6 +38,8 @@ export const help = `Build and test macOS and selected iOS applications on Linux
 Targets
   aapt2, counter, metal, ripgrep, ffmpeg, ffprobe, deephud, butterfly, a local Mach-O executable or a .app directory
   setup ffmpeg installs both ffmpeg and ffprobe from the macOS Homebrew bottles
+  cli-tools works with setup, deps, plan and test. Use an individual name to run or stage
+  ${cliTools.map(tool => tool.name).join(", ")}
   test also supports all (default), cli and hello (Intel fixtures)
 
 Options
@@ -65,6 +69,8 @@ Examples
   ./dist/rg/mac --input recipes -- -n bundleId .
   bun mac.ts run aapt2 --arch arm64 -- version
   bun mac.ts run ripgrep --vm --input ./recipes -- -n bundleId .
+  bun mac.ts test cli-tools --arch both
+  bun mac.ts run jq -- '.[]' data.json
   bun mac.ts test ffmpeg --arch both
   bun mac.ts run ffprobe -- -v error -show_streams sample.mp4
   bun mac.ts check examples/ios-app --recipe recipes/trail-kit.json

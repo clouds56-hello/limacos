@@ -9,6 +9,7 @@ import type { Health } from "../core/platform";
 import { temporary } from "../core/process";
 import { checkBundle, root, verifyElf } from "../core/runtime";
 import { verifyButterfly } from "../profiles/butterfly";
+import { cliLibraries, copyCliLicenses } from "../profiles/cli-tools";
 import { copyFFmpegLicenses, ffmpegLibraries } from "../profiles/ffmpeg";
 import { appRoot, type Plan, type Target } from "../profiles/plan";
 import { installation, runtimePins, verifyDarling, type ManagedDarling } from "../setup/darling";
@@ -50,7 +51,8 @@ function probe(directory: string, plan: Plan, health: Health, window: boolean): 
 
 export function verifiedCli(plan: Plan): CliProgram {
   const executable = verifiedProgram(plan);
-  const libraries = plan.mediaCommand ? ffmpegLibraries(plan.file!, plan.arch) : undefined;
+  const libraries = plan.mediaCommand ? ffmpegLibraries(plan.file!, plan.arch)
+    : plan.cliCommand ? cliLibraries(plan.file!, plan.cliCommand, plan.arch) : undefined;
   return { executable, libraries };
 }
 
@@ -123,11 +125,12 @@ function direct(directory: string, target: Target, plan: Plan, transient: boolea
   if (!runtime && (plan.compatibility || plan.metal)) throw new Error("Compatibility requires managed Darling");
   let file: string | undefined;
   if (plan.file) {
-    if (plan.mediaCommand) {
+    const command = plan.mediaCommand ?? plan.cliCommand;
+    if (command) {
       const app = join(directory, "app");
       mkdirSync(app);
-      writeCli(app, plan.mediaCommand, verifiedCli(plan));
-      file = join("app", plan.mediaCommand);
+      writeCli(app, command, verifiedCli(plan));
+      file = join("app", command);
     } else if (!transient) {
       const bundle = appRoot(target);
       mkdirSync(join(directory, "app"));
@@ -160,6 +163,7 @@ function direct(directory: string, target: Target, plan: Plan, transient: boolea
 export function payload(directory: string, target: Target, plan: Plan, health: Health, transient: boolean): Route {
   if (plan.runtime === "probe") return probe(directory, plan, health, target.suite === "counter");
   if (plan.mediaCommand && !transient) copyFFmpegLicenses(plan.file!, directory);
+  if (plan.cliCommand && !transient) copyCliLicenses(plan.file!, plan.cliCommand, directory);
   if (plan.vm) return vm(directory, plan);
   return direct(directory, target, plan, transient);
 }
