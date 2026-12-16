@@ -2,13 +2,16 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { launcher } from "../build/linux";
 import { doctor } from "../core/doctor";
-import { architectures, chooseArch, hostArch, type Arch } from "../core/platform";
+import { architectures, hostArch, type Arch } from "../core/platform";
+import { chooseArch, requestedArch, targetArchitectures } from "../planning/architecture";
 import { diagnostic, forDisplay } from "../core/privacy";
 import { packaged, readBundle, root } from "../core/runtime";
 import { runNative, stage } from "../packaging/stage";
 import { cliNames, desktopProfile, installedProfile } from "../profiles/registry";
-import { dependencies, preflight } from "../profiles/dependencies";
-import { plan, resolveTarget, type Job, type Mode, type Target } from "../profiles/plan";
+import { dependencies, preflight } from "../planning/dependencies";
+import { plan, type Job } from "../planning/plan";
+import type { Mode } from "../planning/runtime";
+import { resolveTarget, type Target } from "../planning/target";
 import { readRecipe } from "../profiles/recipe";
 import { discoverDarling } from "../setup/darling";
 import { runTests } from "../testing/test";
@@ -19,9 +22,6 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
   if (mode === "run" && values.json) throw new Error("run forwards guest output. Use plan --json or test --json");
   const runtime = values.runtime ?? (values.vm ? "darling" : undefined);
   if (runtime !== undefined && runtime !== "darling" && runtime !== "probe") throw new Error("Expected --runtime probe or darling");
-  // Prepared runtimes can deliberately contain one CPU or just the CLI.
-  // Derive defaults from the locked inventory, never from whichever binaries
-  // happen to pass validation. Explicit requests are always enforced.
   const bundle = packaged ? readBundle(root) : undefined;
   const cliOnly = bundle && !Object.values(bundle.builds).some(b => b?.renderer);
   const name = input ?? (mode === "test" ? (runtime === "darling" ? "aapt2" : cliOnly ? "cli" : "all") : "");
@@ -33,18 +33,14 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
   const recipe = values.recipe ? readRecipe(values.recipe)
     : desktopProfile(name) ? readRecipe(join(root, "recipes", name + ".json")) : undefined;
   const host = hostArch();
-  if (values.vm && (runtime !== "darling" || host !== "x86_64" ||
-      (values.arch && !["arm64", "both"].includes(values.arch)))) {
-    throw new Error("--vm needs Darling on Intel Linux and --arch arm64 or both");
-  }
-  const requested = values.arch ?? (values.vm ? "arm64" : undefined);
+  const requested = requestedArch(host, runtime, values.arch, values.vm);
   const suites = tools ? cliNames
     : group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
   const inputs: { target: Target; arch: Arch }[] = [];
   for (const suite of suites) {
     const profile = installedProfile(suite);
     if (profile) {
-      for (const arch of chooseArch(requested ?? "native", [...architectures], host)) {
+      for (const arch of chooseArch(requested ?? "native", architectures, host)) {
         const path = profile.path(arch);
         if (!existsSync(path)) {
           throw new Error("Run bun mac.ts setup " + (tools ? name : profile.setup.name) + " --arch " + arch);
@@ -56,14 +52,10 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
       continue;
     }
     const target = await resolveTarget(suite);
-    const matrix = mode === "test" && !target.file && target.suite && target.suite !== "hello" && !recipe && runtime !== "darling";
-    const built = architectures.filter(arch => bundle?.builds[arch]);
-    const soleBuild = built.length === 1 ? built[0] : undefined;
-    const choice = requested ?? (mode !== "deps" && soleBuild && target.suite && !target.file && runtime !== "darling"
-      ? soleBuild : (matrix ? "both" : "auto"));
-    for (const arch of chooseArch(choice, target.archs, host)) {
-      // Only x86_64 versions of the two legacy Go samples exist.
-      if (group && suite === "hello" && arch !== "x86_64") continue;
+    const selected = targetArchitectures(target, {
+      host, mode, runtime, requested, group, recipe: Boolean(recipe), builds: bundle?.builds,
+    });
+    for (const arch of selected) {
       inputs.push({ target, arch });
     }
   }

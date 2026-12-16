@@ -1,7 +1,7 @@
 import { cliNames } from "../profiles/registry";
 import type { Health } from "../core/doctor";
-import { dependencyLine, dependencyProblem, type Dependencies } from "../profiles/dependencies";
-import type { Plan } from "../profiles/plan";
+import { dependencyLine, dependencyProblem, type Dependencies } from "../planning/dependencies";
+import type { Plan } from "../planning/plan";
 import type { runTests, Verification } from "../testing/test";
 
 export const help = `Build and test macOS and selected iOS applications on Linux

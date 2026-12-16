@@ -10,7 +10,13 @@ import { trayIds } from "../../testing/desktop-worker";
 import { root } from "../../core/runtime";
 import { readRecipe } from "../recipe";
 import { temporary } from "../../core/process";
-import type { Target } from "../plan";
+import type { Target } from "../../planning/target";
+
+test("the DeepHUD recipe matches the plists shipped in both v1.0.0 macOS archives", () => {
+  // The base Tauri configuration uses a different identifier from the release plists.
+  const recipe = readRecipe(join(root, "recipes/deephud.json"));
+  expect(recipe).toMatchObject({ bundleId: "com.deepworkhud.desktop", version: "1.0.0" });
+});
 
 test("the desktop profile is limited to known individual release executables", () => {
   const bundle = {

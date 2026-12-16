@@ -9,7 +9,7 @@ import { buildProbe } from "../build/probe";
 import { capture, evidence, temporary, type Evidence } from "../core/process";
 import { matchCommand } from "../profiles/registry";
 import type { Health } from "../core/doctor";
-import type { Plan, Job } from "../profiles/plan";
+import type { Plan, Job } from "../planning/plan";
 import type { verifyStandalone } from "../build/signature";
 import type { verifyBundle } from "../build/app";
 import { checkRecipe, type Launch } from "../profiles/recipe";

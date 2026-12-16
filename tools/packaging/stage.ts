@@ -9,7 +9,8 @@ import type { Health } from "../core/doctor";
 import type { Arch } from "../core/platform";
 import { temporary } from "../core/process";
 import { verifyElf } from "../core/runtime";
-import { appRoot, type Job, type Plan } from "../profiles/plan";
+import type { Job, Plan } from "../planning/plan";
+import { appRoot } from "../planning/target";
 import { fileHash, runnerHome } from "../setup/download";
 import { payload, type Route } from "./payload";
 

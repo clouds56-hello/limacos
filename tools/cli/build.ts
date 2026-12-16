@@ -4,7 +4,8 @@ import { verifyStandalone } from "../build/signature";
 import { buildRust } from "../build/rust";
 import { buildFlutter } from "../build/flutter";
 import { buildIOS } from "../build/ios";
-import { architectures, chooseArch } from "../core/platform";
+import { architectures } from "../core/platform";
+import { chooseArch } from "../planning/architecture";
 import { forDisplay } from "../core/privacy";
 import type { Options } from "./arguments";
 import { print, showSignature } from "./output";
@@ -29,7 +30,7 @@ export async function build(mode: "build" | "verify-signature", input: string, v
     throw new Error("--resources needs a directory and --bundle-id or --tauri");
   }
   const archs = chooseArch(values.arch ?? (platform === "ios" ? "arm64" : "both"),
-    platform === "ios" ? ["arm64"] : [...architectures]);
+    platform === "ios" ? ["arm64"] : architectures);
   const report = forDisplay(mode === "verify-signature"
     ? (lstatSync(input).isDirectory() ? verifyBundle(input) : verifyStandalone(readFileSync(input)))
     : platform !== "macos" ? buildIOS(input, archs, platform, identifier!, values.output, values.resources)

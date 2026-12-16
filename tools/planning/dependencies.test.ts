@@ -8,7 +8,8 @@ import { launcher } from "../build/linux";
 import { capture, temporary } from "../core/process";
 import { root } from "../core/runtime";
 import { applyDependencies, wrapperIssue, type Dependencies } from "./dependencies";
-import type { Job, Target } from "./plan";
+import type { Job } from "./plan";
+import type { Target } from "./target";
 
 test("a device recipe cannot hide a simulator import or override another app's frameworks", () => {
   const target = {

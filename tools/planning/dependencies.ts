@@ -7,9 +7,10 @@ import type { Arch } from "../core/platform";
 import { capture, temporary } from "../core/process";
 import { uiKitFramework } from "../packaging/compat";
 import { flutterFrameworks } from "../packaging/flutter";
-import { isButterfly } from "./butterfly/profile";
-import { appRoot, recipeMismatches, type Job, type Target } from "./plan";
-import type { Recipe } from "./recipe";
+import { isButterfly } from "../profiles/butterfly/profile";
+import type { Job } from "./plan";
+import { appRoot, recipeMismatches, type Target } from "./target";
+import type { Recipe } from "../profiles/recipe";
 
 type Status = "resolved" | "planned" | "missing" | "wrong-arch" | "invalid" | "outside-root" | "unchecked";
 type Import = {

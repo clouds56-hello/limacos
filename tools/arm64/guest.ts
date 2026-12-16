@@ -12,7 +12,7 @@ import { cacheAsset, fileHash, runnerHome, verifyHash, type Asset } from "../set
 import { buildDisplayClient, buildViewer } from "./display";
 import { checkCollectedNames } from "./files";
 import { capture } from "../core/process";
-import type { Plan } from "../profiles/plan";
+import type { Plan } from "../planning/plan";
 import { writeCli, type CliProgram } from "../packaging/cli";
 import { root, sha256, verifyElf, workDirectory } from "../core/runtime";
 

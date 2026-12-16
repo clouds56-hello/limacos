@@ -6,7 +6,7 @@ import {
 import { cargoOutput, linuxFlags } from "./linux";
 import { join, resolve } from "node:path";
 import { jar, probeDir, type Platform } from "../core/platform";
-import type { Plan } from "../profiles/plan";
+import type { Plan } from "../planning/plan";
 import { sha256 } from "../core/runtime";
 
 export { sha256 };

@@ -1,25 +1,12 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkArchitectures, checkProject, projectResources } from "./project";
+import { checkProject, projectResources } from "./project";
 import { readRecipe } from "../profiles/recipe";
 import { temporary } from "../core/process";
 import { root, workDirectory } from "../core/runtime";
 
 const sample = (name: string) => readRecipe(join(root, "recipes", name + ".json"));
-
-test("project checks choose a runnable target and preserve explicit CPU requests", () => {
-  expect(checkArchitectures("x86_64", false, {})).toEqual(["x86_64"]);
-  expect(checkArchitectures("x86_64", true, {})).toEqual(["arm64"]);
-  expect(checkArchitectures("x86_64", true, { arch: "auto" })).toEqual(["arm64"]);
-  expect(checkArchitectures("x86_64", false, { vm: true })).toEqual(["arm64"]);
-  expect(checkArchitectures("x86_64", false, { arch: "both" })).toEqual(["arm64", "x86_64"]);
-  expect(checkArchitectures("arm64", false, {})).toEqual(["arm64"]);
-  expect(checkArchitectures("arm64", true, {})).toEqual(["arm64"]);
-  expect(() => checkArchitectures("arm64", false, { arch: "both" })).toThrow("translator");
-  expect(() => checkArchitectures("x86_64", true, { arch: "native" })).toThrow("ARM64 device");
-  expect(() => checkArchitectures("x86_64", false, { arch: "x86_64", vm: true })).toThrow("--vm");
-});
 
 test("build settings are limited to a product name, Rust target and project resources", () => {
   const cli = sample("count-lines");

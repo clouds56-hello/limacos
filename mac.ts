@@ -7,7 +7,8 @@ import { setup } from "./tools/cli/setup";
 import { targets } from "./tools/cli/targets";
 import { inspect } from "./tools/core/inspect";
 import { doctor } from "./tools/core/doctor";
-import { architectures, chooseArch } from "./tools/core/platform";
+import { architectures } from "./tools/core/platform";
+import { chooseArch } from "./tools/planning/architecture";
 import { diagnostic, forDisplay } from "./tools/core/privacy";
 import { prepare } from "./tools/packaging/prepare";
 import { readRecipe } from "./tools/profiles/recipe";
@@ -63,7 +64,7 @@ export async function main(argv: string[]): Promise<number> {
     if (!input || values.recipe || values.prefix || values.runtime) {
       throw new Error("Expected prepare <new-directory> [--arch both] [--cli-only]");
     }
-    const archs = chooseArch(values.arch ?? "both", [...architectures]);
+    const archs = chooseArch(values.arch ?? "both", architectures);
     const result = forDisplay(prepare(input, archs, doctor(), !values["cli-only"]));
     if (values.json) print(result);
     else console.log("Prepared " + archs.join(" and ") + " in " + result.destination);

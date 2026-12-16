@@ -117,11 +117,14 @@ Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPU
 | [compat](compat) | macOS and iOS compatibility code for Flutter, Tauri, UIKit, WebKit and Metal |
 | [tools](tools) | Bun modules grouped by CLI, core utilities, setup, build, packaging, ARM64 image preparation and testing |
 | [tools/profiles](tools/profiles) | Per-app setup, executable and bundle checks, private libraries and test workflows |
+| [tools/planning](tools/planning) | CPU and runtime selection, prerequisites, prefix policy and dependency checks |
 | [recipes](recipes) | Application identity, build options and test cases |
 | [examples](examples) | Rust, Tauri, Flutter and iOS projects |
 | [tests](tests) | End-to-end verification and reference screenshots |
 
 The [profile registry](tools/profiles/registry.ts) connects setup, planning, packaging and tests. A name locates an installed app. The runner checks the CPU and executable digest before applying command-specific behavior. Released desktop profiles also check the bundle and version.
+
+For each [requested CPU](tools/planning/architecture.ts), the [planner](tools/planning/plan.ts) selects a [runtime](tools/planning/runtime.ts), checks [requirements](tools/planning/requirements.ts) and chooses a [prefix](tools/planning/prefix.ts). When the Rust launcher is available, the [dependency check](tools/planning/dependencies.ts) also inspects imports such as `@rpath`. Planning leaves the prefix untouched and never boots a VM.
 
 Unit tests live beside the modules they exercise. The old `experiments/` paths are relative links for existing commands. Generated packages, downloads and VM files stay outside the source directories.
 

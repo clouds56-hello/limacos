@@ -5,7 +5,7 @@ import { checkedVm, runArmGuest } from "../arm64/guest";
 import { verifiedCli } from "../packaging/payload";
 import { temporary } from "../core/process";
 import { buildMetal } from "../packaging/compat";
-import type { Plan } from "../profiles/plan";
+import type { Plan } from "../planning/plan";
 
 export function virtualCli(plan: Plan, cwd: string, cases: string[][], outputs: string[], timeouts?: number[]) {
   const vm = checkedVm(plan);

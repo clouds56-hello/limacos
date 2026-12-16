@@ -1,4 +1,5 @@
-import { architectures, chooseArch, hostArch } from "../core/platform";
+import { architectures, hostArch } from "../core/platform";
+import { chooseArch } from "../planning/architecture";
 import { forDisplay } from "../core/privacy";
 import { setupArmGraphics } from "../arm64/graphics";
 import { setupArmGuest } from "../arm64/guest";
@@ -23,7 +24,7 @@ export async function setup(input: string, values: Options) {
     else console.log((result.reused ? "Verified" : "Installed") + " rcodesign " + result.version + "  " + result.host);
     return 0;
   }
-  const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), [...architectures]);
+  const archs = chooseArch(values.arch ?? (values.vm ? "both" : "native"), architectures);
   if (values.vm && !archs.includes("arm64")) throw new Error("--vm needs an ARM64 Darling installation");
   const desktop = input === "flutter" ? "flutter" : input === "desktop" ? "window" : app?.desktop;
   const graphics = input === "metal" || input === "flutter" || app?.graphics;

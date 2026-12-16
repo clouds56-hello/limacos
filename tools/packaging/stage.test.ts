@@ -7,7 +7,7 @@ import { main } from "../../mac";
 import type { Health } from "../core/doctor";
 import { temporary } from "../core/process";
 import { sha256 } from "../core/runtime";
-import type { Job } from "../profiles/plan";
+import type { Job } from "../planning/plan";
 import { inventory, stage } from "./stage";
 
 test("inventory records relative files, empty directories and versioned framework links", () => {

@@ -13,19 +13,6 @@ export function hostArch(): Arch {
   throw new Error("This runner needs an arm64 or x86_64 Linux host");
 }
 
-export function chooseArch(choice: string, available: string[], host = hostArch()): Arch[] {
-  if (choice === "both") return [...architectures];
-  if (choice === "native") return [host];
-  if (choice === "auto") {
-    if (available.includes(host)) return [host];
-    const other = architectures.find(arch => available.includes(arch));
-    if (other) return [other];
-    throw new Error("No arm64 or x86_64 slice available");
-  }
-  if (choice === "arm64" || choice === "x86_64") return [choice];
-  throw new Error("Expected --arch arm64, x86_64, native, auto or both");
-}
-
 export function toolOutput(...cmd: string[]) {
   if (!Bun.which(cmd[0])) return "";
   const r = Bun.spawnSync({ cmd, timeout: 10_000, stderr: "pipe", stdout: "pipe", stdin: "ignore" });

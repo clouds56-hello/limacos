@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { main } from "../../mac";
 import { checkCollectedNames } from "./files";
 import { validateRun } from "../packaging/stage";
-import type { Plan } from "../profiles/plan";
+import type { Plan } from "../planning/plan";
 
 test("the guest output manifest has unambiguous bounded relative names", () => {
   checkCollectedNames(["out/一 行", "results.zip", "a".repeat(254)]);

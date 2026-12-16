@@ -5,26 +5,16 @@ import { buildRust } from "../build/rust";
 import { workDirectory } from "../core/runtime";
 import { buildFlutter } from "../build/flutter";
 import { buildIOS } from "../build/ios";
-import { plan, resolveTarget } from "../profiles/plan";
-import { preflight } from "../profiles/dependencies";
+import { plan } from "../planning/plan";
+import { resolveTarget } from "../planning/target";
+import { preflight } from "../planning/dependencies";
 import { doctor } from "../core/doctor";
-import { architectures, chooseArch, type Arch } from "../core/platform";
+import { checkArchitectures } from "../planning/architecture";
 import type { Recipe } from "../profiles/recipe";
 import { verifyFile } from "../build/signature";
 import { runTests } from "./test";
 
 type CheckOptions = { arch?: string; vm?: boolean; artifacts?: string };
-
-export function checkArchitectures(host: Arch, mobile: boolean, options: CheckOptions) {
-  const requested = options.arch ?? (mobile || options.vm ? "arm64" : "native");
-  const archs = chooseArch(requested, mobile ? ["arm64"] : [...architectures], host);
-  if (mobile && archs.includes("x86_64")) throw new Error("UIKit checks need an ARM64 device build");
-  if (options.vm && (host !== "x86_64" || !archs.includes("arm64"))) {
-    throw new Error("--vm needs an Intel Linux host and an ARM64 build");
-  }
-  if (host === "arm64" && archs.includes("x86_64")) throw new Error("No Intel Darling translator on ARM64 Linux");
-  return archs;
-}
 
 export function projectResources(root: string, path: string) {
   let dir = root;

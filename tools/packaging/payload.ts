@@ -10,7 +10,9 @@ import { temporary } from "../core/process";
 import { checkBundle, root, verifyElf } from "../core/runtime";
 import { verifyButterfly } from "../profiles/butterfly/profile";
 import { matchCommand } from "../profiles/registry";
-import { appRoot, type Plan, type Target } from "../profiles/plan";
+import type { Plan } from "../planning/plan";
+import { prefixKey } from "../planning/prefix";
+import { appRoot, type Target } from "../planning/target";
 import { installation, runtimePins, verifyDarling, type ManagedDarling } from "../setup/darling";
 import { fileHash, verifyHash } from "../setup/download";
 import { addFenceWait, nativeGraphics } from "../setup/graphics";
@@ -152,7 +154,7 @@ function direct(directory: string, target: Target, plan: Plan, transient: boolea
   if (plan.sha256) verifyHash(executable, plan.sha256);
   return {
     kind: "darling", file, sha256: plan.sha256 ?? fileHash(executable),
-    state: plan.recipe ?? plan.sha256?.slice(0, 16) ?? (plan.metal ? "metal" : "app"),
+    state: prefixKey(plan, plan.recipe),
     managed: runtime && runtimePins(plan.arch),
     adapter: runtime && adapter(directory, runtime, plan, executable),
   };

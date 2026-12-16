@@ -6,7 +6,7 @@ import { packagedAapt, sha256 } from "../build/probe";
 import { capture, temporary, type Evidence } from "../core/process";
 import type { Launch } from "../profiles/recipe";
 import type { decodeGuest } from "../arm64/guest";
-import type { Suite } from "../profiles/plan";
+import type { Suite } from "../planning/target";
 
 function context(arch: Arch, probe: string[], scratch: string, result: Evidence, artifacts?: string) {
   const env = { PATH: process.env.PATH, HOME: scratch, XDG_RUNTIME_DIR: scratch, TZ: "UTC", LC_ALL: "C" };

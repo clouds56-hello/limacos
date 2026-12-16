@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isButterfly } from "./profile";
 import { discardPrompt, drawn, editor, pen, templates } from "./canvas";
-import type { Target } from "../plan";
+import type { Target } from "../../planning/target";
 import { temporary } from "../../core/process";
 import { readRecipe } from "../recipe";
 import { root } from "../../core/runtime";

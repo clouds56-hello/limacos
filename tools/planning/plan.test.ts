@@ -2,13 +2,17 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Health } from "../core/doctor";
-import { architectures, chooseArch, type Arch } from "../core/platform";
-import { plan, resolveTarget, type Target } from "./plan";
-import { cliTool } from "./homebrew/profile";
+import { architectures, type Arch } from "../core/platform";
+import { chooseArch } from "./architecture";
+import { plan } from "./plan";
+import { resolveTarget, type Target } from "./target";
+import { cliTool } from "../profiles/homebrew/profile";
 import { macAaptHash } from "../build/probe";
-import { checkRecipe, readRecipe } from "./recipe";
+import { checkRecipe, readRecipe } from "../profiles/recipe";
 import { capture, evidence, temporary } from "../core/process";
 import { runTests } from "../testing/test";
+import { runnerHome } from "../core/runtime";
+import { prefixKey } from "./prefix";
 
 function mockHost(host: Arch): Health {
   return {
@@ -74,37 +78,6 @@ test("Metal requires a managed runtime and its own checks", async () => {
   expect(other.missing.join()).toContain("No verified Darling translator");
   const overrides = plan(metal, "x86_64", host, "test", { recipe: { id: "other" }, runtime: "probe" });
   expect(overrides.missing.join()).toContain("own checks");
-});
-
-test("text fixtures and exact output checks use byte equality in native and batched recipes", () => {
-  temporary(dir => {
-    const file = join(dir, "test.json");
-    const input = "one\ntwo\n第三行";
-    const test = {
-      id: "text", inputs: { "sub/notes file.txt": input },
-      checks: [{ name: "text", args: ["-e", "require('node:fs').writeSync(1, await Bun.file(process.argv[1]).text())",
-        "sub/notes file.txt"], exit: 0, stdoutEquals: input, stderrEquals: "" }],
-    };
-    writeFileSync(file, JSON.stringify(test));
-    const recipe = readRecipe(file);
-    const native = evidence();
-    checkRecipe(recipe, { cmd: [process.execPath], env: {} }, native);
-    const batch = evidence();
-    checkRecipe(recipe, (cwd, cases, timeouts) => {
-      expect(cases).toEqual([test.checks[0].args]);
-      expect(timeouts).toEqual([15000]);
-      return [{ status: 0, stdout: readFileSync(join(cwd, "sub/notes file.txt")), stderr: Buffer.alloc(0) }];
-    }, batch);
-    expect(batch.outputs).toEqual(native.outputs);
-    expect(() => checkRecipe(recipe, () => [
-      { status: 0, stdout: Buffer.from(input + "\n"), stderr: Buffer.alloc(0) },
-    ], evidence())).toThrow("stdout mismatch");
-    expect(() => checkRecipe(recipe, () => [], evidence())).toThrow("Missing recipe results");
-    for (const name of ["", "..", "../escape", "a/../b", "a//b", "a/", "/input", "a\\b", "D:/input", "bad\0name"]) {
-      writeFileSync(file, JSON.stringify({ ...test, inputs: { [name]: input } }));
-      expect(() => readRecipe(file)).toThrow("relative input");
-    }
-  });
 });
 
 test("the legacy Intel suite is never routed to an arm64 runner", async () => {
@@ -180,15 +153,6 @@ test("the whole-system Darling guest is independent of user-mode QEMU and the na
     cliCommand: "fd", vm: "linux-arm64", managedBuild: "vm-test", missing: [],
   });
   expect(plan({ ...cli, name: "fd" }, "arm64", host, "run").vm).toBeUndefined();
-  const native = { ...cli, name: "fd", file: "fd", archs: ["x86_64"], sha256: fd.x86_64, inventory: undefined };
-  const intel = mockHost("x86_64");
-  expect(plan(native, "x86_64", intel, "test").prefix).toBeUndefined();
-  expect(plan(native, "x86_64", intel, "test", { prefix: "chosen" }).prefix).toEndWith("chosen");
-  const recipe = { id: "custom-fd", checks: [{ name: "Help", args: ["--help"], exit: 0 }] };
-  expect(plan(native, "x86_64", intel, "test", { recipe }).prefix).toBeUndefined();
-  expect(plan(native, "x86_64", intel, "test", { recipe, prefix: "chosen" }).prefix).toEndWith("chosen");
-  expect(plan(native, "x86_64", intel, "run", { recipe }).prefix).toBeDefined();
-  expect(plan(native, "x86_64", intel, "run").prefix).toBeDefined();
   const bundle = { ...cli, inventory: { ...cli.inventory!, bundleId: "example.test" } };
   expect(plan(bundle, "arm64", host, "run", { vm: true }).missing.join()).toContain("standalone");
   const hud = readRecipe(join(import.meta.dir, "../../recipes/deephud.json"));
@@ -209,12 +173,6 @@ test("the whole-system Darling guest is independent of user-mode QEMU and the na
   host.armGuest.missing.push("missing boot files");
   expect(plan(target, "arm64", host, "test", options).missing).toEqual(["missing boot files"]);
   expect(plan(target, "x86_64", host, "test", options).missing.join()).toContain("launcher");
-});
-
-test("the DeepHUD recipe matches the plists shipped in both v1.0.0 macOS archives", () => {
-  // The base Tauri configuration uses a different identifier from the release plists.
-  const recipe = readRecipe(join(import.meta.dir, "../../recipes/deephud.json"));
-  expect(recipe).toMatchObject({ bundleId: "com.deepworkhud.desktop", version: "1.0.0" });
 });
 
 test("a checklist, a mismatched bundle ID or an incorrect hash cannot pass automated checks", async () => {
@@ -248,31 +206,49 @@ test("recipe checks preserve literal arguments and redact absolute paths in arti
   });
 });
 
-test("reject unrecognized recipe fields, invalid timeouts and duplicate checks", () => {
-  temporary(dir => {
-    const file = join(dir, "recipe.json");
-    const check = { name: "test", args: ["--version"], exit: 0 };
-    for (const invalid of [
-      { id: "recipe", command: "unknown" }, { id: "../outside" }, { id: "empty", checks: [] },
-      { id: "recipe", checks: [check, check] },
-      { id: "recipe", checks: [{ ...check, timeoutMs: -1 }] },
-      { id: "recipe", checks: [{ ...check, exit: 256 }] },
-    ]) {
-      writeFileSync(file, JSON.stringify(invalid));
-      expect(() => readRecipe(file)).toThrow();
-    }
-  });
+test("Homebrew tests share disposable state unless a native prefix is supplied", () => {
+  const fd = cliTool("fd")!;
+  const native = { name: "fd", file: "fd", archs: ["x86_64"], sha256: fd.x86_64 };
+  const intel = mockHost("x86_64");
+  expect(plan(native, "x86_64", intel, "test").prefix).toBeUndefined();
+  expect(plan(native, "x86_64", intel, "test", { prefix: "chosen" }).prefix).toEndWith("chosen");
+  const recipe = { id: "custom-fd", checks: [{ name: "Help", args: ["--help"], exit: 0 }] };
+  expect(plan(native, "x86_64", intel, "test", { recipe }).prefix).toBeUndefined();
+  expect(plan(native, "x86_64", intel, "test", { recipe, prefix: "chosen" }).prefix).toEndWith("chosen");
+  expect(plan(native, "x86_64", intel, "run", { recipe }).prefix).toBeDefined();
+  expect(plan(native, "x86_64", intel, "run").prefix).toBeDefined();
 });
 
-test("a failed check keeps the real diagnostic and cannot count as a pass", () => {
-  temporary(dir => {
-    const record = evidence();
-    expect(() => checkRecipe({
-      id: "negative", checks: [{
-        name: "failure", args: ["-e", "console.error('expected failure'); process.exit(3)"], exit: 0,
-      }],
-    }, { cmd: [process.execPath], env: {} }, record, dir)).toThrow("expected failure");
-    expect(record.checks).toHaveLength(0);
-    expect(readFileSync(join(dir, "1.stderr"), "utf8")).toContain("expected failure");
-  });
+test("native prefix selection uses the same state key as a staged launch", () => {
+  const target = { name: "sample", archs: ["arm64"], sha256: "12".repeat(32) };
+  const health = mockHost("arm64");
+  const external = plan(target, "arm64", health, "run");
+  const key = target.sha256.slice(0, 16);
+  expect(prefixKey(external, external.recipe)).toBe(key);
+  expect(external.prefix).toEndWith(join("mac-runner", "prefixes", key, "arm64"));
+  health.managed = {
+    build: "test-build", arch: "arm64", sha256: "a".repeat(64), launcher: "darling",
+    system: "system", frameworks: [],
+  };
+  const recipe = { id: "state-by-recipe" };
+  const staged = plan(target, "arm64", health, "stage", { recipe });
+  expect(prefixKey(staged, staged.recipe)).toBe(recipe.id);
+  expect(staged.prefix).toBe(join(runnerHome(), "prefixes", "test-build", recipe.id, "arm64"));
+  expect(prefixKey({ metal: true })).toBe("metal");
+  expect(prefixKey({})).toBe("app");
+});
+
+test("CLI and window plans report rejected prefixes without retaining their paths", async () => {
+  const host = mockHost("x86_64");
+  const prefix = "explicit-state";
+  const probe = plan(await resolveTarget("aapt2"), "x86_64", host, "test", { prefix });
+  expect(probe.missing).toContain("Prefixes apply to Darling only");
+  expect(probe.prefix).toBeUndefined();
+  const target = { name: "window", archs: ["x86_64"] };
+  for (const name of ["color-notes", "deephud"]) {
+    const recipe = readRecipe(join(import.meta.dir, "../../recipes", name + ".json"));
+    const result = plan(target, "x86_64", host, "test", { recipe, prefix });
+    expect(result.missing.join()).toContain("always uses a fresh prefix");
+    expect(result.prefix).toBeUndefined();
+  }
 });
