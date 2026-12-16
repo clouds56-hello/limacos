@@ -99,6 +99,12 @@ mod tests {
     let browser = App::Chromium.arguments(exe, &defaults, &mut settings, &["--version".into()])?;
     assert_eq!(browser, ["--disable-gpu", "--version"]);
     assert!(settings.is_empty());
+    let explicit = [OsString::from("--"), OsString::from("--version")];
+    assert_eq!(
+      App::Vscode.arguments(exe, &[], &mut settings, &explicit)?,
+      explicit
+    );
+    assert_eq!(settings, ["VSCODE_CLI=1"]);
     Ok(())
   }
 
@@ -119,6 +125,26 @@ mod tests {
     assert_eq!(
       App::Chromium.arguments(&file, &[], &mut settings, &flags)?,
       flags
+    );
+    Ok(())
+  }
+
+  #[test]
+  fn only_code_opens_a_single_directory_as_a_workspace() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let folder = dir.path().join("Project #42%");
+    std::fs::create_dir(&folder)?;
+    let mut settings = Vec::new();
+    let args = [folder.clone().into_os_string()];
+    let url = file_url(&folder.canonicalize()?);
+    assert!(url.ends_with("/Project%20%2342%25"));
+    assert_eq!(
+      App::Vscode.arguments(&folder, &[], &mut settings, &args)?,
+      [OsString::from(format!("--folder-uri={url}"))]
+    );
+    assert_eq!(
+      App::Chromium.arguments(&folder, &[], &mut settings, &args)?,
+      args
     );
     Ok(())
   }
