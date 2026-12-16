@@ -40,7 +40,11 @@ pub fn capture(
     seconds: u64,
     max_bytes: u64,
 ) -> Result<(ExitStatus, Vec<u8>)> {
-    let mut out = tempfile::tempfile()?;
+    let mut out = tempfile::tempfile_in(
+        command
+            .get_current_dir()
+            .unwrap_or_else(|| std::path::Path::new(".")),
+    )?;
     let mut child = command
         .stdin(Stdio::null())
         .stdout(out.try_clone()?)

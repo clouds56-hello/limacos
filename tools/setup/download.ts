@@ -1,10 +1,8 @@
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readSync, renameSync, rmSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { root } from "../core/runtime";
+import { runnerHome } from "../core/runtime";
 
-export function runnerHome() {
-  return resolve(process.env.MAC_RUNNER_HOME ?? join(root, ".mac-runner"));
-}
+export { runnerHome };
 
 export type Asset = { name: string; url: string; sha256: string };
 

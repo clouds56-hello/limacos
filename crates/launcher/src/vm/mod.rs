@@ -15,7 +15,7 @@ use std::{
     env,
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -58,11 +58,52 @@ fn command(program: &Path, work: &Path) -> Command {
         .current_dir(work)
         .env_clear()
         .env("HOME", work)
+        .env("TMPDIR", work)
         .env("TZ", "UTC")
         .env("LC_ALL", "C")
         .stdin(Stdio::null());
     inherit(&mut child, &["PATH"]);
     child
+}
+
+// A CLI run appends input to a private copy of the initramfs. Never put
+// that copy in the system temp directory, which is often backed by RAM.
+fn scratch(base: &Path) -> Result<tempfile::TempDir> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(base)
+        .context(
+            "Cannot create work directory. Set MAC_RUNNER_WORKDIR to a writable directory on disk",
+        )?;
+    let tmp = private_dir(".guest-")
+        .tempdir_in(base)
+        .context("Cannot create guest workspace. Check MAC_RUNNER_WORKDIR")?;
+    let kind = rustix::fs::statfs(tmp.path())?.f_type as u32;
+    ensure!(
+        !matches!(kind, 0x0102_1994 | 0x8584_58f6),
+        "Set MAC_RUNNER_WORKDIR to a directory on disk. Work storage is RAM-backed"
+    );
+    Ok(tmp)
+}
+
+fn work_directory(home: &Path) -> Result<PathBuf> {
+    if let Some(path) = env::var_os("MAC_RUNNER_WORKDIR") {
+        ensure!(!path.is_empty(), "MAC_RUNNER_WORKDIR cannot be empty");
+        return Ok(std::path::absolute(path)?);
+    }
+    // A moved, self-contained VM can live on a read-only filesystem
+    // without a managed installation beside it.
+    if !home.is_dir() && env::var_os("MAC_RUNNER_HOME").is_none() {
+        let cache = env::var_os("XDG_CACHE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".cache")));
+        if let Some(path) = cache {
+            return Ok(std::path::absolute(path.join("mac-runner"))?);
+        }
+    }
+    Ok(home.to_owned())
 }
 
 fn display(
@@ -113,8 +154,9 @@ impl Guest {
             "Arguments and file transfers are for CLI applications"
         );
         archive::validate_names(&opts.collect)?;
-        let (qemu, libs) = emulator(&package::runner_home(root)?)?;
-        let tmp = private_dir("mac-vm-").tempdir()?;
+        let home = package::runner_home(root)?;
+        let (qemu, libs) = emulator(&home)?;
+        let tmp = scratch(&work_directory(&home)?)?;
         let work = tmp.path();
         let kernel = dir.join("kernel");
         let image = dir.join("boot.img");
@@ -143,8 +185,9 @@ impl Guest {
                 .create_new(true)
                 .write(true)
                 .open(&dest)?;
-            io::copy(&mut source, &mut output)
-                .context("Cannot copy guest image. Check TMPDIR capacity")?;
+            io::copy(&mut source, &mut output).context(
+                "Cannot copy guest image. Check disk capacity or set MAC_RUNNER_WORKDIR",
+            )?;
             archive::append(output, opts, self.metal)?;
             dest
         };

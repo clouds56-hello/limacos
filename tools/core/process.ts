@@ -1,9 +1,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { workDirectory } from "./runtime";
 
 export function temporary<T>(fn: (path: string) => T): T {
-  const path = mkdtempSync(join(tmpdir(), "mac-test-"));
+  const path = mkdtempSync(join(workDirectory(), ".work-"));
   try {
     return fn(path);
   } finally {

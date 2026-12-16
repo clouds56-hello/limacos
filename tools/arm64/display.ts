@@ -15,7 +15,7 @@ export function viewerRequirements(requireDisplay = true) {
 }
 
 function build(stage: string, args: string[]) {
-  const result = capture(args, stage, { PATH: process.env.PATH, HOME: stage, LC_ALL: "C",
+  const result = capture(args, stage, { PATH: process.env.PATH, HOME: stage, TMPDIR: stage, LC_ALL: "C",
     PKG_CONFIG_PATH: process.env.PKG_CONFIG_PATH }, undefined, 120_000);
   if (result.status) throw new Error("Cannot build ARM64 viewer. " + result.stderr.toString().slice(-1024));
   return result.stdout.toString().trim();

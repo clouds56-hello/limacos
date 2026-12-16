@@ -1,8 +1,8 @@
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { resourceName, verifyBundle } from "../build/app";
 import { buildRust } from "../build/rust";
-import { runnerHome } from "../setup/download";
+import { workDirectory } from "../core/runtime";
 import { buildFlutter } from "../build/flutter";
 import { buildIOS } from "../build/ios";
 import { plan, resolveTarget } from "../profiles/plan";
@@ -47,8 +47,7 @@ export async function checkProject(input: string, recipe: Recipe, options: Check
   const health = doctor();
   const mobile = compatibility === "uikit";
   const archs = checkArchitectures(health.host, mobile, options);
-  mkdirSync(runnerHome(), { recursive: true, mode: 0o700 });
-  const scratch = mkdtempSync(join(runnerHome(), ".check-"));
+  const scratch = mkdtempSync(join(workDirectory(), ".check-"));
   try {
     const file = join(scratch, build.name + (recipe.window ? ".app" : ""));
     const product = mobile ? buildIOS(project, archs, "ios", bundleId!, file, resources)

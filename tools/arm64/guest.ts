@@ -14,7 +14,7 @@ import { checkCollectedNames } from "./files";
 import { capture } from "../core/process";
 import type { Plan } from "../profiles/plan";
 import { writeCli, type CliProgram } from "../packaging/cli";
-import { root, sha256, verifyElf } from "../core/runtime";
+import { root, sha256, verifyElf, workDirectory } from "../core/runtime";
 
 // Boot just the Debian installer kernel and its in-memory userspace. The
 // installer itself never runs. The runner supplies its own init and payload.
@@ -213,10 +213,10 @@ function withImage<T>(
   if (runtime.sha256 !== guest.runtime.sha256) throw new Error("ARM64 runtime changed after planning");
   verifyHash(guest.kernel, bootFiles[0].sha256);
   verifyHash(guest.initrd, bootFiles[1].sha256);
-  const scratch = mkdtempSync(join(runnerHome(), ".guest-"));
+  const scratch = mkdtempSync(join(workDirectory(), ".guest-"));
   try {
     const boot = join(scratch, "boot.img");
-    const env = { PATH: process.env.PATH, HOME: scratch, LC_ALL: "C", TZ: "UTC" };
+    const env = { PATH: process.env.PATH, HOME: scratch, TMPDIR: scratch, LC_ALL: "C", TZ: "UTC" };
     const entry = join(scratch, "entry");
     const compiled = capture([guest.compiler, "-std=c11", "-O2", "-Wall", "-Wextra", "-static",
       ...(work && "profile" in program ? ["-DAUTOMATED_DESKTOP"] : []),
@@ -289,7 +289,7 @@ export function runArmGuest(
 ) {
   return withImage(guest, program, work, cases, outputs, timeouts, graphics, (scratch, boot, qemu) => {
     const desktop = "profile" in program;
-    const emulatorEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: scratch, LC_ALL: "C", TZ: "UTC" };
+    const emulatorEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: scratch, TMPDIR: scratch, LC_ALL: "C", TZ: "UTC" };
     if (qemu === join(privateQemu(), "bin/qemu-system-aarch64")) {
       emulatorEnv.LD_LIBRARY_PATH = join(privateQemu(), "lib");
     }

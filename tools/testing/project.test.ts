@@ -1,11 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkArchitectures, checkProject, projectResources } from "./project";
 import { readRecipe } from "../profiles/recipe";
 import { temporary } from "../core/process";
-import { root } from "../core/runtime";
+import { root, workDirectory } from "../core/runtime";
 
 const sample = (name: string) => readRecipe(join(root, "recipes", name + ".json"));
 
@@ -64,7 +63,7 @@ test("a recipe cannot traverse intermediate symlinks while locating build resour
 });
 
 test("failed checks leave existing products untouched and clean temporary build directories", async () => {
-  const home = mkdtempSync(join(tmpdir(), "project-check-"));
+  const home = mkdtempSync(join(workDirectory(), "project-check-"));
   const previous = process.env.MAC_RUNNER_HOME;
   try {
     process.env.MAC_RUNNER_HOME = home;

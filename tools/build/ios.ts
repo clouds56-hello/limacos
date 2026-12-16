@@ -92,7 +92,7 @@ export function buildIOS(project: string, archs: Arch[], platform: IOSPlatform, 
       const archive = artifact?.filenames.find((f: string) => f.endsWith(".a"));
       if (!archive) throw new Error("Cargo did not produce the iOS library");
       const file = join(stage, arch);
-      const toolEnv = { PATH: process.env.PATH, HOME: stage, LC_ALL: "C" };
+      const toolEnv = { PATH: process.env.PATH, HOME: stage, TMPDIR: stage, LC_ALL: "C" };
       command(["clang", "-target", clang, "-nostdinc", "-O2", "-Wall", "-Wextra", "-Werror",
         "-ffile-prefix-map=" + cwd + "=project", "-c", main, "-o", "main.o"], stage, toolEnv);
       command(["ld64.lld", "-arch", arch, "-platform_version", platform, "14.0", "14.0", "-no_fixup_chains",

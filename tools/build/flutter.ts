@@ -13,7 +13,7 @@ import { capture } from "../core/process";
 import { signStaged, verifiedSigner } from "../setup/signing";
 
 function tool(args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
-  const result = capture(args, cwd, env ?? { PATH: process.env.PATH, HOME: cwd, LC_ALL: "C", TZ: "UTC" },
+  const result = capture(args, cwd, env ?? { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, LC_ALL: "C", TZ: "UTC" },
     undefined, 300_000);
   if (result.status !== 0) throw new Error(basename(args[0]) + " failed. " +
     (result.stderr.toString() || result.stdout.toString()).slice(0, 1500));

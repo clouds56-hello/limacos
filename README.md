@@ -171,6 +171,12 @@ Default storage is `.mac-runner` beside `mac.ts`. Set `MAC_RUNNER_HOME` to share
 
 Managed launches use Darling's non-root mode, a dedicated home and an exclusive lock on the prefix. The runner stops that prefix's server after the command. It keeps the files for the next run. Use a new `--prefix` for a clean experiment and keep other Darling processes off it.
 
+### Keep temporary work on disk
+
+Temporary stages, guest images and automated workloads use private directories inside the runner installation. Set `MAC_RUNNER_WORKDIR` to use another disk. The runner checks for RAM-backed work directories before launching the VM. It removes its private files after a run, including when a command fails. Leave `TMPDIR` short for small files and Unix socket aliases.
+
+This setting leaves the download cache, persistent prefixes and requested outputs in their normal locations. Put `MAC_RUNNER_HOME` and the stage destination on disk as well. Older staged launchers need to be staged again to pick up the new storage behavior.
+
 ## Run ARM64 Darling on Intel Linux
 
 The optional [QEMU system emulator](https://www.qemu.org/docs/master/system/arm/virt.html) runs ARM64 Linux, Darling and the macOS application in a disposable guest. Its virtual hardware has four CPUs, a serial console, no network adapter and no host filesystem mount. Command-line jobs use 5 GiB of RAM. Desktop tests use 8 GiB. This path passed the same AAPT2, ripgrep, FFmpeg and FFprobe checks as native Intel Darling.

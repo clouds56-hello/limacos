@@ -9,7 +9,7 @@ import { installation, verifyDarling } from "../setup/darling";
 import { fileHash, runnerHome } from "../setup/download";
 import { hostArch, type Arch } from "../core/platform";
 import { capture } from "../core/process";
-import { sha256 } from "../core/runtime";
+import { sha256, workDirectory } from "../core/runtime";
 import { verifyFile } from "./signature";
 import { verifiedSigner } from "../setup/signing";
 
@@ -106,7 +106,7 @@ export function cargoProject(project: string, tools: string[]) {
   const cwd = dirname(manifest);
   const missing = ["cargo", "rustc", "ld64.lld", ...tools].filter(tool => !Bun.which(tool));
   if (missing.length) throw new Error("Rust build needs " + missing.join(", "));
-  const env = { ...process.env, RUSTUP_AUTO_INSTALL: "0", CARGO_NET_OFFLINE: "true" };
+  const env = { ...process.env, TMPDIR: workDirectory(), RUSTUP_AUTO_INSTALL: "0", CARGO_NET_OFFLINE: "true" };
   const sysroot = command(["rustc", "+nightly", "--print", "sysroot"], cwd, env).trim();
   const library = join(sysroot, "lib/rustlib/src/rust/library");
   if (!existsSync(join(library, "Cargo.toml"))) throw new Error("Install the nightly rust-src component");

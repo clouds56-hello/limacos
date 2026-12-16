@@ -46,7 +46,7 @@ export function compileGuest(runtime: ManagedDarling, stage: string, source: str
       ...extra, "-o", name, "compat.o"],
   ];
   for (const cmd of commands) {
-    const result = capture(cmd, stage, { PATH: process.env.PATH, HOME: stage }, undefined, 60_000);
+    const result = capture(cmd, stage, { PATH: process.env.PATH, HOME: stage, TMPDIR: stage }, undefined, 60_000);
     if (result.status !== 0) throw new Error("Could not build " + source + ". " + result.stderr.toString().slice(-1024));
   }
 }

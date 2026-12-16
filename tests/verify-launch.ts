@@ -24,7 +24,7 @@ function verify(work: string, vm: boolean, media: boolean) {
   const { AARCH64_SYSROOT, X86_64_SYSROOT, QEMU_SYSTEM_AARCH64 } = process.env;
   const env = {
     HOME: work, XDG_RUNTIME_DIR: work, PATH: path, LC_ALL: "C.UTF-8", TZ: "UTC",
-    MAC_RUNNER_HOME: runnerHome(), AARCH64_SYSROOT, X86_64_SYSROOT,
+    MAC_RUNNER_HOME: runnerHome(), MAC_RUNNER_WORKDIR: work, AARCH64_SYSROOT, X86_64_SYSROOT,
     QEMU_SYSTEM_AARCH64: QEMU_SYSTEM_AARCH64 ? Bun.which(QEMU_SYSTEM_AARCH64) ?? QEMU_SYSTEM_AARCH64 : undefined,
   };
 

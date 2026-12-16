@@ -3,13 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { checkedVm, runArmGuest } from "../arm64/guest";
 import { drawn, editor, pen, templates } from "./canvas";
-import { runnerHome } from "../setup/download";
 import { toPng, unpackFrame } from "./frame";
 import { withNative } from "../packaging/stage";
 import type { Health } from "../core/platform";
 import type { Job, Plan } from "../profiles/plan";
 import { capture, temporary, type Evidence } from "../core/process";
-import { sha256 } from "../core/runtime";
+import { sha256, workDirectory } from "../core/runtime";
 import { savedTimer, timerImage } from "./timer";
 import { matchesWindow, type WindowTest } from "./window";
 
@@ -84,7 +83,7 @@ export function verifyDesktop(job: Job, health: Health, report: Evidence, artifa
   const { plan, recipe } = job;
   const test = recipe?.window;
   assert.ok(plan.managedBuild && (plan.compatibility || test) && !plan.prefix && !plan.missing.length);
-  const scratch = mkdtempSync(join(runnerHome(), ".desktop-"));
+  const scratch = mkdtempSync(join(workDirectory(), ".desktop-"));
   try {
     let elapsed = 0;
     const phases: Phase[] = test ? ["window"] : plan.compatibility === "butterfly" ? ["draw"] : ["first", "reopen"];

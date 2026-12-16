@@ -1,11 +1,29 @@
-import { constants, accessSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { constants, accessSync, existsSync, mkdirSync, readFileSync, statfsSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Arch } from "./platform";
 
 export const root = join(import.meta.dir, "../..");
 export const sha256 = (bytes: Buffer | string) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 export const lockPath = join(root, "runtime.lock.json");
 export const packaged = existsSync(lockPath);
+
+export function runnerHome() {
+  return resolve(process.env.MAC_RUNNER_HOME ?? join(root, ".mac-runner"));
+}
+
+// Workloads can contain an entire guest image or a Darling prefix. Keep
+// those off the system temporary filesystem, including when it is tmpfs.
+export function workDirectory(fallback = runnerHome()) {
+  const configured = process.env.MAC_RUNNER_WORKDIR;
+  if (configured === "") throw new Error("MAC_RUNNER_WORKDIR cannot be empty");
+  const dir = resolve(configured ?? fallback);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const type = Number(statfsSync(dir).type) >>> 0;
+  if (type === 0x01021994 || type === 0x858458f6) {
+    throw new Error("Set MAC_RUNNER_WORKDIR to a directory on disk. Work storage is RAM-backed");
+  }
+  return dir;
+}
 
 export type Bundle = {
   format: 1;

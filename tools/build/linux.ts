@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { hostArch, probePlatform, type Arch } from "../core/platform";
-import { checkLauncher, packaged, readBundle, root, verifyElf } from "../core/runtime";
+import { checkLauncher, packaged, readBundle, root, verifyElf, workDirectory } from "../core/runtime";
 
 // Rust includes source locations in panic diagnostics. Rustc applies the
 // last matching prefix, so map specific roots last.
@@ -19,8 +19,11 @@ export function linuxFlags(project: string, target: string, vendor: string | nul
 }
 
 export function cargoOutput(directory: string, args: string[], env: Record<string, string> = {}) {
+  // Building the standalone dependency reader must leave the installation untouched.
+  const tmp = workDirectory(env.CARGO_TARGET_DIR ?? directory);
   const result = Bun.spawnSync({
-    cmd: ["cargo", ...args], cwd: directory, env: { ...process.env, ...env, RUSTUP_AUTO_INSTALL: "0" },
+    cmd: ["cargo", ...args], cwd: directory,
+    env: { ...process.env, ...env, TMPDIR: tmp, RUSTUP_AUTO_INSTALL: "0" },
     stdin: "ignore", stdout: "pipe", stderr: "pipe", maxBuffer: 8 * 1024 * 1024,
   });
   if (result.exitCode !== 0) {

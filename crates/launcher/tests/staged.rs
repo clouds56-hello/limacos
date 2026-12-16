@@ -151,3 +151,55 @@ fn manifest_is_strict_and_binds_the_launcher() -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn vm_uses_disk_even_when_system_temp_is_unavailable() -> Result<()> {
+    let temp = tempfile::tempdir_in(std::env::current_dir()?)?;
+    let root = temp.path();
+    let stage = root.join("staged");
+    let arch = stage.join("arm64");
+    fs::create_dir_all(&arch)?;
+    let mac = stage.join("mac");
+    fs::copy(env!("CARGO_BIN_EXE_mac"), &mac)?;
+    let kernel = arch.join("kernel");
+    let image = arch.join("boot.img");
+    fs::write(&kernel, b"kernel")?;
+    fs::write(&image, b"original")?;
+    let manifest = json!({
+        "format": 1, "host": cpu(), "launcher": hash(&mac)?,
+        "builds": {"arm64": {
+            "launch": {"kind":"vm", "metal":false},
+            "files": {"kernel":hash(&kernel)?, "boot.img":hash(&image)?}
+        }}
+    });
+    fs::write(stage.join("launch.json"), serde_json::to_vec(&manifest)?)?;
+    let emulator = root.join("emulator");
+    fs::write(
+        &emulator,
+        r#"#!/bin/sh
+test "$TMPDIR" = "$PWD" && test -f boot.img || exit 4
+case "$PWD" in
+  */home/.guest-*|*/override/.guest-*) ;;
+  *) exit 5 ;;
+esac
+printf 'MR1 MACHINE 0 6 61726d36340a\nMR1 CASE 0 0 0\nMR1 STDOUT 0 0 \nMR1 STDERR 0 0 \nMR1 END 0\n'
+"#,
+    )?;
+    fs::set_permissions(&emulator, fs::Permissions::from_mode(0o700))?;
+    for base in ["home", "override"] {
+        let mut cmd = Command::new(&mac);
+        cmd.env_clear()
+            .current_dir(root)
+            .env("TMPDIR", &kernel)
+            .env("MAC_RUNNER_HOME", root.join("home"))
+            .env("QEMU_SYSTEM_AARCH64", &emulator);
+        if base == "override" {
+            cmd.env("MAC_RUNNER_WORKDIR", base);
+        }
+        assert!(cmd.output()?.status.success());
+        assert_eq!(fs::read(&image)?, b"original");
+        assert_eq!(fs::read_dir(root.join(base))?.count(), 0);
+    }
+    Ok(())
+}

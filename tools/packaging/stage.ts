@@ -125,7 +125,11 @@ export function withNative<T>(job: Job, health: Health, args: string[], files: R
     if (files.input !== undefined) cmd.push("--input", files.input);
     for (const name of files.collect ?? []) cmd.push("--collect", name);
     if (files.artifacts) cmd.push("--artifacts", files.artifacts);
-    return run([...cmd, "--", ...args], { ...process.env, MAC_RUNNER_HOME: runnerHome() });
+    // The command may run from a fixture directory. Resolve a relative
+    // work location against the original caller before changing directories.
+    return run([...cmd, "--", ...args], {
+      ...process.env, MAC_RUNNER_HOME: runnerHome(), MAC_RUNNER_WORKDIR: dirname(root),
+    });
   });
 }
 
