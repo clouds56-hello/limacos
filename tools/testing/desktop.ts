@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkedVm, runArmGuest } from "../arm64/guest";
 import { drawn, editor, pen, templates } from "../profiles/butterfly/canvas";
@@ -31,6 +32,27 @@ function workerArgs(plan: Plan, phase: Phase, test?: WindowTest) {
   return phase === "window" ? [plan.compatibility === "flutter" ? "flutter" : phase, JSON.stringify(test)] : [phase];
 }
 
+// A timeout can terminate the Rust supervisor before its shutdown step.
+// Only address the private server for the failed test, before removing its
+// working directory. Mirror the launcher's short prefix for long sockets.
+export function stopTestDesktop(darling: string | undefined, prefix: string, env: NodeJS.ProcessEnv) {
+  const socket = join(prefix, ".darlingserver.sock");
+  if (!darling || !lstatSync(socket, { throwIfNoEntry: false })?.isSocket()) return;
+  const home = prefix + ".home";
+  const alias = Buffer.byteLength(socket) > 107 ? mkdtempSync(join(tmpdir(), "mac-")) : undefined;
+  try {
+    const path = alias ? join(alias, "p") : prefix;
+    if (alias) symlinkSync(prefix, path);
+    Bun.spawnSync([darling, "shutdown"], {
+      cwd: home, env: { ...env, HOME: home, XDG_RUNTIME_DIR: home, DARLING_NONROOT: "1",
+        DPREFIX: path, PATH: dirname(darling) + ":" + env.PATH },
+      stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 20_000,
+    });
+  } finally {
+    if (alias) rmSync(alias, { recursive: true, force: true });
+  }
+}
+
 function nativePhase(job: Job, health: Health, scratch: string, phase: Phase, test?: WindowTest) {
   const { plan } = job;
   const cwd = join(scratch, phase);
@@ -48,17 +70,7 @@ function nativePhase(job: Job, health: Health, scratch: string, phase: Phase, te
       ], cwd, env, undefined, 360_000);
       if (result.status !== 0) throw new Error("Desktop test failed. " + result.stderr.toString().slice(-1536));
     } catch (error) {
-      // A timeout can terminate the Rust supervisor before its shutdown
-      // step. Only address this test's private, still-running server.
-      const darling = health.managed?.launcher;
-      if (darling && lstatSync(join(prefix, ".darlingserver.sock"), { throwIfNoEntry: false })?.isSocket()) {
-        const home = prefix + ".home";
-        Bun.spawnSync([darling, "shutdown"], {
-          cwd, env: { ...env, HOME: home, XDG_RUNTIME_DIR: home, DARLING_NONROOT: "1",
-            PATH: dirname(darling) + ":" + env.PATH },
-          stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 20_000,
-        });
-      }
+      stopTestDesktop(health.managed?.launcher, prefix, env);
       throw error;
     }
   }));
