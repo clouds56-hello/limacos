@@ -4,8 +4,9 @@ import { hostArch, type Arch } from "../../core/platform";
 import { runnerHome, sha256 } from "../../core/runtime";
 import { cliBottles, cliLibraryPins, cliTools, type CliName, type CliTool } from "./bottles";
 import {
-  bottleImports, copyBottleLicenses, installBottles, readRegular, relocateBottle, unpackBottle, writeBottleLicenses,
+  bottleImports, copyBottleLicenses, relocateBottle, unpackBottle, writeBottleLicenses,
 } from "../../setup/homebrew";
+import { installVerified, readRegular } from "../../setup/installation";
 import { signStaged } from "../../setup/signing";
 import { verifyCliTool } from "./checks";
 import type { CommandProfile, Setup } from "../types";
@@ -78,7 +79,7 @@ function setupCliTools(tools: readonly CliTool[], archs: Arch[], from?: string) 
   return tools.flatMap(tool => archs.map(arch => {
     const { name } = tool;
     const dest = dirname(cliPath(name, arch));
-    const reused = installBottles(dest, ["tar"], scratch => buildTool(tool, arch, scratch, from), dir => {
+    const reused = installVerified(dest, ["tar"], scratch => buildTool(tool, arch, scratch, from), dir => {
       if (sha256(readRegular(dir, name)) !== tool[arch]) throw new Error("SHA-256 mismatch for " + name);
       cliLibraries(join(dir, name), name, arch);
       for (const bottle of toolBottles(tool)) {
@@ -105,10 +106,10 @@ export const homebrewProfiles = cliTools.map<CommandProfile>(tool => ({
   setup: setup(tool.name, [tool]),
   path: arch => cliPath(tool.name, arch),
   matches: (target, arch) => target.sha256 === tool[arch],
-  bottle: {
+  resources: {
     note: "Homebrew " + tool.name + " " + cliRelease(tool.name),
     libraries: (file, arch) => cliLibraries(file, tool.name, arch),
     copyLicenses: (file, dest) => copyBottleLicenses(file, dest, toolBottles(tool)),
   },
-  verify: (_host, run, report, artifacts) => verifyCliTool(tool.name, run, report, artifacts),
+  verify: (_platform, run, report, artifacts) => verifyCliTool(tool.name, run, report, artifacts),
 }));

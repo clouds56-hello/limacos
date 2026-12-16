@@ -52,7 +52,7 @@ function probe(directory: string, plan: Plan, health: Health, window: boolean): 
 
 export function verifiedCli(plan: Plan): CliProgram {
   const executable = verifiedProgram(plan);
-  const libraries = matchCommand(plan.sha256, plan.arch)?.bottle?.libraries(plan.file!, plan.arch);
+  const libraries = matchCommand(plan.sha256, plan.arch, plan.file)?.resources?.libraries(plan.file!, plan.arch);
   return { executable, libraries };
 }
 
@@ -162,7 +162,7 @@ function direct(directory: string, target: Target, plan: Plan, transient: boolea
 
 export function payload(directory: string, target: Target, plan: Plan, health: Health, transient: boolean): Route {
   if (plan.runtime === "probe") return probe(directory, plan, health, target.suite === "counter");
-  if (!transient) matchCommand(plan.sha256, plan.arch)?.bottle?.copyLicenses(plan.file!, directory);
+  if (!transient) matchCommand(plan.sha256, plan.arch, plan.file)?.resources?.copyLicenses(plan.file!, directory);
   if (plan.vm) return vm(directory, plan);
   return direct(directory, target, plan, transient);
 }

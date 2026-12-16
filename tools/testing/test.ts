@@ -78,13 +78,13 @@ function runJobs(jobs: Job[], health: Health, { destination, verification, onSta
         }
       } else {
         const live = health.host === "x86_64" && !health.missing.aapt2.length;
-        const command = matchCommand(plan.sha256, arch);
+        const command = matchCommand(plan.sha256, arch, plan.file);
         if (command) {
           item.inputSha256 = plan.sha256;
           const run = (cwd: string, cases: string[][]) => plan.vm ? virtualCli(plan, cwd, cases, []).cases
             : native(launch =>
               cases.map(args => capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000)));
-          command.verify(health.host, run, item, dir);
+          command.verify({ host: health.host, arch }, run, item, dir);
         } else if (plan.vm) {
           verifyDarlingAapt((cwd, cases, outputs) => virtualCli(plan, cwd, cases, outputs),
             arch, item, dir, live, target.sha256!);

@@ -15,6 +15,7 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ffmpeg [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup <interpreters|python|node> [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup <cli-tools|tool-name> [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup signing [--from directory] [--json]
   bun mac.ts prepare <new-directory> [--arch both] [--cli-only]
@@ -38,7 +39,8 @@ export const help = `Build and test macOS and selected iOS applications on Linux
 Targets
   aapt2, counter, metal, ripgrep, ffmpeg, ffprobe, deephud, butterfly, a local Mach-O executable or a .app directory
   setup ffmpeg installs both ffmpeg and ffprobe from the macOS Homebrew bottles
-  cli-tools works with setup, deps, plan and test. Use an individual name to run or stage
+  Python (python or python3) and Node.js (node or nodejs) are available together as interpreters
+  interpreters and cli-tools work with setup, deps, plan and test. Use an individual name to run or stage
   ${cliNames.join(", ")}
   test also supports all (default), cli and hello (Intel fixtures)
 
@@ -70,6 +72,9 @@ Examples
   bun mac.ts run aapt2 --arch arm64 -- version
   bun mac.ts run ripgrep --vm --input ./recipes -- -n bundleId .
   bun mac.ts test cli-tools --arch both
+  bun mac.ts test interpreters --arch both
+  bun mac.ts run python -- -c 'import sys; print(sys.platform)'
+  bun mac.ts run node --vm -- -p 'process.arch'
   bun mac.ts run jq -- '.[]' data.json
   bun mac.ts test ffmpeg --arch both
   bun mac.ts run ffprobe -- -v error -show_streams sample.mp4

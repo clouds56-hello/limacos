@@ -1,11 +1,10 @@
-import {
-  lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync,
-} from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Arch } from "../core/platform";
 import { capture } from "../core/process";
 import { rewriteInstallNames } from "../packaging/install-names";
 import { obtain, type Asset } from "./download";
+import { readRegular } from "./installation";
 
 export type Bottle = Record<Arch, string> & {
   formula: string;
@@ -49,15 +48,6 @@ export function unpackBottle(
   };
 }
 
-export function readRegular(dir: string, name: string) {
-  const path = join(dir, name);
-  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ||
-      !lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error("Missing or invalid bottle file " + name);
-  }
-  return readFileSync(path);
-}
-
 export function writeBottleLicenses(dest: string, bottle: Bottle, read: (name: string) => Buffer) {
   const directory = join(dest, "licenses", bottle.formula);
   mkdirSync(directory, { recursive: true });
@@ -68,29 +58,6 @@ export function copyBottleLicenses(executable: string, dest: string, bottles: Bo
   for (const bottle of bottles) {
     const source = join(dirname(executable), "licenses", bottle.formula);
     writeBottleLicenses(dest, bottle, name => readRegular(source, name));
-  }
-}
-
-// Only publish a complete verified install. A failed offline setup can be
-// retried without leaving a partial target that looks like a cache hit.
-export function installBottles(
-  dest: string, tools: string[], build: (scratch: string) => string, verify: (target: string) => void,
-) {
-  if (lstatSync(dest, { throwIfNoEntry: false })) {
-    verify(dest);
-    return true;
-  }
-  const missing = tools.filter(tool => !Bun.which(tool));
-  if (missing.length) throw new Error("Bottle setup needs " + missing.join(", "));
-  mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
-  const scratch = mkdtempSync(join(dirname(dest), ".extract-"));
-  try {
-    const result = build(scratch);
-    verify(result);
-    renameSync(result, dest);
-    return false;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
   }
 }
 

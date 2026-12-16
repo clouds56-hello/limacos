@@ -7,7 +7,7 @@ import { chooseArch, requestedArch, targetArchitectures } from "../planning/arch
 import { diagnostic, forDisplay } from "../core/privacy";
 import { packaged, readBundle, root } from "../core/runtime";
 import { runNative, stage } from "../packaging/stage";
-import { cliNames, desktopProfile, installedProfile } from "../profiles/registry";
+import { desktopProfile, installedProfile, targetGroup } from "../profiles/registry";
 import { dependencies, preflight } from "../planning/dependencies";
 import { plan, type Job } from "../planning/plan";
 import type { Mode } from "../planning/runtime";
@@ -27,15 +27,16 @@ export async function targets(mode: Mode | "deps", input: string, values: Option
   const name = input ?? (mode === "test" ? (runtime === "darling" ? "aapt2" : cliOnly ? "cli" : "all") : "");
   if (!name) throw new Error("Provide an executable, a bundle or a built-in target");
   const group = mode === "test" && (name === "all" || name === "cli");
-  const tools = name === "cli-tools";
-  if (tools && (mode === "stage" || mode === "run")) throw new Error(mode + " needs one CLI name, such as jq");
+  const tools = targetGroup(name);
+  if (tools && (mode === "stage" || mode === "run")) {
+    throw new Error(mode + " needs one CLI name, such as " + tools[0]);
+  }
   if ((group || tools) && values.recipe) throw new Error("A recipe needs one target");
   const recipe = values.recipe ? readRecipe(values.recipe)
     : desktopProfile(name) ? readRecipe(join(root, "recipes", name + ".json")) : undefined;
   const host = hostArch();
   const requested = requestedArch(host, runtime, values.arch, values.vm);
-  const suites = tools ? cliNames
-    : group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name];
+  const suites = tools ?? (group ? (name === "all" ? ["aapt2", "counter", "hello"] : ["aapt2", "hello"]) : [name]);
   const inputs: { target: Target; arch: Arch }[] = [];
   for (const suite of suites) {
     const profile = installedProfile(suite);

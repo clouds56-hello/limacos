@@ -3,6 +3,7 @@ import type { Arch } from "../core/platform";
 import type { capture, Evidence } from "../core/process";
 import type { FFmpegCommand } from "./ffmpeg/bottles";
 import type { CliName } from "./homebrew/bottles";
+import type { Interpreter } from "./interpreters/releases";
 
 type InstalledApp = {
   name: string;
@@ -20,7 +21,7 @@ export type Setup = {
   install: (archs: Arch[], from?: string) => InstalledApp[] | Promise<InstalledApp[]>;
 };
 
-type Identity = { sha256?: string; inventory?: Awaited<ReturnType<typeof inspect>> };
+type Identity = { sha256?: string; file?: string; inventory?: Awaited<ReturnType<typeof inspect>> };
 
 type InstalledProfile = {
   setup: Setup;
@@ -30,19 +31,20 @@ type InstalledProfile = {
 
 export type Run = (cwd: string, cases: string[][]) => ReturnType<typeof capture>[];
 
-type BottleProfile = {
+type CommandResources = {
   note: string;
   libraries: (file: string, arch: Arch) => Record<string, Buffer> | undefined;
   copyLicenses: (file: string, destination: string) => void;
 };
 
 export type CommandProfile = InstalledProfile & {
-  verify: (host: Arch, run: Run, report: Evidence, artifacts?: string) => void;
+  verify: (platform: { host: Arch; arch: Arch }, run: Run, report: Evidence, artifacts?: string) => void;
   testRequirements?: (host: Arch) => string[];
 } & (
-  | { kind: "homebrew"; name: CliName; bottle: BottleProfile }
-  | { kind: "ffmpeg"; name: FFmpegCommand; bottle: BottleProfile }
-  | { kind: "ripgrep"; name: "ripgrep"; bottle?: never }
+  | { kind: "homebrew"; name: CliName; resources: CommandResources }
+  | { kind: "interpreter"; name: Interpreter; resources: CommandResources }
+  | { kind: "ffmpeg"; name: FFmpegCommand; resources: CommandResources }
+  | { kind: "ripgrep"; name: "ripgrep"; resources?: never }
 );
 
 export type DesktopProfile = InstalledProfile & {

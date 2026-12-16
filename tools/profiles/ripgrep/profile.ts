@@ -49,5 +49,5 @@ export const ripgrepProfile: CommandProfile = {
   path: arch => ripgrepPath("macos", arch),
   matches: (target, arch) => target.sha256 === builds.macos[arch].executable,
   testRequirements: host => existsSync(ripgrepPath("linux", host)) ? [] : ["Missing Linux reference. Run bun mac.ts setup ripgrep"],
-  verify: verifyRipgrep,
+  verify: ({ host }, run, report, artifacts) => verifyRipgrep(host, run, report, artifacts),
 };

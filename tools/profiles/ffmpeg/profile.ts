@@ -7,8 +7,9 @@ import { installation, verifyDarling } from "../../setup/darling";
 import { fileHash, runnerHome } from "../../setup/download";
 import { commands, ffmpegBottles, ffmpegRelease, type FFmpegCommand } from "./bottles";
 import {
-  bottleImports, copyBottleLicenses, installBottles, readRegular, relocateBottle, unpackBottle, writeBottleLicenses,
+  bottleImports, copyBottleLicenses, relocateBottle, unpackBottle, writeBottleLicenses,
 } from "../../setup/homebrew";
+import { installVerified, readRegular } from "../../setup/installation";
 import { signStaged } from "../../setup/signing";
 import { verifyFFmpeg } from "./checks";
 import type { CommandProfile, Setup } from "../types";
@@ -100,7 +101,7 @@ function verifyInstallation(directory: string, arch: Arch) {
 function setupFFmpeg(archs: Arch[], from?: string) {
   return archs.flatMap(arch => {
     const dest = dirname(ffmpegPath("ffmpeg", arch));
-    const reused = installBottles(dest, ["tar", "clang", "ld64.lld"],
+    const reused = installVerified(dest, ["tar", "clang", "ld64.lld"],
       scratch => buildFFmpeg(arch, scratch, from), directory => verifyInstallation(directory, arch));
     return commands.map(name => ({ name, release: ffmpegRelease, system: "macos", arch, reused, sha256: builds[arch][name] }));
   });
@@ -114,10 +115,10 @@ export const ffmpegProfiles = commands.map<CommandProfile>(name => ({
   setup,
   path: arch => ffmpegPath(name, arch),
   matches: (target, arch) => target.sha256 === builds[arch][name],
-  bottle: {
+  resources: {
     note: "Homebrew " + name + " " + ffmpegRelease + " with private libraries and a CoreMedia re-export",
     libraries: ffmpegLibraries,
     copyLicenses: copyFFmpegLicenses,
   },
-  verify: (_host, run, report, artifacts) => verifyFFmpeg(name, run, report, artifacts),
+  verify: (_platform, run, report, artifacts) => verifyFFmpeg(name, run, report, artifacts),
 }));

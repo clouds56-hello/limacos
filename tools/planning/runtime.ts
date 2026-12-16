@@ -29,7 +29,8 @@ export function selectRuntime({ target, arch, health, mode, options }: Request) 
   const flat = Boolean(info && "flat" in info && info.flat);
   const desktop = desktopProfile(recipe?.compatibility);
   const matchesProfile = desktop?.matches(target, arch);
-  const command = matchCommand(target.sha256, arch);
+  const command = matchCommand(target.sha256, arch, target.file);
+  const cliCommand = command?.kind === "homebrew" || command?.kind === "interpreter" ? command.name : undefined;
 
   // Reviewed targets can select a managed guest automatically. Other CLIs
   // and project windows require an explicit VM request.
@@ -47,7 +48,7 @@ export function selectRuntime({ target, arch, health, mode, options }: Request) 
 
   return {
     runtime, translator, platform, guest, managed, interactive, viewer, standalone,
-    known, selected, bundleId, flat, command, desktop, matchesProfile,
+    known, selected, bundleId, flat, command, cliCommand, desktop, matchesProfile,
   };
 }
 

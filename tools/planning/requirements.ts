@@ -37,11 +37,11 @@ function checkCommand(request: Request, route: Route, { missing, notes }: Diagno
   const { target, arch, health, mode, options: { recipe } } = request;
   const { command } = route;
   if (mode === "test" && !recipe && command?.testRequirements) missing.push(...command.testRequirements(health.host));
-  if (command?.bottle) {
-    notes.push(command.bottle.note);
+  if (command?.resources) {
+    notes.push(command.resources.note);
     try {
       if (!target.file) throw new Error("Missing " + command.name + " executable");
-      command.bottle.libraries(target.file, arch);
+      command.resources.libraries(target.file, arch);
     } catch (error) {
       missing.push(error instanceof Error ? error.message : String(error));
     }

@@ -13,7 +13,7 @@ export function prefixFor({ target, arch, mode, options }: Request, route: Route
   const { prefix, recipe } = options;
   if (mode === "test") {
     if (recipe?.compatibility || recipe?.window) return;
-    if (route.command?.kind === "homebrew" && !prefix) return;
+    if (route.cliCommand && !prefix) return;
   }
   if (prefix !== undefined) return resolve(prefix);
   const state = process.env.XDG_STATE_HOME || join(homedir(), ".local/state");

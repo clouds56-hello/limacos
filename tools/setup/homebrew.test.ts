@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporary } from "../core/process";
 import { ffmpegBottles } from "../profiles/ffmpeg/bottles";
-import { bottleAsset, bottleImports, installBottles, relocateBottle, unpackBottle } from "./homebrew";
+import { installVerified } from "./installation";
+import { bottleAsset, bottleImports, relocateBottle, unpackBottle } from "./homebrew";
 
 const runPath = 0x8000001c;
 const ffmpeg = ffmpegBottles[0];
@@ -68,13 +69,13 @@ test("bottle installations are published only after verification and verified ag
     const verify = (path: string) => {
       if (readFileSync(join(path, "tool"), "utf8") !== "verified") throw new Error("corrupt");
     };
-    expect(() => installBottles(dest, [], build, () => { throw new Error("incomplete"); })).toThrow("incomplete");
+    expect(() => installVerified(dest, [], build, () => { throw new Error("incomplete"); })).toThrow("incomplete");
     expect(readdirSync(dir)).toEqual([]);
-    expect(installBottles(dest, [], build, verify)).toBe(false);
+    expect(installVerified(dest, [], build, verify)).toBe(false);
     expect(readdirSync(dir)).toEqual(["target"]);
-    expect(installBottles(dest, [], () => { throw new Error("unexpected rebuild"); }, verify)).toBe(true);
+    expect(installVerified(dest, [], () => { throw new Error("unexpected rebuild"); }, verify)).toBe(true);
     writeFileSync(join(dest, "tool"), "changed");
-    expect(() => installBottles(dest, [], build, verify)).toThrow("corrupt");
+    expect(() => installVerified(dest, [], build, verify)).toThrow("corrupt");
     expect(readFileSync(join(dest, "tool"), "utf8")).toBe("changed");
   });
 });
