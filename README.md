@@ -301,6 +301,15 @@ bun mac.ts stage chromium --output ./dist/browser
 
 The editor test opens an empty file, waits for the insertion cursor, types `hello from macos 42`, presses Command+S and checks the saved bytes after shutdown. The browser test loads an offline HTML document in an app window, clicks a button and checks that JavaScript put the button's result, `42`, in the window title. It also checks that the button shrank and the page changed color. Each test requires two captured frames and a clean exit.
 
+After [setting up both CPUs](#test-both-desktop-architectures) on Intel Linux, run the four GUI tests together. Choose a new results directory. The second command checks both reports, the eight screenshots and the two saved files without starting another guest.
+
+```sh
+bun tests/verify.ts --chromium-apps ./results/editor-browser
+bun tests/verify.ts --chromium-apps --recheck ./results/editor-browser
+```
+
+Include `--chromium-apps` on both commands. The default [full suite](#verify-a-full-installation) requires all 92 jobs.
+
 Try both staged apps on a copy of the [offline example](examples/desktop/preview.html).
 
 ```sh

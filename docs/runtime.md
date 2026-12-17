@@ -106,6 +106,13 @@ To try both native apps on the same file, copy `examples/desktop/preview.html` i
 
 For both CPUs on Intel Linux add `--arch both --vm` to each setup command and `--arch both` to each test. Allow 8 GiB of guest RAM and at least 4 GiB of temporary disk per job. Use `bun mac.ts run vscode --vm` or `bun mac.ts run chromium --vm` to open a fresh ARM64 session. The viewer accepts no app arguments or file transfers.
 
+To verify just VS Code and Chromium on both CPUs, choose a new results directory. The first command runs all four GUI interactions. The second checks the saved files and screenshots offline. Keep `--chromium-apps` on both commands. The default full suite requires all 92 jobs.
+
+```sh
+bun tests/verify.ts --chromium-apps ./results/editor-browser
+bun tests/verify.ts --chromium-apps --recheck ./results/editor-browser
+```
+
 Allow several minutes for these ARM64 windows to draw. **Waiting for app content** means the guest window has appeared but the controls have yet to draw. The viewer shows progress for up to five minutes after the first blank frame. In one test the editor stayed blank and ignored keyboard input. If that persists for several minutes after progress disappears, close the disposable viewer and start a new session. If the translated editor reports that the window is unresponsive during startup or shutdown, try **Keep Waiting**. Use Super+Q in the app to quit. Chromium may require holding the keys for several seconds. Once the app window disappears the viewer shows a shutdown timer. Allow up to eight minutes for the emulated browser to exit and three minutes for the editor. Closing the viewer itself discards the session and returns 130.
 
 ## Python and Node.js

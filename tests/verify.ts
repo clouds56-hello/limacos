@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { isChromiumApp, releases as desktopReleases } from "../tools/profiles/chromium/releases";
+import { chromiumApps, isChromiumApp, releases as desktopReleases } from "../tools/profiles/chromium/releases";
 import { typedText } from "../tools/profiles/chromium/interaction";
 import { cliTools } from "../tools/profiles/homebrew/bottles";
 import { cliTool } from "../tools/profiles/homebrew/profile";
@@ -175,11 +175,11 @@ export function recheckReport(name: Workload, directory: string, entry?: Entry) 
   return entry.report;
 }
 
-function recheck(directory: string) {
+function recheck(directory: string, names: readonly Workload[]) {
   const summary: Summary = JSON.parse(readFileSync(join(directory, "summary.json"), "utf8"));
-  assert.deepEqual(Object.keys(summary).sort(), Object.keys(workloads).sort(), "Unexpected or missing workloads");
+  assert.deepEqual(Object.keys(summary).sort(), [...names].sort(), "Unexpected or missing workloads");
   const paths = new Set<string>();
-  for (const name of Object.keys(workloads) as Workload[]) {
+  for (const name of names) {
     const entry = summary[name];
     if (entry?.report) assert.ok(!paths.has(entry.report), "Repeated report for " + name);
     paths.add(recheckReport(name, directory, entry));
@@ -187,12 +187,12 @@ function recheck(directory: string) {
   return totals(summary, "rechecked");
 }
 
-function verify(destination: string) {
-  if (process.platform !== "linux" || process.arch !== "x64") throw new Error("The full suite requires x86_64 Linux");
+function verify(destination: string, names: readonly Workload[]) {
+  if (process.platform !== "linux" || process.arch !== "x64") throw new Error("These checks require x86_64 Linux");
   const directory = resolve(destination);
   if (!mkdirSync(directory, { recursive: true, mode: 0o700 })) throw new Error("Choose a new results directory");
   const summary: Summary = {};
-  for (const name of Object.keys(workloads) as Workload[]) {
+  for (const name of names) {
     console.log("Checking " + name);
     let saved: string | undefined;
     try {
@@ -221,12 +221,14 @@ function verify(destination: string) {
 if (import.meta.main) {
   try {
     const args = process.argv.slice(2);
-    const saved = args[0] === "--recheck";
-    if (saved) args.shift();
-    if (args.length !== 1 || !args[0] || args[0].startsWith("-")) {
-      throw new Error("Expected bun tests/verify.ts [--recheck] <results-directory>");
+    const directory = args.pop();
+    if (!directory || directory.startsWith("-") || new Set(args).size !== args.length ||
+        args.some(arg => arg !== "--recheck" && arg !== "--chromium-apps")) {
+      throw new Error("Expected bun tests/verify.ts [--chromium-apps] [--recheck] <results-directory>");
     }
-    process.exitCode = saved ? recheck(args[0]) : verify(args[0]);
+    // Never infer a smaller suite from an incomplete summary.
+    const names = args.includes("--chromium-apps") ? chromiumApps : Object.keys(workloads) as Workload[];
+    process.exitCode = args.includes("--recheck") ? recheck(directory, names) : verify(directory, names);
   } catch (error) {
     console.error(diagnostic(error instanceof Error ? error.message : String(error)));
     process.exitCode = 2;
