@@ -37,10 +37,18 @@ test.skipIf(!Bun.which("magick"))("real Butterfly frames distinguish the toolbar
     expect(r.exitCode).toBe(0);
     return { width: 800, height: 600, pixels: r.stdout };
   }
-  const home = load("templates"), blank = load("canvas"), mark = load("stroke"), undo = load("undo");
+  const home = load("templates"), plain = load("plain"), blank = load("canvas"), mark = load("stroke"), undo = load("undo");
   expect(templates(home)).toBe(true);
   expect(templates(blank)).toBe(false);
   expect(editor(home)).toBe(false);
+  expect(editor(plain) && !pen(plain)).toBe(true);
+  // During the slide into the editor the left edge of the pen button
+  // can still be to the right of the worker's click at x=482.
+  for (let y = 0; y < plain.height; ++y) {
+    const row = 3 * y * plain.width;
+    plain.pixels.copyWithin(row + 3 * 27, row, row + 3 * (plain.width - 27));
+  }
+  expect(editor(plain)).toBe(false);
   expect(editor(blank) && pen(blank)).toBe(true);
   expect(drawn(blank)).toBe(false);
   expect(drawn(mark)).toBe(true);

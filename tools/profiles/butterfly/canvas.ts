@@ -28,7 +28,9 @@ export function templates(image: Image) {
 }
 
 export function editor(image: Image) {
-  return sized(image) && dark(image, 80, 22, 140, 34) > 75 && (pen(image) || dark(image, 450, 10, 60, 55) > 30) &&
+  // The page slides in from the right. Before selecting the pen, wait
+  // for its icon to reach the click target at (482, 42).
+  return sized(image) && dark(image, 80, 22, 140, 34) > 75 && (pen(image) || dark(image, 475, 30, 18, 20) > 45) &&
     dark(image, 460, 546, 70, 39) > 40 && dark(image, 160, 148, 500, 320) === 0;
 }
 
