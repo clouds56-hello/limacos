@@ -1,8 +1,27 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { evidence, temporary } from "../core/process";
 import { checkRecipe, readRecipe } from "./recipe";
+
+test("only the default managed recipe timeout includes Darling startup and shutdown", () => {
+  const check = { name: "default", args: ["-e", "process.exit(0)"], exit: 0 };
+  const recipe = { id: "timeouts", checks: [check, { ...check, name: "explicit", timeoutMs: 12_345 }] };
+  const spawn = spyOn(Bun, "spawnSync");
+  try {
+    for (const managed of [false, true]) {
+      checkRecipe(recipe, { cmd: [process.execPath], env: {}, managed }, evidence());
+    }
+    expect(spawn.mock.calls.map(([options]) => (options as { timeout?: number }).timeout))
+      .toEqual([15_000, 12_345, 15_000 + 120_000 + 20_000, 12_345]);
+  } finally {
+    spawn.mockRestore();
+  }
+  checkRecipe(recipe, (_, cases, timeouts) => {
+    expect(timeouts).toEqual([15_000, 12_345]);
+    return cases.map(() => ({ status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }));
+  }, evidence());
+});
 
 test("text fixtures and exact output checks use byte equality in native and batched recipes", () => {
   temporary(dir => {

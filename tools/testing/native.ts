@@ -2,16 +2,15 @@ import { lstatSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { capture } from "../core/process";
-import type { Launch } from "../profiles/recipe";
 
-export type NativeLaunch = Launch & { managed: boolean };
+export type NativeLaunch = { cmd: string[]; input?: Buffer; env: NodeJS.ProcessEnv; managed?: boolean };
 
-// The built-in checks allow a minute for a command. A managed launch also
-// has to initialize and shut down Darling. Account for the Rust supervisor's
-// two deadlines so a slow first launch can finish populating its prefix.
-export function captureNative(launch: NativeLaunch, cwd: string, args: string[] = []) {
+// Only the default budget includes the Rust supervisor's two deadlines.
+// An explicit recipe timeout still limits the entire invocation.
+export function captureNative(launch: NativeLaunch, cwd: string, args: string[] = [],
+  { defaultMs = 60_000, timeoutMs }: { defaultMs?: number; timeoutMs?: number } = {}) {
   const overhead = launch.managed ? 120_000 + 20_000 : 0;
-  return capture([...launch.cmd, ...args], cwd, launch.env, launch.input, 60_000 + overhead);
+  return capture([...launch.cmd, ...args], cwd, launch.env, launch.input, timeoutMs ?? defaultMs + overhead);
 }
 
 // A timeout can terminate the Rust supervisor before its shutdown step.

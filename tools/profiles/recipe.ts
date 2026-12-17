@@ -3,9 +3,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resourceName } from "../build/app";
 import { sha256 } from "../build/probe";
-import { capture, temporary, type Evidence } from "../core/process";
+import { temporary, type Evidence } from "../core/process";
 import { diagnostic } from "../core/privacy";
 import { isChromiumApp, type ChromiumApp } from "./chromium/releases";
+import { captureNative, type NativeLaunch } from "../testing/native";
 import { windowTest, type WindowTest } from "../testing/window";
 
 type Check = {
@@ -118,12 +119,13 @@ export function readRecipe(path: string): Recipe {
   return recipe as Recipe;
 }
 
-export type Launch = { cmd: string[]; input?: Buffer; env: NodeJS.ProcessEnv };
-type Batch = (cwd: string, args: string[][], timeouts: number[]) => ReturnType<typeof capture>[];
+export type Launch = NativeLaunch;
+type Batch = (cwd: string, args: string[][], timeouts: number[]) => ReturnType<typeof captureNative>[];
 
 export function checkRecipe(recipe: Recipe, launch: Launch | Batch, report: Evidence, artifacts?: string) {
   assert.ok(recipe.checks?.length, "This recipe only describes a manual test");
   const checks = recipe.checks;
+  const defaultMs = 15_000;
   temporary(cwd => {
     // Materialize all inputs before running a guest. Only regular files can
     // be created in this fresh directory, including for a VM batch.
@@ -134,11 +136,11 @@ export function checkRecipe(recipe: Recipe, launch: Launch | Batch, report: Evid
       writeFileSync(path, content, { flag: "wx", mode: 0o600 });
     }
     const batch = typeof launch === "function"
-      ? launch(cwd, checks.map(check => check.args), checks.map(check => check.timeoutMs ?? 15_000)) : undefined;
+      ? launch(cwd, checks.map(check => check.args), checks.map(check => check.timeoutMs ?? defaultMs)) : undefined;
     if (batch) assert.equal(batch.length, checks.length, "Missing recipe results");
     for (const [index, check] of checks.entries()) {
       const r = typeof launch === "function" ? batch![index]
-        : capture([...launch.cmd, ...check.args], cwd, launch.env, launch.input, check.timeoutMs);
+        : captureNative(launch, cwd, check.args, { defaultMs, timeoutMs: check.timeoutMs });
       for (const stream of ["stdout", "stderr"] as const) {
         const file = (index + 1) + "." + stream;
         // Match the original bytes below, then publish only sanitized text.
