@@ -319,7 +319,7 @@ Choose **Show result**. [The page turns green and shows **6 × 7 = 42**](tests/e
 
 The keyboard test disables installed extensions. A separate [launch test](tests/verify-launch.ts) loads a [local extension](tests/fixtures/vscode) and runs its command to edit and save a document. For [extension tests](https://code.visualstudio.com/api/working-with-extensions/testing-extension) in the native editor, use `--extensionDevelopmentPath` and `--extensionTestsPath` after `--`. Existing paths resolve from your working directory.
 
-One ARM64 editor session stayed blank until we restarted the guest. Extension startup under emulation is also intermittent. We saw a failure to load an optional Copilot module. Accounts, marketplace extensions, capture devices and external sites remain unverified. See the [compatibility notes](docs/feasibility.md#vs-code-and-chromium).
+We saw one early exit in native Chromium. Eight fresh launches passed afterwards. One ARM64 editor session stayed blank until we restarted the guest. Under emulation, the extension host sometimes fails to start and the editor can take several minutes to quit. We saw a failure to load an optional Copilot module. Accounts, marketplace extensions, capture devices and external sites remain unverified. See the [compatibility notes](docs/feasibility.md#vs-code-and-chromium).
 
 For a local, noninteractive browser check, run the staged Intel browser on a virtual display. Even in headless mode the macOS build initializes AppKit. The output includes `<p>42</p>`.
 
