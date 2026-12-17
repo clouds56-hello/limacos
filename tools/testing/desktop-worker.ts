@@ -9,7 +9,9 @@ import { packFrame, readWindow, toPng, type Frame } from "./frame";
 import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "../profiles/deephud/timer";
 import { discardPrompt, drawn, editor, pen, stroke, templates } from "../profiles/butterfly/canvas";
 import { isChromiumApp } from "../profiles/chromium/releases";
-import { checkEditor, control, extensionDocument, fixture, keepWaiting, modifiedTab, titles, typedText } from "../profiles/chromium/interaction";
+import {
+  checkEditor, chromiumExit, control, extensionDocument, fixture, keepWaiting, modifiedTab, titles, typedText,
+} from "../profiles/chromium/interaction";
 import { matchesWindow, windowPattern, windowTest } from "./window";
 
 const cwd = process.cwd();
@@ -168,10 +170,17 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
 
     const screen = () => readWindow(command(["xwd", "-root", "-silent"]));
     const waitForQuit = async () => {
+      const wait = (ms: number) => Promise.race([
+        app.exited,
+        new Promise<null>(resolve => setTimeout(() => resolve(null), ms).unref()),
+      ]);
       // Native status includes up to 20 seconds for Darling shutdown.
       const timeout = translated ? (browser === "vscode" ? 180_000 : 90_000) : 35_000;
-      const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), timeout).unref());
-      const stopped = Promise.race([app.exited, deadline]);
+      const stopped = translated && browser === "chromium" ? chromiumExit(wait, () => {
+        // The title changed after the click. Check the original X11 ID.
+        const ids = command(["xdotool", "search", "--onlyvisible", "--name", ""]);
+        return ids.toString().trim().split("\n").includes(id);
+      }) : wait(timeout);
       if (translated && browser === "vscode") {
         // The sheet can outlive the editor window. Act on the private
         // display only while quitting, keeping the original exit deadline.
@@ -183,7 +192,9 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
           }
         }
       }
-      assert.equal(await stopped, 0, name + " did not quit cleanly");
+      const status = await stopped;
+      if (status === null) throw new Error(name + " did not quit within " + timeout / 1000 + " seconds");
+      assert.equal(status, 0, name + " did not quit cleanly");
     };
     if (browser) {
       const code = browser === "vscode";

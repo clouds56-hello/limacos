@@ -5,7 +5,7 @@ import { temporary } from "../../core/process";
 import { root } from "../../core/runtime";
 import { waitingButtonOnQuit } from "../../testing/desktop-worker";
 import type { Frame } from "../../testing/frame";
-import { control, extensionDocument, extensionProject, fixture, keepWaiting, modifiedTab } from "./interaction";
+import { chromiumExit, control, extensionDocument, extensionProject, fixture, keepWaiting, modifiedTab } from "./interaction";
 import type { ChromiumApp } from "./releases";
 
 function captured(app: ChromiumApp, name: string, guest = false): Frame {
@@ -42,6 +42,28 @@ test("the desktop interaction checks reject empty frames and other viewport size
     expect(control({ ...frame, width: 1200 }, app, true)).toBeUndefined();
     expect(control({ ...frame, pixels: Buffer.alloc(0) }, app, false)).toBeUndefined();
   }
+});
+
+test("only a closed Chromium window gets more time and its exit status is preserved", async () => {
+  const budgets: number[] = [];
+  const run = (visible: boolean, ...results: (number | null)[]) => {
+    budgets.length = 0;
+    return chromiumExit(async ms => {
+      budgets.push(ms);
+      return results.shift() ?? null;
+    }, () => visible);
+  };
+  expect(await run(true, 0)).toBe(0);
+  expect(budgets).toEqual([90_000]);
+  expect(await run(false, 1)).toBe(1);
+  expect(budgets).toEqual([90_000]);
+  await expect(run(true, null, 0)).rejects.toThrow("still visible");
+  expect(budgets).toEqual([90_000]);
+  expect(await run(false, null, 0)).toBe(0);
+  expect(budgets).toEqual([90_000, 390_000]);
+  expect(await run(false, null, 9)).toBe(9);
+  await expect(run(false, null, null)).rejects.toThrow("did not exit");
+  expect(budgets).toEqual([90_000, 390_000]);
 });
 
 test.skipIf(!Bun.which("magick"))("real app frames distinguish the editor and the button before and after input", () => {

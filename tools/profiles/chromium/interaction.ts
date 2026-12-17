@@ -153,6 +153,24 @@ export function checkEditor() {
   return readFileSync("demo.txt", "utf8") === typedText;
 }
 
+// Under emulation Chromium's helpers can keep running for several minutes
+// after the window closes. Keep the usual 90-second limit for a visible
+// window and spend at most eight minutes in total waiting for the process.
+export async function chromiumExit(
+  wait: (milliseconds: number) => Promise<number | null>, visible: () => boolean,
+) {
+  const close = 90_000;
+  const started = performance.now();
+  const status = await wait(close);
+  if (status !== null) return status;
+  if (visible()) throw new Error("Chromium window still visible 90 seconds after Command-Q");
+  // Charge the X11 query against the same deadline.
+  const elapsed = Math.max(close, Math.ceil(performance.now() - started));
+  const final = await wait(Math.max(0, 480_000 - elapsed));
+  if (final === null) throw new Error("Chromium closed its window but did not exit within eight minutes of Command-Q");
+  return final;
+}
+
 // On the translated display the title can change several seconds before
 // the editor repaints. Track the tab's horizontal modified indicator too.
 export function modifiedTab(frame: Frame) {
