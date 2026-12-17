@@ -125,6 +125,9 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
   const steps = phase === "window" || flutter ? windowTest(JSON.parse(cmd.shift()!)) : undefined;
   const browser = isChromiumApp(phase) ? phase : undefined;
   const workload = translated && phase === "extension" ? phase : browser;
+  // Each frame or tray query starts an emulated process. Give Chromium
+  // and DeepHUD time to paint between probes in the guest.
+  const pollMs = translated && (workload || phase === "first" || reopen) ? 1500 : 200;
   const name = workload ? titles[workload] : steps?.title ?? (butterfly ? "Linwood Butterfly" : "DeepHUD");
   const expected = translated ? cmd[1] === "exec" : cmd[1] === "--source" && cmd.at(-1) === "--";
   if (!process.env.DISPLAY || !process.env.DBUS_SESSION_BUS_ADDRESS || !expected) {
@@ -148,7 +151,7 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       } catch (error) {
         last = String(error);
       }
-      await Bun.sleep(translated && workload ? 1500 : 200);
+      await Bun.sleep(pollMs);
     } while (performance.now() < deadline);
     throw new Error("Timed out waiting for " + message + (last ? ". " + last : ""));
   }
