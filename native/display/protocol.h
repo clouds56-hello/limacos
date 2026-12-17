@@ -5,15 +5,15 @@
 #include <stdint.h>
 
 enum {
-    FRAME_MAGIC = 0x3157524d, // MRW1
-    MAX_WIDTH = 1280, MAX_HEIGHT = 800,
-    REQUEST = 1, MOVE, PRESS, RELEASE, KEY_DOWN, KEY_UP, RESET_INPUT,
+  FRAME_MAGIC = 0x3157524d, // MRW1
+  MAX_WIDTH = 1280, MAX_HEIGHT = 800,
+  REQUEST = 1, MOVE, PRESS, RELEASE, KEY_DOWN, KEY_UP, RESET_INPUT,
 };
 
 typedef struct {
-    uint32_t magic, width, height, bytes;
+  uint32_t magic, width, height, bytes;
 } FrameHeader;
 
 typedef struct {
-    uint32_t type, x, y, code;
+  uint32_t type, x, y, code;
 } InputEvent;
