@@ -158,3 +158,28 @@ export function checkEditor() {
 export function modifiedTab(frame: Frame) {
   return frame.pixels.includes(tabStripe);
 }
+
+// The translated editor can put up a sheet while its renderer is quitting.
+// Compare both "The window is not responding" and "Keep Waiting" from
+// tests/evidence/vscode/waiting.png, excluding the animated focus ring.
+const warningTip = Buffer.from("ececec848200848200848200ececec", "hex");
+const waitingText = "37797662ad1f7d393227ca2324e314d719efb9b48e6f7f8dcae3d427ea2ea332";
+
+export function keepWaiting({ width, height, pixels }: Frame) {
+  if (width !== 1280 || height !== 800 || pixels.length !== width * height * 3) return;
+  for (let i = pixels.indexOf(warningTip); i >= 0; i = pixels.indexOf(warningTip, i + 1)) {
+    if (i % 3) continue;
+    const tip = i + 3;
+    const x = (tip / 3) % width;
+    const y = Math.floor(tip / 3 / width);
+    if (x + 278 > width || y < 17 || y + 82 > height) continue;
+    const hash = new Bun.CryptoHasher("sha256");
+    for (const [left, top, w, h] of [[50, -17, 228, 18], [68, 67, 92, 15]]) {
+      for (let row = 0; row < h; row++) {
+        const start = tip + 3 * (left + (top + row) * width);
+        hash.update(pixels.subarray(start, start + 3 * w));
+      }
+    }
+    if (hash.digest("hex") === waitingText) return { x: x + 112, y: y + 74 };
+  }
+}

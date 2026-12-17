@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { temporary } from "../../core/process";
 import { root } from "../../core/runtime";
 import type { Frame } from "../../testing/frame";
-import { control, extensionDocument, extensionProject, fixture, modifiedTab } from "./interaction";
+import { control, extensionDocument, extensionProject, fixture, keepWaiting, modifiedTab } from "./interaction";
 import type { ChromiumApp } from "./releases";
 
 function captured(app: ChromiumApp, name: string): Frame {
@@ -75,4 +75,20 @@ test("detects the continuous border of a modified editor tab", () => {
   expect(modifiedTab(frame)).toBeFalse();
   frame.pixels.fill(Buffer.from([0xff, 0x89, 0x54]), 60, 120);
   expect(modifiedTab(frame)).toBeTrue();
+});
+
+test.skipIf(!Bun.which("magick"))("only select Keep Waiting on the matching editor sheet", () => {
+  const frame = captured("vscode", "waiting");
+  expect(keepWaiting(frame)).toEqual({ x: 524, y: 106 });
+  const shifted = Buffer.alloc(frame.pixels.length);
+  frame.pixels.copy(shifted, 3 * (frame.width * 22 + 40));
+  expect(keepWaiting({ ...frame, pixels: shifted })).toEqual({ x: 564, y: 128 });
+  for (const [x, y] of [[512, 106], [500, 23]]) {
+    const pixels = Buffer.from(frame.pixels);
+    pixels[3 * (frame.width * y + x)] ^= 255;
+    expect(keepWaiting({ ...frame, pixels })).toBeUndefined();
+  }
+  expect(keepWaiting(captured("vscode", "typed"))).toBeUndefined();
+  expect(keepWaiting({ ...frame, height: 600 })).toBeUndefined();
+  expect(keepWaiting({ ...frame, pixels: Buffer.alloc(0) })).toBeUndefined();
 });

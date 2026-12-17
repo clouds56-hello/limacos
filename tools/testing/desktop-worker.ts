@@ -9,7 +9,7 @@ import { packFrame, readWindow, toPng, type Frame } from "./frame";
 import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "../profiles/deephud/timer";
 import { discardPrompt, drawn, editor, pen, stroke, templates } from "../profiles/butterfly/canvas";
 import { isChromiumApp } from "../profiles/chromium/releases";
-import { checkEditor, control, extensionDocument, fixture, modifiedTab, titles, typedText } from "../profiles/chromium/interaction";
+import { checkEditor, control, extensionDocument, fixture, keepWaiting, modifiedTab, titles, typedText } from "../profiles/chromium/interaction";
 import { matchesWindow, windowPattern, windowTest } from "./window";
 
 const cwd = process.cwd();
@@ -150,17 +150,28 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       "sleep", butterfly || flutter ? "0.23" : "0.08", "click", "1", "sleep", "0.2", "mousemove",
       ...(butterfly ? ["--window", id, "660", "160"] : ["100", "400"])]);
 
+    const screen = () => readWindow(command(["xwd", "-root", "-silent"]));
     const waitForQuit = async () => {
       // Native status includes up to 20 seconds for Darling shutdown.
       const timeout = translated ? (browser === "vscode" ? 180_000 : 90_000) : 35_000;
       const deadline = new Promise<number>(resolve => setTimeout(() => resolve(-1), timeout).unref());
-      const status = await Promise.race([app.exited, deadline]);
-      assert.equal(status, 0, name + " did not quit cleanly");
+      const stopped = Promise.race([app.exited, deadline]);
+      if (translated && browser === "vscode") {
+        // The sheet can outlive the editor window. Act on the private
+        // display only while quitting, keeping the original exit deadline.
+        const tick = () => new Promise<void>(resolve => setTimeout(resolve, 9_000).unref());
+        while (await Promise.race([stopped, tick()]) === undefined) {
+          const point = keepWaiting(screen());
+          if (point && app.exitCode === null && !app.signalCode) {
+            command(["xdotool", "mousemove", String(point.x), String(point.y), "click", "1"]);
+          }
+        }
+      }
+      assert.equal(await stopped, 0, name + " did not quit cleanly");
     };
     if (browser) {
       const code = browser === "vscode";
       const keys = (...args: string[]) => command(["xdotool", ...args]);
-      const screen = () => readWindow(command(["xwd", "-root", "-silent"]));
       if (code) keys("windowfocus", id);
       const { before, point } = await until(code ? "the editor cursor on the first line" : "the JavaScript button", () => {
         const before = screen();
