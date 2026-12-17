@@ -8,7 +8,7 @@ import { architectures, hostArch, probeDir } from "../tools/core/platform";
 import { diagnostic } from "../tools/core/privacy";
 import { temporary } from "../tools/core/process";
 import { root, sha256 } from "../tools/core/runtime";
-import { extensionProject } from "../tools/profiles/chromium/interaction";
+import { extensionDocument, extensionProject } from "../tools/profiles/chromium/interaction";
 import { codeRevision, releases } from "../tools/profiles/chromium/releases";
 import { readTotals, totals } from "../tools/profiles/interpreters/checks";
 import { installation, verifyDarling } from "../tools/setup/darling";
@@ -222,11 +222,11 @@ function verifyChromiumApps(work: string, stage: ReturnType<typeof makeStager>) 
   assert.equal(chrome.stdout.toString().trim(), "Chromium " + releases.chromium.version);
   // This combination of switches used to open a second document through
   // AppKit and leave Chromium running after it printed the correct HTML.
-  const dom = browser.runOnDisplay(work, [
+  const dump = (page: string) => browser.runOnDisplay(work, [
     "--headless", "--dump-dom", "--disable-extensions", "--disable-sync", "--host-resolver-rules=MAP * ~NOTFOUND",
-    "data:text/html,<p>pending</p><script>document.querySelector('p').textContent=6*7</script>"]);
-  assert.match(dom.stdout.toString(), /<p>42<\/p>/);
-  browser.discard();
+    page]).stdout.toString();
+  const dom = dump("data:text/html,<p>pending</p><script>document.querySelector('p').textContent=6*7</script>");
+  assert.match(dom, /<p>42<\/p>/);
 
   const code = stage("vscode", "editor", options);
   const native = ["--prefix", join(work, "editor"), "--"];
@@ -242,13 +242,19 @@ function verifyChromiumApps(work: string, stage: ReturnType<typeof makeStager>) 
   // opens its own document, edits it through VS Code and saves it to disk.
   code.runOnDisplay(work, ["--disable-extensions", "--extensionDevelopmentPath=" + project,
     "--extensionTestsPath", project + "/suite.js"]);
-  assert.equal(readFileSync(saved, "utf8"), ["darwin", process.arch, releases.vscode.version, 42].join(" "));
+  const expected = ["darwin", process.arch, releases.vscode.version, 42].join(" ");
+  assert.equal(readFileSync(saved, "utf8"), expected);
+  // Reopen the saved document by its relative path in the other macOS app.
+  const rendered = dump("./" + extensionDocument);
+  assert.equal(/<pre\b[^>]*>([^<]+)<\/pre>/.exec(rendered)?.[1], expected, "Chromium did not render the editor's file");
+  browser.discard();
+
   const script = join(code.moved, hostArch(), "app", releases.vscode.title + ".app/Contents/Resources/app/out/cli.js");
   writeFileSync(script, "changed");
   code.run(["--verify"], 2);
   code.run([...native, "--version"], 2);
   code.discard();
-  console.log("Verified Chromium DOM, VS Code CLI and extension save, and rejection of a changed editor script");
+  console.log("Verified Chromium DOM, VS Code CLI, extension save, shared document and rejection of a changed editor script");
 }
 
 function verify(work: string, flags: string[]) {
