@@ -21,15 +21,6 @@ static void fail(const char *what) {
   exit(1);
 }
 
-// A window can be destroyed between any two X requests. Let the session
-// worker collect the actual app exit status in that case.
-static int xerror(Display *d, XErrorEvent *event) {
-  (void)d;
-  if (event->error_code == BadWindow || event->error_code == BadDrawable) _exit(0);
-  fail("X request failed");
-  return 0;
-}
-
 static void send_bytes(const void *data, size_t left) {
   const unsigned char *p = data;
   while (left) {
@@ -41,6 +32,23 @@ static void send_bytes(const void *data, size_t left) {
   }
 }
 
+// The app can take minutes to exit after its last window disappears.
+// The host can stop displaying the final frame while the supervisor waits.
+static _Noreturn void window_closed(void) {
+  const FrameHeader header = { .magic = WINDOW_CLOSED };
+  send_bytes(&header, sizeof(header));
+  _exit(0);
+}
+
+// A window can be destroyed between any two X requests. Let the session
+// worker collect the actual app exit status in that case.
+static int xerror(Display *d, XErrorEvent *event) {
+  (void)d;
+  if (event->error_code == BadWindow || event->error_code == BadDrawable) window_closed();
+  fail("X request failed");
+  return 0;
+}
+
 // Xvfb has no window manager. An app can move its main window partly off
 // screen during a drag or resize. Keep the whole client area accessible to
 // both XGetImage and the window-relative pointer events.
@@ -50,7 +58,7 @@ static void locate(XWindowAttributes *attr, int *x, int *y) {
     if (!XGetWindowAttributes(display, window, attr) || attr->depth != 24 ||
       attr->width <= 0 || attr->width > MAX_WIDTH || attr->height <= 0 || attr->height > MAX_HEIGHT)
       fail("unsupported window bounds or depth");
-    if (attr->map_state != IsViewable) exit(0);
+    if (attr->map_state != IsViewable) window_closed();
     if (!XTranslateCoordinates(display, window, attr->root, 0, 0, x, y, &child))
       fail("cannot locate window on private display");
     int right = MAX_WIDTH - attr->width, bottom = MAX_HEIGHT - attr->height;

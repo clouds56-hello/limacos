@@ -6,6 +6,7 @@
 
 enum {
   FRAME_MAGIC = 0x3157524d, // MRW1
+  WINDOW_CLOSED = 0x3143524d, // MRC1, header only with zero dimensions and length
   MAX_WIDTH = 1280, MAX_HEIGHT = 800,
   REQUEST = 1, MOVE, PRESS, RELEASE, KEY_DOWN, KEY_UP, RESET_INPUT,
 };

@@ -57,10 +57,21 @@ test.skipIf(!available)("the Qt viewer accepts fragmented pixels and rejects mal
       'writeSync(1, data.subarray(3));',
       'const request = Buffer.alloc(16);',
       'if (readSync(0, request, 0, 16, null) !== 16 || request.readUInt32LE() !== 1) process.exit(5);',
+      'const tail = readFileSync("ending");',
+      'if (tail.length) {',
+      '  writeSync(1, tail.subarray(0, 5));',
+      '  await Bun.sleep(25);',
+      '  writeSync(1, tail.subarray(5));',
+      '  await Bun.sleep(120);',
+      '  if (process.argv.includes("--error")) process.exit(6);',
+      '}',
     ].join("\n"));
-    const send = (data: Buffer) => {
+    const send = (data: Buffer, ending: Buffer = Buffer.alloc(0), error = false) => {
       writeFileSync(join(stage, "frame"), data);
-      const result = Bun.spawnSync([viewer, "Test", process.execPath, "fixture.ts", "-display", "none"], {
+      writeFileSync(join(stage, "ending"), ending);
+      const cmd = [viewer, "Test", process.execPath, "fixture.ts", "-display", "none"];
+      if (error) cmd.push("--error");
+      const result = Bun.spawnSync(cmd, {
         cwd: stage, env: { PATH: process.env.PATH, HOME: stage, QT_QPA_PLATFORM: "offscreen",
           DISPLAY: ":9901", WAYLAND_DISPLAY: "unavailable", XAUTHORITY: "private" },
         stdin: "ignore", stderr: "pipe", timeout: 5000,
@@ -74,6 +85,18 @@ test.skipIf(!available)("the Qt viewer accepts fragmented pixels and rejects mal
     };
     const frame = Buffer.from("4d5257310200000001000000080000001020300040506000", "hex");
     expect(send(frame).exitCode).toBe(0);
+    // A closed window is a display event. A subsequent VM error must
+    // still fail, and the terminal header cannot contain pixel data.
+    const closed = Buffer.alloc(16);
+    closed.write("MRC1");
+    expect(send(frame, closed).exitCode).toBe(0);
+    expect(send(frame, closed, true).exitCode).toBe(1);
+    expect(send(frame, Buffer.concat([closed, frame])).exitCode).toBe(1);
+    for (const offset of [4, 8, 12]) {
+      const malformed = Buffer.from(closed);
+      malformed.writeUInt32LE(1, offset);
+      expect(send(frame, malformed).exitCode).toBe(1);
+    }
     // A blank startup image must allow another frame request before
     // the viewer has allocated a visible screen for pointer input.
     const empty = Buffer.from(frame);

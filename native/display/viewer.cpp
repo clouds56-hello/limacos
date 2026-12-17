@@ -19,6 +19,7 @@
 #include <cstring>
 
 class Viewer final : public QWidget {
+  const QSize statusSize{460, 202};
   QProcess vm;
   const QString title;
   QTimer refresh, loading;
@@ -27,6 +28,7 @@ class Viewer final : public QWidget {
   QImage screen;
   QString progress = "Booting ARM64 Linux";
   bool awaiting = true;
+  bool quitting = false;
   bool stopped = false;
 
   void fail(const char *message) {
@@ -37,7 +39,7 @@ class Viewer final : public QWidget {
   }
 
   void send(uint32_t type, uint32_t code = 0, QPoint p = {}) {
-    if ((screen.isNull() && type != REQUEST) || stopped || vm.state() != QProcess::Running) return;
+    if ((screen.isNull() && type != REQUEST) || quitting || stopped || vm.state() != QProcess::Running) return;
     InputEvent event{type, 0, 0, code};
     if (type == MOVE || type == PRESS || type == RELEASE) {
       event.x = uint32_t(qBound(0, p.x(), screen.width() - 1));
@@ -53,13 +55,47 @@ class Viewer final : public QWidget {
     }
   }
 
+  void fit(const QSize &dimensions) {
+    const auto center = frameGeometry().center();
+    setFixedSize(dimensions);
+    const auto area = QWidget::screen()->availableGeometry();
+    const auto frame = frameGeometry().size();
+    const int left = qMax(area.left(), qMin(center.x() - frame.width() / 2, area.right() - frame.width() + 1));
+    const int top = qMax(area.top(), qMin(center.y() - frame.height() / 2, area.bottom() - frame.height() + 1));
+    move(left, top);
+  }
+
+  void waitForExit() {
+    // The X window is gone. Keep the VM alive to collect the actual
+    // program status over the independent console channel.
+    quitting = true;
+    refresh.stop();
+    bytes.clear();
+    screen = QImage();
+    fit(statusSize);
+    setWindowTitle("Closing " + title + "  |  ARM64 VM");
+    progress = "Window closed. Waiting for the app to exit";
+    timer.restart();
+    loading.start(50);
+    update();
+  }
+
   void receive() {
     if (stopped) return;
     bytes += vm.readAllStandardOutput();
     if (bytes.isEmpty()) return;
-    if (!awaiting || bytes.size() > qsizetype(sizeof(FrameHeader) + MAX_WIDTH * MAX_HEIGHT * 4)) {
+    if (quitting || bytes.size() > qsizetype(sizeof(FrameHeader) + MAX_WIDTH * MAX_HEIGHT * 4)) {
       return fail("unexpected frame");
     }
+    // The client can discover a destroyed window during input, between
+    // requests. Only the fixed, header-only close message is allowed then.
+    const FrameHeader closed{WINDOW_CLOSED, 0, 0, 0};
+    if (bytes.size() <= qsizetype(sizeof(closed)) &&
+        std::memcmp(bytes.constData(), &closed, bytes.size()) == 0) {
+      if (bytes.size() == qsizetype(sizeof(closed))) waitForExit();
+      return;
+    }
+    if (!awaiting) return fail("unexpected frame");
     if (bytes.size() < qsizetype(sizeof(FrameHeader))) return;
     FrameHeader head;
     std::memcpy(&head, bytes.constData(), sizeof(head));
@@ -96,13 +132,7 @@ class Viewer final : public QWidget {
     if (screen.size() != dimensions) {
       screen = QImage(dimensions, QImage::Format_RGB32);
       if (screen.isNull()) return fail("could not allocate image");
-      const auto center = frameGeometry().center();
-      setFixedSize(dimensions);
-      const auto area = QWidget::screen()->availableGeometry();
-      const auto frame = frameGeometry().size();
-      const int left = qMax(area.left(), qMin(center.x() - frame.width() / 2, area.right() - frame.width() + 1));
-      const int top = qMax(area.top(), qMin(center.y() - frame.height() / 2, area.bottom() - frame.height() + 1));
-      move(left, top);
+      fit(dimensions);
       setWindowTitle(title + "  |  ARM64 VM");
       loading.stop();
       idle.start();
@@ -191,20 +221,21 @@ class Viewer final : public QWidget {
 
 public:
   Viewer(const QString &name, const QString &emulator, const QStringList &args) : title(name) {
-    setFixedSize(460, 202);
+    setFixedSize(statusSize);
     setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setWindowTitle("Opening " + title + "  |  ARM64 VM");
     refresh.setSingleShot(true);
     connect(&refresh, &QTimer::timeout, this, [this] {
-      if (awaiting) return;
+      if (awaiting || quitting || !bytes.isEmpty()) return;
       awaiting = true;
       send(REQUEST);
     });
     connect(&loading, &QTimer::timeout, this, [this] {
-      if (timer.elapsed() > 600000) return fail("timed out waiting for a guest window");
-      if (!drawing.isValid() && timer.elapsed() % 1000 < 80) {
+      if (timer.elapsed() > 600000) return fail(quitting ?
+        "timed out waiting for the guest to exit" : "timed out waiting for a guest window");
+      if (!quitting && !drawing.isValid() && timer.elapsed() % 1000 < 80) {
         QFile file("boot.log");
         if (file.open(QIODevice::ReadOnly)) {
           auto log = file.read(65536);

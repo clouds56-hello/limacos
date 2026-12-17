@@ -5,6 +5,7 @@
 #include "../native/display/client.c"
 #undef main
 #include <assert.h>
+#include <sys/wait.h>
 
 static void check(int left, int top, unsigned width, unsigned height) {
   FILE *output = tmpfile();
@@ -32,6 +33,33 @@ static void check(int left, int top, unsigned width, unsigned height) {
   assert(!(mask & Button1Mask));
 }
 
+// The client exits after sending its final header. Exercise both the
+// unmapped case and BadWindow while the original X connection stays open.
+static void check_closed(void) {
+  XSync(display, False);
+  int channel[2];
+  assert(pipe(channel) == 0);
+  pid_t pid = fork();
+  assert(pid >= 0);
+  if (!pid) {
+    close(channel[0]);
+    port = channel[1];
+    display = XOpenDisplay(NULL);
+    assert(display);
+    XSetErrorHandler(xerror);
+    frame();
+    _exit(2);
+  }
+  close(channel[1]);
+  FrameHeader header;
+  assert(read(channel[0], &header, sizeof(header)) == sizeof(header));
+  assert(header.magic == WINDOW_CLOSED && !header.width && !header.height && !header.bytes);
+  assert(read(channel[0], &header, sizeof(header)) == 0);
+  close(channel[0]);
+  int status;
+  assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+}
+
 int main(void) {
   display = XOpenDisplay(NULL);
   assert(display && DisplayWidth(display, 0) == MAX_WIDTH && DisplayHeight(display, 0) == MAX_HEIGHT);
@@ -42,6 +70,10 @@ int main(void) {
   check(0, MAX_HEIGHT - 286, 340, 286);
   XMoveResizeWindow(display, window, 1250, -20, 280, 86);
   check(MAX_WIDTH - 280, 0, 280, 86);
+  XUnmapWindow(display, window);
+  check_closed();
+  XDestroyWindow(display, window);
+  check_closed();
   XCloseDisplay(display);
   return 0;
 }
