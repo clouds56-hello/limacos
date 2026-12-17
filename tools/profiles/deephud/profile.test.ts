@@ -6,7 +6,7 @@ import { type ManagedDarling } from "../../setup/darling";
 import { isDeepHud } from "./profile";
 import { prepareTauri } from "../../packaging/compat";
 import { compactHovered, partialRecovery, pausedTimer, recoveryDialog, savedTimer, timerImage } from "./timer";
-import { trayIds } from "../../testing/desktop-worker";
+import { tray, trayIds } from "../../testing/desktop-worker";
 import { root } from "../../core/runtime";
 import { readRecipe } from "../recipe";
 import { temporary } from "../../core/process";
@@ -64,14 +64,34 @@ test("a symlink in the prefix cannot redirect the library installation", () => {
   });
 });
 
+const entry = (id: number, label: string, enabled = true) =>
+  ({ data: [id, { label: { data: label }, enabled: { data: enabled } }] });
+const layout = (...entries: unknown[]) => ({ data: [1, [0, {}, entries]] });
+
 test("tray actions are selected by label and enabled state even if IDs change", () => {
-  const entry = (id: number, label: string, enabled = true) =>
-    ({ data: [id, { label: { data: label }, enabled: { data: enabled } }] });
-  const layout = (...entries: unknown[]) => ({ data: [1, [0, {}, entries]] });
   const toggle = entry(42, "Start / Pause");
   expect(trayIds(layout(entry(2, "Show"), entry(5, "Quit"), toggle))).toEqual({ toggle: 42, quit: 5 });
   expect(() => trayIds(layout(toggle))).toThrow("unavailable");
   expect(() => trayIds(layout(toggle, entry(3, "Quit", false)))).toThrow("unavailable");
+});
+
+test("a delayed guest tray event gets one longer wait and a timeout never resends the click", () => {
+  for (const guest of [false, true]) {
+    const calls: string[][] = [];
+    const click = tray(guest, args => {
+      calls.push(args);
+      if (args.at(-1) === "list") return Buffer.from("org.kde.StatusNotifierItem-1-1\n");
+      if (args.includes("GetLayout")) {
+        return Buffer.from(JSON.stringify(layout(entry(5, "Quit"), entry(42, "Start / Pause"))));
+      }
+      throw new Error("Connection timed out");
+    });
+    expect(() => click("toggle")).toThrow("Connection timed out");
+    expect(calls).toHaveLength(3);
+    expect(calls[1]).toContain(guest ? "--timeout=30" : "--timeout=3");
+    expect(calls[2]).toContain(guest ? "--timeout=72" : "--timeout=3");
+    expect(calls[2].slice(-7)).toEqual(["Event", "isvu", "42", "clicked", "i", "0", "0"]);
+  }
 });
 
 test.skipIf(!Bun.which("magick"))("recovery requires the complete resized window", () => {

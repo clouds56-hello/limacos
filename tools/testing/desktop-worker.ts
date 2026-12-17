@@ -97,17 +97,22 @@ export function trayIds(layout: unknown) {
   return { toggle, quit };
 }
 
-function tray() {
-  const services = command(["busctl", "--user", "--no-pager", "--no-legend", "list"]).toString();
+export function tray(guest = translated, run: (args: string[]) => Buffer = command) {
+  const services = run(["busctl", "--user", "--no-pager", "--no-legend", "list"]).toString();
   const service = services.split("\n").map(line => line.trim().split(/\s+/)[0])
     .find(name => name.includes("StatusNotifierItem"));
   if (!service) throw new Error("No tray service yet");
-  const call = ["busctl", "--user", translated ? "--timeout=30" : "--timeout=3", "--json=short",
-    "call", service, menuPath, menuInterface];
-  const layout = JSON.parse(command([...call, "GetLayout", "iias", "0", "1", "0"]).toString());
+  const call = (method: "GetLayout" | "Event", ...args: string[]) => {
+    // Layout reads can be polled. A second click could reverse the first.
+    // Give a single guest event the same 12 x 6 seconds as a UI change.
+    const seconds = !guest ? 3 : method === "Event" ? 72 : 30;
+    return run(["busctl", "--user", "--timeout=" + seconds, "--json=short",
+      "call", service, menuPath, menuInterface, method, ...args]);
+  };
+  const layout = JSON.parse(call("GetLayout", "iias", "0", "1", "0").toString());
   const ids = trayIds(layout);
   return (item: keyof typeof ids) => {
-    command([...call, "Event", "isvu", String(ids[item]), "clicked", "i", "0", "0"]);
+    call("Event", "isvu", String(ids[item]), "clicked", "i", "0", "0");
   };
 }
 
