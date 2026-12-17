@@ -41,15 +41,23 @@ function screenshot(id: string): Frame {
   return readWindow(command(["xwd", "-silent", "-id", id]));
 }
 
-// A fresh prefix can take most of the window deadline to start its
-// server. Allow a minute to draw after the first observed socket. A
-// missing socket or repeated polls must never keep extending the wait.
-export function nativeWindowBudget(startup: number, serverReady: () => boolean) {
-  let readyAt: number | undefined;
-  return (elapsed: number) => {
-    if (readyAt === undefined && elapsed < startup && serverReady()) readyAt = elapsed;
-    return readyAt === undefined ? startup : Math.max(startup, readyAt + 60_000);
-  };
+export function nativePrefixState(prefix: string) {
+  const present = (file: string) => lstatSync(join(prefix, file), { throwIfNoEntry: false });
+  if (present(".darlingserver.sock")?.isSocket()) return "running";
+  return present("usr/lib/dyld")?.isFile() ? "starting" : "copying";
+}
+
+// In non-root mode Darling copies the system into a fresh prefix before
+// creating its socket. Wait for those steps before polling X11. A late
+// milestone leaves a minute for the next step, once per milestone.
+export async function nativeWindowBudget(startup: number, state: () => ReturnType<typeof nativePrefixState>,
+  until: (name: string, ready: () => true | undefined, timeout: number) => Promise<unknown>,
+  now = () => performance.now()) {
+  const end = now() + startup;
+  const remaining = () => Math.max(60_000, end - now());
+  await until("Darling to install dyld", () => state() !== "copying" || undefined, startup);
+  await until("the Darling server socket", () => state() === "running" || undefined, remaining());
+  return remaining();
 }
 
 // While the editor is quitting, xwd can lose a pixmap between enumerating
@@ -127,11 +135,8 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
   const app = Bun.spawn({ cmd, stdin: "ignore", stdout: fd, stderr: fd });
   closeSync(fd);
 
-  type Timeout = number | ((elapsed: number) => number);
-  async function until<T>(message: string, sample: () => T | undefined, timeout: Timeout = 12_000) {
-    const started = performance.now();
-    const budget = typeof timeout === "number" ? () => timeout * (translated ? 6 : 1) : timeout;
-    let elapsed: number;
+  async function until<T>(message: string, sample: () => T | undefined, timeout = 12_000) {
+    const deadline = performance.now() + timeout * (translated ? 6 : 1);
     let last = "";
     do {
       if (app.exitCode !== null || app.signalCode) {
@@ -144,15 +149,14 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
         last = String(error);
       }
       await Bun.sleep(translated && workload ? 1500 : 200);
-      elapsed = performance.now() - started;
-    } while (elapsed < budget(elapsed));
+    } while (performance.now() < deadline);
     throw new Error("Timed out waiting for " + message + (last ? ". " + last : ""));
   }
 
   try {
     // Managed native launches initialize a fresh prefix before AppKit runs.
     const startup = translated ? (workload ? 80_000 : 60_000) : 150_000;
-    const windowId = (pattern: string, timeout: Timeout) => until("a visible window", () => {
+    const windowId = (pattern: string, timeout: number) => until("a visible window", () => {
       const ids = command(["xdotool", "search", "--onlyvisible", "--name", pattern]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
     }, timeout);
@@ -165,11 +169,10 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       const size = extension ? ["650", "450"] : ["720", "500"];
       command(["xdotool", "windowsize", initial, ...size, "windowfocus", initial]);
     }
-    const socket = !translated && browser && process.env.DPREFIX
-      ? join(process.env.DPREFIX, ".darlingserver.sock") : undefined;
-    const id = await windowId(pattern, socket
-      ? nativeWindowBudget(startup, () => lstatSync(socket, { throwIfNoEntry: false })?.isSocket() === true)
-      : startup);
+    const prefix = process.env.DPREFIX;
+    const budget = !translated && prefix
+      ? await nativeWindowBudget(startup, () => nativePrefixState(prefix), until) : startup;
+    const id = await windowId(pattern, budget);
     if (workload === "extension") {
       command(["xdotool", "windowfocus", id]);
       // VS Code runs the suite inside its extension host, then exits. A
