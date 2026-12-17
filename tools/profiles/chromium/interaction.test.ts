@@ -3,12 +3,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporary } from "../../core/process";
 import { root } from "../../core/runtime";
+import { waitingButtonOnQuit } from "../../testing/desktop-worker";
 import type { Frame } from "../../testing/frame";
 import { control, extensionDocument, extensionProject, fixture, keepWaiting, modifiedTab } from "./interaction";
 import type { ChromiumApp } from "./releases";
 
-function captured(app: ChromiumApp, name: string): Frame {
-  const path = join(root, "tests/evidence", app, name + ".png");
+function captured(app: ChromiumApp, name: string, guest = false): Frame {
+  const path = join(root, "tests/evidence", guest ? "arm64" : "", app, name + ".png");
   const result = Bun.spawnSync(["magick", path, "-depth", "8", "rgb:-"]);
   expect(result.exitCode).toBe(0);
   return { width: 1280, height: 800, pixels: result.stdout };
@@ -44,11 +45,11 @@ test("the desktop interaction checks reject empty frames and other viewport size
 });
 
 test.skipIf(!Bun.which("magick"))("real app frames distinguish the editor and the button before and after input", () => {
-  for (const [app, initial, result] of [
-    ["vscode", "editor", "typed"], ["chromium", "page", "clicked"],
+  for (const [app, initial, result, guest] of [
+    ["vscode", "editor", "typed"], ["vscode", "editor", "typed", true], ["chromium", "page", "clicked"],
   ] as const) {
-    const before = captured(app, initial);
-    const after = captured(app, result);
+    const before = captured(app, initial, guest);
+    const after = captured(app, result, guest);
     const target = control(before, app, false)!;
     expect(target.x).toBeGreaterThan(100);
     expect(target.y).toBeGreaterThan(50);
@@ -77,9 +78,21 @@ test("detects the continuous border of a modified editor tab", () => {
   expect(modifiedTab(frame)).toBeTrue();
 });
 
+test("a disappearing pixmap only skips one optional shutdown probe", () => {
+  const read = (message: string) => () => { throw new Error(message); };
+  const gone = "xwd failed. X Error of failed request:  BadDrawable (invalid Pixmap or Window parameter)\n" +
+    "  Major opcode of failed request:  73 (X_GetImage)";
+  expect(waitingButtonOnQuit(read(gone))).toBeUndefined();
+  for (const other of [gone.replace("BadDrawable", "BadAccess"), gone.replace("X_GetImage", "X_CopyArea"),
+    gone.replace("xwd", "xdotool"), "Missing XWD header"]) {
+    expect(() => waitingButtonOnQuit(read(other))).toThrow(other);
+  }
+});
+
 test.skipIf(!Bun.which("magick"))("only select Keep Waiting on the matching editor sheet", () => {
   const frame = captured("vscode", "waiting");
   expect(keepWaiting(frame)).toEqual({ x: 524, y: 106 });
+  expect(waitingButtonOnQuit(() => frame)).toEqual({ x: 524, y: 106 });
   const shifted = Buffer.alloc(frame.pixels.length);
   frame.pixels.copy(shifted, 3 * (frame.width * 22 + 40));
   expect(keepWaiting({ ...frame, pixels: shifted })).toEqual({ x: 564, y: 128 });

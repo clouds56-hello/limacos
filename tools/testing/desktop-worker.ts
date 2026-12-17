@@ -37,6 +37,19 @@ function screenshot(id: string): Frame {
   return readWindow(command(["xwd", "-silent", "-id", id]));
 }
 
+// While the editor is quitting, xwd can lose a pixmap between enumerating
+// the windows and reading the pixels. Retry this optional dialog check on
+// the next tick. The required screenshots and exit deadline are unchanged.
+export function waitingButtonOnQuit(screen: () => Frame) {
+  try {
+    return keepWaiting(screen());
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("xwd failed.") &&
+        error.message.includes("BadDrawable") && error.message.includes("(X_GetImage)")) return;
+    throw error;
+  }
+}
+
 function save(frame: Frame, name: string) {
   if (translated) {
     packFrame(frame).forEach((bytes, index) => writeFileSync(name + "." + index, bytes));
@@ -125,13 +138,16 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       const ids = command(["xdotool", "search", "--onlyvisible", "--name", pattern]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
     }, timeout);
-    if (workload === "extension") {
-      // Limit software rendering during startup. The extension host has
-      // its own 60-second handshake deadline even under emulation.
-      const initial = await windowId("Visual Studio Code", 60_000);
-      command(["xdotool", "windowsize", initial, "650", "450", "windowfocus", initial]);
+    const pattern = windowPattern(name, process.arch === "arm64" ? "arm64" : "x86_64");
+    if (translated && (workload === "vscode" || workload === "extension")) {
+      // Limit software rendering before the first editor paint. The initial
+      // title can already have changed to the one from our settings.
+      const extension = workload === "extension";
+      const initial = await windowId("Visual Studio Code|" + pattern, extension ? 60_000 : startup);
+      const size = extension ? ["650", "450"] : ["720", "500"];
+      command(["xdotool", "windowsize", initial, ...size, "windowfocus", initial]);
     }
-    const id = await windowId(windowPattern(name, process.arch === "arm64" ? "arm64" : "x86_64"), startup);
+    const id = await windowId(pattern, startup);
     if (workload === "extension") {
       command(["xdotool", "windowfocus", id]);
       // VS Code runs the suite inside its extension host, then exits. A
@@ -161,7 +177,7 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
         // display only while quitting, keeping the original exit deadline.
         const tick = () => new Promise<void>(resolve => setTimeout(resolve, 9_000).unref());
         while (await Promise.race([stopped, tick()]) === undefined) {
-          const point = keepWaiting(screen());
+          const point = waitingButtonOnQuit(screen);
           if (point && app.exitCode === null && !app.signalCode) {
             command(["xdotool", "mousemove", String(point.x), String(point.y), "click", "1"]);
           }
