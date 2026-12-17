@@ -54,7 +54,7 @@ export function stageDesktop(runtime: ManagedDarling, app: DesktopProgram, input
     verifyChromiumApp(profile, runtime.arch, dir);
     return withChromium(runtime, profile, prefix, settings => {
       if (profile === "vscode") settings.push("VSCODE_CLI=1");
-      return finish(settings, desktopArgs(profile));
+      return finish(settings, desktopArgs(profile, "vm"));
     }, "vm");
   }
   if (profile === "uikit") return withUIKit(runtime, prefix, finish);

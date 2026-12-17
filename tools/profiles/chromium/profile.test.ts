@@ -13,6 +13,15 @@ import { desktopProfile } from "../registry";
 import { matchesChromiumApp, verifyChromiumApp } from "./profile";
 import { appArchive, chromiumApps, releases } from "./releases";
 
+test("only the emulated browser gets a longer child connection deadline", () => {
+  const option = "--ipc-connection-timeout=120";
+  const native = desktopArgs("chromium");
+  expect(native).not.toContain(option);
+  expect(desktopArgs("chromium", "vm")).toEqual([...native, option]);
+  expect(desktopArgs("vscode", "vm")).toEqual(desktopArgs("vscode"));
+  expect(desktopArgs("vscode", "vm")).not.toContain(option);
+});
+
 test("only the pinned macOS executable and matching engine select the desktop profile", () => {
   const names = new Set<string>();
   for (const app of chromiumApps) {

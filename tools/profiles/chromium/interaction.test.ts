@@ -68,7 +68,8 @@ test("only a closed Chromium window gets more time and its exit status is preser
 
 test.skipIf(!Bun.which("magick"))("real app frames distinguish the editor and the button before and after input", () => {
   for (const [app, initial, result, guest] of [
-    ["vscode", "editor", "typed"], ["vscode", "editor", "typed", true], ["chromium", "page", "clicked"],
+    ["vscode", "editor", "typed"], ["vscode", "editor", "typed", true],
+    ["chromium", "page", "clicked"], ["chromium", "page", "clicked", true],
   ] as const) {
     const before = captured(app, initial, guest);
     const after = captured(app, result, guest);
@@ -80,6 +81,12 @@ test.skipIf(!Bun.which("magick"))("real app frames distinguish the editor and th
     expect(control(after, app, false)).toBeUndefined();
     expect(control(before, app === "vscode" ? "chromium" : "vscode", false)).toBeUndefined();
   }
+});
+
+test.skipIf(!Bun.which("magick"))("Chromium's toolbar can appear without any page content", () => {
+  const blank = captured("chromium", "blank", true);
+  expect(control(blank, "chromium", false)).toBeUndefined();
+  expect(control(blank, "chromium", true)).toBeUndefined();
 });
 
 test.skipIf(!Bun.which("magick"))("a highlighted line without the insertion cursor is too early to type", () => {

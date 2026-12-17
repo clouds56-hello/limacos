@@ -29,15 +29,19 @@ function frameworks(app: ChromiumApp) {
   return app === "vscode" ? editor : browser;
 }
 
-// Store these defaults in the package so native and VM launches agree.
-export function desktopArgs(app: ChromiumApp) {
+// Store the selected defaults in the package for both launchers.
+export function desktopArgs(app: ChromiumApp, execution: "native" | "vm" = "native") {
   // Keep the verified installation pinned between launches.
   // Fresh profiles would otherwise open the sign-in walkthrough every
   // time, even in the offline guest.
   if (app === "vscode") return ["--disable-gpu", "--disable-updates", "--disable-telemetry",
     "--skip-release-notes", "--skip-welcome"];
-  return ["--disable-gpu", "--disable-background-networking", "--disable-component-update",
+  const flags = ["--disable-gpu", "--disable-background-networking", "--disable-component-update",
     "--no-first-run", "--no-default-browser-check"];
+  // Slow emulation can exceed Chromium's 15-second child connection
+  // deadline. A renderer that already exited cannot paint the first page.
+  if (execution === "vm") flags.push("--ipc-connection-timeout=120");
+  return flags;
 }
 
 export function chromiumFrameworks(app: ChromiumApp) {
