@@ -1,7 +1,9 @@
 // The desktop test starts this worker on a private X display and session bus.
-// Everything it observes comes from the running app's window and tray menu.
+// Check real windows, tray events and the files saved by the application.
 import { strict as assert } from "node:assert";
-import { closeSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  closeSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { capture } from "../core/process";
@@ -37,6 +39,17 @@ function guestDiagnostic() {
 
 function screenshot(id: string): Frame {
   return readWindow(command(["xwd", "-silent", "-id", id]));
+}
+
+// A fresh prefix can take most of the window deadline to start its
+// server. Allow a minute to draw after the first observed socket. A
+// missing socket or repeated polls must never keep extending the wait.
+export function nativeWindowBudget(startup: number, serverReady: () => boolean) {
+  let readyAt: number | undefined;
+  return (elapsed: number) => {
+    if (readyAt === undefined && elapsed < startup && serverReady()) readyAt = elapsed;
+    return readyAt === undefined ? startup : Math.max(startup, readyAt + 60_000);
+  };
 }
 
 // While the editor is quitting, xwd can lose a pixmap between enumerating
@@ -114,8 +127,11 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
   const app = Bun.spawn({ cmd, stdin: "ignore", stdout: fd, stderr: fd });
   closeSync(fd);
 
-  async function until<T>(message: string, sample: () => T | undefined, timeout = 12_000) {
-    const deadline = performance.now() + timeout * (translated ? 6 : 1);
+  type Timeout = number | ((elapsed: number) => number);
+  async function until<T>(message: string, sample: () => T | undefined, timeout: Timeout = 12_000) {
+    const started = performance.now();
+    const budget = typeof timeout === "number" ? () => timeout * (translated ? 6 : 1) : timeout;
+    let elapsed: number;
     let last = "";
     do {
       if (app.exitCode !== null || app.signalCode) {
@@ -128,15 +144,15 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
         last = String(error);
       }
       await Bun.sleep(translated && workload ? 1500 : 200);
-    } while (performance.now() < deadline);
+      elapsed = performance.now() - started;
+    } while (elapsed < budget(elapsed));
     throw new Error("Timed out waiting for " + message + (last ? ". " + last : ""));
   }
 
   try {
-    // A native launch first initializes a fresh Darling prefix. The Rust
-    // launcher allows that step alone up to 120 seconds, before AppKit runs.
+    // Managed native launches initialize a fresh prefix before AppKit runs.
     const startup = translated ? (workload ? 80_000 : 60_000) : 150_000;
-    const windowId = (pattern: string, timeout: number) => until("a visible window", () => {
+    const windowId = (pattern: string, timeout: Timeout) => until("a visible window", () => {
       const ids = command(["xdotool", "search", "--onlyvisible", "--name", pattern]);
       return ids.toString().trim().split("\n").find(id => /^\d+$/.test(id));
     }, timeout);
@@ -149,7 +165,11 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       const size = extension ? ["650", "450"] : ["720", "500"];
       command(["xdotool", "windowsize", initial, ...size, "windowfocus", initial]);
     }
-    const id = await windowId(pattern, startup);
+    const socket = !translated && browser && process.env.DPREFIX
+      ? join(process.env.DPREFIX, ".darlingserver.sock") : undefined;
+    const id = await windowId(pattern, socket
+      ? nativeWindowBudget(startup, () => lstatSync(socket, { throwIfNoEntry: false })?.isSocket() === true)
+      : startup);
     if (workload === "extension") {
       command(["xdotool", "windowfocus", id]);
       // VS Code runs the suite inside its extension host, then exits. A

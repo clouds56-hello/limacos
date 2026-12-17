@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { temporary } from "../../core/process";
 import { root } from "../../core/runtime";
-import { waitingButtonOnQuit } from "../../testing/desktop-worker";
+import { nativeWindowBudget, waitingButtonOnQuit } from "../../testing/desktop-worker";
 import type { Frame } from "../../testing/frame";
 import { chromiumExit, control, extensionDocument, extensionProject, fixture, keepWaiting, modifiedTab } from "./interaction";
 import type { ChromiumApp } from "./releases";
@@ -42,6 +42,24 @@ test("the desktop interaction checks reject empty frames and other viewport size
     expect(control({ ...frame, width: 1200 }, app, true)).toBeUndefined();
     expect(control({ ...frame, pixels: Buffer.alloc(0) }, app, false)).toBeUndefined();
   }
+});
+
+test("only late native server startup extends the window budget, and only once", () => {
+  const early = nativeWindowBudget(150_000, () => true);
+  expect(early(2_000)).toBe(150_000);
+  expect(early(149_000)).toBe(150_000);
+
+  let socket = false;
+  const late = nativeWindowBudget(150_000, () => socket);
+  const missing = nativeWindowBudget(150_000, () => socket);
+  expect(late(142_000)).toBe(150_000);
+  expect(missing(149_999)).toBe(150_000);
+  socket = true;
+  expect(missing(150_000)).toBe(150_000);
+  expect(late(142_600)).toBe(202_600);
+  expect(late(149_000)).toBe(202_600);
+  socket = false;
+  expect(late(202_600)).toBe(202_600);
 });
 
 test("only a closed Chromium window gets more time and its exit status is preserved", async () => {
