@@ -2,7 +2,7 @@
 
 Run the same development checks against ARM64 and Intel macOS binaries. The runner inspects applications, selects a CPU and runtime, prepares per-app state and records test results. Both architectures are part of the default test matrix. No Mac, Apple SDK or remote build service was used in the experiments here.
 
-**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, [Python and Node.js](#run-python-and-nodejs), [28 Homebrew command-line tools](#run-homebrew-command-line-tools), [FFmpeg and FFprobe](#run-homebrew-ffmpeg-and-ffprobe), an Objective-C counter and a locally cross-built Rust CLI. [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested three universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application) and [Flutter](#build-a-flutter-widget-application). Physical ARM64 hardware remains untested.
+**Verified on x86_64 Linux.** Both macOS CPUs ran the original AAPT2 and ripgrep releases, [Python and Node.js](#run-python-and-nodejs), [28 Homebrew command-line tools](#run-homebrew-command-line-tools), [FFmpeg and FFprobe](#run-homebrew-ffmpeg-and-ffprobe), an Objective-C counter and a locally cross-built Rust CLI. [VS Code and Chromium](#run-vs-code-and-chromium), [DeepHUD](#test-a-released-tauri-application) and [Butterfly](#test-a-released-flutter-application) passed desktop tests with app-specific compatibility libraries on Intel and [translated ARM64](#test-both-desktop-architectures). We also built, ad hoc signed and tested three universal macOS apps on Linux using [Rust with AppKit](#build-sign-and-test-a-rust-application), [Tauri](#build-a-windowed-tauri-application) and [Flutter](#build-a-flutter-widget-application). Physical ARM64 hardware remains untested.
 
 **Experimental iOS support.** [Trail Kit](#build-and-test-an-arm64-ios-application) runs its signed ARM64 device executable with a small UIKit adapter in the Linux guest. Both iOS Simulator CPU targets build and pass local signature checks. Simulator execution and device installation are separate, untested steps.
 
@@ -100,11 +100,21 @@ Use the [integration suite](tests/verify.ts) on x86_64 Linux after installing th
 bun tests/verify.ts ./results/full-run
 ```
 
-The suite runs 88 jobs sequentially, including [four interpreter jobs](#run-python-and-nodejs), [56 Homebrew CLI jobs](#run-homebrew-command-line-tools), each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow tens of minutes for the ARM64 guests. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
+The suite runs 92 jobs sequentially, including [four interpreter jobs](#run-python-and-nodejs), [56 Homebrew CLI jobs](#run-homebrew-command-line-tools), each released app, the Metal test, both probe CPUs and fresh builds of the sample projects. It checks that every requested CPU ran, matches the tested binaries to their signature reports and recomputes saved output hashes. Allow an hour or more for the full run under emulation. The suite writes `summary.json` as each workload finishes, keeps individual reports even if a later test fails and returns a nonzero exit code on any failure. It needs no signing credentials or network access once setup and dependency caching are complete.
 
 To check saved results, run `bun tests/verify.ts --recheck ./results/full-run`. This reads the summary, validates each workload against the current profiles and rehashes the saved outputs. It leaves the directory untouched and needs no running guest. Use a fresh run to test a changed program or runtime.
 
-Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPUs. It moves the staged packages, limits executable lookup to QEMU and checks that a changed payload fails verification and execution. Add `--vm` to compare both macOS ripgrep builds and verify a resource ZIP collected from ARM64 Darling. Use `--vm --cli-tools` to update an Intel SQLite database on ARM64, send exported JSON through both builds of Zstandard and query the result with both builds of `jq`. The same check compiles Lua bytecode on both CPUs and runs each file on the other CPU. Use `--vm --interpreters` to read each CPU's compressed Python report with Node.js on the other CPU and reject a modified standard library. Use `--vm --ffmpeg` to include both media commands, a 96,000-byte audio transfer and a modified library check.
+Run `bun tests/verify-launch.ts` with a full two-CPU toolkit to check the probe, Qt counter and relocated packages. It limits executable lookup to QEMU and checks that verification and launch both reject an altered payload. The following options add checks. The `--vm` option requires x86_64 Linux.
+
+| Options | Additional checks |
+| --- | --- |
+| `--chromium-apps` | Check both native versions, Chromium's DOM output and VS Code's CLI. Save a file with an editor extension and verify that Chromium renders the same text. Reject a modified editor script. Requires Xvfb and `dbus-run-session`. |
+| `--vm` | Compare native and ARM64 ripgrep results and verify an archive collected from ARM64 AAPT2. |
+| `--cli-tools` | Round-trip a SQLite database, compress and query its JSON export with Zstandard and jq, run compiled Lua bytecode and reject a modified dependency. Add `--vm` to exchange files between CPUs. |
+| `--interpreters` | Check Python and Node.js after relocation and reject a changed Python library ZIP. Add `--vm` to read each CPU's compressed Python report with the other CPU's Node.js. |
+| `--ffmpeg` | Check FLAC, PCM, H.264 and AAC with both media commands and reject a changed library. Add `--vm` for a 96,000-byte audio transfer. |
+
+For an experimental ARM64 extension test, run `bun tests/vscode-extension.ts` on x86_64 Linux after `bun mac.ts setup vscode --arch both --vm`. It runs in a disposable guest and checks the document returned by the editor. Allow up to 25 minutes. The extension host can exit during startup even when the editor reports success, so this check is separate from the main suite.
 
 ## Source layout
 
@@ -114,12 +124,12 @@ Use `bun tests/verify-launch.ts` for a separate launch check with both probe CPU
 | [crates/guest-session](crates/guest-session) | Rust supervisor for a live ARM64 guest window |
 | [crates/macho-probe](crates/macho-probe) | Rust Mach-O loader for known inputs |
 | [native](native) | Linux guest initialization, X11 display client and Qt viewer |
-| [compat](compat) | macOS and iOS compatibility code for Flutter, Tauri, UIKit, WebKit and Metal |
+| [compat](compat) | macOS and iOS compatibility code for VS Code, Chromium, Flutter, Tauri, UIKit, WebKit and Metal |
 | [tools](tools) | Bun modules grouped by CLI, core utilities, setup, build, packaging, ARM64 image preparation and testing |
 | [tools/profiles](tools/profiles) | Per-app setup, executable and bundle checks, private libraries and test workflows |
 | [tools/planning](tools/planning) | CPU and runtime selection, prerequisites, prefix policy and dependency checks |
 | [recipes](recipes) | Application identity, build options and test cases |
-| [examples](examples) | Python and Node.js scripts plus Rust, Tauri, Flutter and iOS projects |
+| [examples](examples) | Offline HTML preview, Python and Node.js scripts, Rust, Tauri, Flutter and iOS projects |
 | [tests](tests) | End-to-end verification and reference screenshots |
 
 The [profile registry](tools/profiles/registry.ts) connects setup, planning, packaging and tests. A name locates an installed app. The runner checks the CPU and executable digest before applying command-specific behavior. Released desktop profiles also check the bundle and version.
@@ -222,11 +232,15 @@ On Intel Linux, install the prerequisites above plus Clang, `ld64.lld`, `llvm-li
 ```sh
 bun mac.ts setup deephud --arch both --vm
 bun mac.ts setup butterfly --arch both --vm
+bun mac.ts setup vscode --arch both --vm
+bun mac.ts setup chromium --arch both --vm
+bun mac.ts test vscode --arch both --artifacts ./results
+bun mac.ts test chromium --arch both --artifacts ./results
 bun mac.ts test deephud --arch both --artifacts ./results
 bun mac.ts test butterfly --arch both --artifacts ./results
 ```
 
-For the translated test alone use `--arch arm64 --vm` at setup and `--vm` at test. Each guest starts a private Xvfb display and session bus. The worker sends compressed images of the app window over the serial console. Plan for several minutes per ARM64 desktop test, up to 25 minutes per guest, about 1.1 GiB for both cached boot images and another 2 GiB of temporary storage per job.
+For the translated test alone use `--arch arm64 --vm` at setup and `--vm` at test. Each guest starts a private Xvfb display and session bus. The worker sends compressed images of the app window over the serial console. Plan for several minutes per ARM64 desktop test, up to 25 minutes per guest, about 1.1 GiB for both cached boot images and temporary disk space per job. Allow at least 4 GiB of working space for VS Code or Chromium. The four VS Code and Chromium archives take about 1.1 GiB in the download cache and the extracted apps use about 2.7 GiB.
 
 ### Open a live ARM64 window
 
@@ -235,6 +249,8 @@ The [Rust session supervisor](crates/guest-session) starts the app, finds its wi
 On an Intel Linux desktop you can interact with the translated app. Complete its normal `--vm` setup first. For this mode also install a C++17 compiler (`c++`), `pkg-config`, Qt 6 Widgets development files and X11 and Xtst development headers. These additional dependencies apply only to interactive runs.
 
 ```sh
+bun mac.ts run vscode --vm
+bun mac.ts run chromium --vm
 bun mac.ts run butterfly --vm
 bun mac.ts run deephud --vm
 bun mac.ts run "./dist/Trail Kit.app" --vm --recipe recipes/trail-kit.json
@@ -250,6 +266,71 @@ The viewer shows one window at guest resolution. The recipe identifies the app a
 Use the app's own Quit or Close button for a clean exit. **Closing the viewer discards the VM** and returns 130. Every session starts with a fresh prefix. The [display channel](native/display) carries pixels and input events over private pipes. There is no shared clipboard, system tray, host filesystem, host display socket or network connection in the VM. Separate windows and popups outside the main window are unavailable. Keep using native `run` for a persistent session.
 
 For offline desktop setup, keep the [ARM64 package archives](tools/arm64/packages.ts), [graphics dependencies](tools/setup/graphics.ts) and [ARM64 Bun zip](tools/arm64/graphics.ts) alongside the app, Debian and Darling downloads. Reuse the entire `downloads` directory with `--from`. The runner verifies the archives and extracts selected files into private storage without running package scripts.
+
+## Run VS Code and Chromium
+
+These profiles launch the macOS builds of [Visual Studio Code](https://code.visualstudio.com/docs/setup/mac) 1.151.0 and [Chromium](https://www.chromium.org/getting-involved/download-chromium/) 162.0.8221.0 (snapshot 1774533). Use trusted local content. Native Darling can reach host files, and these checks do not establish browser isolation.
+
+Use X11 or XWayland for a live native window. Setup and launch need the [managed Darling prerequisites](#install-the-pinned-darling-runtime), `bsdtar`, Clang, `ld64.lld`, `llvm-lipo` and the [inspection tools](#trace-mach-o-dependencies). The tests supply their own display using Xvfb, Xauth, `xvfb-run`, `dbus-run-session`, `xdotool` and `xwd`.
+
+```sh
+bun mac.ts setup vscode
+bun mac.ts setup chromium
+bun mac.ts run vscode -- ./README.md
+bun mac.ts run chromium
+bun mac.ts test vscode --artifacts ./results
+bun mac.ts test chromium --artifacts ./results
+```
+
+Pass a single local file after `--` to open it from the caller's directory. The native launcher encodes spaces and URL punctuation. You can also pass one directory to VS Code. Use the Super key for macOS Command shortcuts. **Super+S** saves a file and **Super+Q** quits. Chromium can require holding Super+Q for a few seconds in a regular browser window.
+
+For a [staged launch](#launch-without-bun), run the Rust executable directly. VS Code answers CLI queries using its own Electron executable and bundled JavaScript.
+
+```sh
+bun mac.ts stage vscode --output ./dist/code
+./dist/code/mac -- --version
+./dist/code/mac -- --list-extensions --show-versions
+./dist/code/mac -- ./README.md
+bun mac.ts stage chromium --output ./dist/browser
+./dist/browser/mac -- --version
+```
+
+| VS Code after typing | Chromium after a click |
+| --- | --- |
+| ![VS Code showing the saved text](tests/evidence/vscode/typed.png) | ![Chromium displaying the JavaScript result 42](tests/evidence/chromium/clicked.png) |
+
+The editor test opens an empty file, waits for the insertion cursor, types `hello from macos 42`, presses Command+S and checks the saved bytes after shutdown. The browser test loads an offline HTML document in an app window, clicks a button and checks that JavaScript put the button's result, `42`, in the window title. It also checks that the button shrank and the page changed color. Each test requires two captured frames and a clean exit.
+
+Try both staged apps on a copy of the [offline example](examples/desktop/preview.html).
+
+```sh
+mkdir ./dist/sample
+cp examples/desktop/preview.html ./dist/sample/
+./dist/code/mac -- ./dist/sample/preview.html
+```
+
+In the editor, change `const factor = 1;` to `const factor = 6;`, then save and quit. Open the saved file in the browser.
+
+```sh
+./dist/browser/mac -- ./dist/sample/preview.html
+```
+
+Choose **Show result**. [The page turns green and shows **6 × 7 = 42**](tests/evidence/chromium/preview.png). **Reset** hides the answer. On Intel we also verified [external file changes in Explorer](tests/evidence/vscode/renamed.png).
+
+The keyboard test disables installed extensions. A separate [launch test](tests/verify-launch.ts) loads a [local extension](tests/fixtures/vscode) and runs its command to edit and save a document. For [extension tests](https://code.visualstudio.com/api/working-with-extensions/testing-extension) in the native editor, use `--extensionDevelopmentPath` and `--extensionTestsPath` after `--`. Existing paths resolve from your working directory.
+
+One ARM64 editor session stayed blank until we restarted the guest. Extension startup under emulation is also intermittent. We saw a failure to load an optional Copilot module. Accounts, marketplace extensions, capture devices and external sites remain unverified. See the [compatibility notes](docs/feasibility.md#vs-code-and-chromium).
+
+For a local, noninteractive browser check, run the staged Intel browser on a virtual display. Even in headless mode the macOS build initializes AppKit. The output includes `<p>42</p>`.
+
+```sh
+xvfb-run -a dbus-run-session -- ./dist/browser/mac -- --headless --dump-dom \
+  'data:text/html,<p>pending</p><script>document.querySelector("p").textContent=6*7</script>'
+```
+
+For [both CPUs](#test-both-desktop-architectures), add `--arch both --vm` to setup and `--arch both` to stage. Use `--vm` on the resulting launcher for a fresh, interactive ARM64 session with no app arguments or host file transfers. Expect slow redraws. The editor test took about 10 to 15 minutes in QEMU. In one session Chromium needed over six minutes to exit after its window closed. The viewer shows a timer while the process finishes. See [the editor](tests/evidence/vscode/arm64.png) and [the browser](tests/evidence/chromium/arm64.png) in the ARM64 viewer.
+
+Keep the pinned apps local. For offline setup, place the four [verified archives](tools/profiles/chromium/releases.ts) alongside the runtime downloads and pass `--from`. Chromium uses a distinct cache filename for each CPU.
 
 ## Run Python and Node.js
 
@@ -573,6 +654,8 @@ The [compatibility library](compat/flutter) selects Flutter's Skia Metal rendere
 ## Trace Mach-O dependencies
 
 ```sh
+bun mac.ts deps vscode --arch both
+bun mac.ts deps chromium --arch both
 bun mac.ts deps butterfly --arch both
 bun mac.ts deps "./dist/Orbit Atlas.app" --recipe recipes/orbit-atlas.json --arch both --json
 bun mac.ts inspect ./Example.app --deps --arch arm64

@@ -58,7 +58,7 @@ bun mac.ts inspect ./Example.app --deps --arch both
 
 The Bun commands use the existing LLVM inventory and `plistutil` for bundles. The last command reads one executable directly with the packaged Rust launcher and writes JSON. It needs Linux `openat2` and procfs. The same command works with a staged `mac`. Supply the bundle as `--root` to allow sibling frameworks. Without it, native inspection stays inside the input file's directory.
 
-`deps` follows each loader's run paths back through its importers, checks the requested CPU and lists embedded files outside the static graph separately. Use `--system <guest-directory>` to check absolute imports against a guest tree containing `System` and `usr`. Bun selects the matching managed Darling tree when available. With no tree those imports stay unchecked. Use `--framework-path <directory>` for real replacement frameworks. In the Bun commands a Flutter, Butterfly or UIKit recipe can instead model the wrappers planned for staging.
+`deps` follows each loader's run paths back through its importers, checks the requested CPU and lists embedded files outside the static graph separately. Use `--system <guest-directory>` to check absolute imports against a guest tree containing `System` and `usr`. Bun selects the matching managed Darling tree when available. With no tree those imports stay unchecked. Use `--framework-path <directory>` for real replacement frameworks. The Bun commands can model the wrappers planned for VS Code, Chromium, Butterfly, Flutter and UIKit. For example, run `bun mac.ts deps vscode --arch both` after setting up both CPU builds.
 
 Exit 1 means required imports or the selected entry failed inspection. Exit 2 means a usage or analysis error. Missing weak and lazy imports stay optional. A successful report can include unchecked imports. The report covers static dependencies, with system libraries as leaves. Runtime loads, prefix contents, VM pruning, symbol binding and signing still require separate checks.
 
@@ -86,6 +86,27 @@ Exit 1 means required imports or the selected entry failed inspection. Exit 2 me
 - To check both desktop CPUs from Intel Linux, run `bun mac.ts setup deephud --arch both --vm` and `bun mac.ts test deephud --arch both --artifacts ./results`. Repeat with `butterfly`. For ARM64 only, use `--arch arm64 --vm` in setup and `--vm` in test. The VM needs the ARM64 prerequisites above, Clang, `ld64.lld`, LLVM tools and `bsdtar`. Allow 8 GiB guest RAM, about 1.1 GiB for both cached images and 2 GiB temporary disk per job. The guest uses an isolated X display and a private session bus.
 - Use `bun mac.ts run butterfly --vm` on an Intel desktop for a live ARM64 window. Runner-built apps need their window recipe, for example `bun mac.ts run "./Trail Kit.app" --vm --recipe recipes/trail-kit.json`. Install `c++`, `pkg-config` and development files for Qt 6 Widgets, X11 and Xtst. This streams the main window only. The host sends mouse and keyboard events. The guest has no access to your display, clipboard, system tray or files. Quit in the app for its exit status. Closing the viewer discards the temporary session and returns 130.
 - Setup accepts `--from ./archives` for offline installation. Retain the pinned downloads directory including the guest Linux packages and ARM64 Bun zip. The VM uses its own copies of the runtime libraries. The ARM64 DeepHUD profile adapts WebKit thread storage and the ARM64 Butterfly profile allows longer Vulkan fence waits during software shader compilation.
+
+## VS Code and Chromium
+
+Install the desktop test tools above, Clang, `ld64.lld`, `llvm-lipo` and `bsdtar`. Setup verifies the downloaded archive and the full extracted app. Use the verified native macOS builds with a private Darling prefix.
+
+```sh
+bun mac.ts setup vscode
+bun mac.ts setup chromium
+bun mac.ts run vscode -- --version
+bun mac.ts run chromium -- --version
+bun mac.ts test vscode --artifacts ./results
+bun mac.ts test chromium --artifacts ./results
+```
+
+For an interactive native window use `bun mac.ts run vscode` or `bun mac.ts run chromium`. Both accept one local filename after `--`. The editor also accepts a directory. Staged launchers support the same arguments without Bun. VS Code skips the first-run sign-in walkthrough. The browser test uses local JavaScript. The editor test verifies an actual saved file. Use trusted files only. For VS Code extension development, pass existing paths through `--extensionDevelopmentPath` and `--extensionTestsPath` after `--`. The native launcher accepts both relative and absolute inputs. Authentication, camera, microphone, AI services and marketplace extensions are outside these checks.
+
+To try both native apps on the same file, copy `examples/desktop/preview.html` into a fresh working directory. From there, pass the copy to VS Code, change `const factor = 1;` to `const factor = 6;` and save. Open that file in Chromium. Select **Show result** to see **6 × 7 = 42** on a green background. This page works offline.
+
+For both CPUs on Intel Linux add `--arch both --vm` to each setup command and `--arch both` to each test. Allow 8 GiB of guest RAM and at least 4 GiB of temporary disk per job. Use `bun mac.ts run vscode --vm` or `bun mac.ts run chromium --vm` to open a fresh ARM64 session. The viewer accepts no app arguments or file transfers.
+
+Allow several minutes for these ARM64 windows to draw. **Waiting for app content** means the guest window has appeared but the controls have yet to draw. The viewer shows progress for up to five minutes after the first blank frame. In one test the editor stayed blank and ignored keyboard input. If that persists for several minutes after progress disappears, close the disposable viewer and start a new session. If the translated editor reports that the window is unresponsive during startup or shutdown, try **Keep Waiting**. Use Super+Q in the app to quit. Chromium may require holding the keys for several seconds. Once the app window disappears the viewer shows a shutdown timer. Allow up to eight minutes for the emulated browser to exit and three minutes for the editor. Closing the viewer itself discards the session and returns 130.
 
 ## Python and Node.js
 
@@ -169,9 +190,19 @@ For native use, omit `--arch both` and `--vm` and skip the last command. The two
 
 After the corresponding setup above, use `bun mac.ts check examples/rust-app --recipe recipes/color-notes.json --artifacts ./results` for a temporary build, signature verification and window test. Add `--arch both` on Intel Linux to test the same universal product on Intel and translated ARM64. The report retains the verification details and test results. Use `build` for a product you want to keep. The sample recipes also cover the Rust CLI, Tauri, Flutter and iOS projects. Only build source code you trust.
 
-To verify a full installation on Intel Linux, run `bun tests/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 88 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow tens of minutes for the guests. Use `bun tests/verify.ts --recheck ./results/full-run` to validate those saved reports and hashes with the same toolkit. This reads existing evidence without booting a VM or running the applications.
+To verify a full installation on Intel Linux, run `bun tests/verify.ts ./results/full-run`. Choose a new directory. This requires both CPU builds, all of the dependencies above and the iOS prerequisites below. It checks 92 jobs, verifies saved hashes, and records individual reports and a combined `summary.json`. Allow an hour or more for the full run under emulation. Use `bun tests/verify.ts --recheck ./results/full-run` to validate those saved reports and hashes with the same toolkit. This reads existing evidence without booting a VM or running the applications.
 
-Run `bun tests/verify-launch.ts` on a full two-CPU toolkit to check the staged probe, Qt counter, relocation and rejection of altered files. Add `--vm` on Intel Linux to compare the two ripgrep builds and collect a resource archive from macOS AAPT2. Add `--cli-tools` to round-trip a SQLite database, compress and query its exported JSON with Zstandard and jq, run compiled Lua bytecode and reject a modified dependency. Combine it with `--vm` to transfer the database, archive and bytecode between CPUs. Add `--interpreters` to check Python and Node.js after relocation and reject a changed Python library ZIP. With `--vm`, Node.js reads the other CPU's compressed Python report. Add `--ffmpeg` to check FLAC, PCM, H.264 and AAC with both media commands and reject a changed library. The harness restricts the staged process's executable search path to QEMU.
+Run `bun tests/verify-launch.ts` with a full two-CPU toolkit to check the probe, Qt counter and relocated packages. It limits executable lookup to QEMU and checks that verification and launch both reject an altered payload. The following options add checks. The `--vm` option requires x86_64 Linux.
+
+| Options | Additional checks |
+| --- | --- |
+| `--chromium-apps` | Check both native versions, Chromium's DOM output and VS Code's CLI. Save a file with an editor extension and verify that Chromium renders the same text. Reject a modified editor script. Requires Xvfb and `dbus-run-session`. |
+| `--vm` | Compare native and ARM64 ripgrep results and verify an archive collected from ARM64 AAPT2. |
+| `--cli-tools` | Round-trip a SQLite database, compress and query its JSON export with Zstandard and jq, run compiled Lua bytecode and reject a modified dependency. Add `--vm` to exchange files between CPUs. |
+| `--interpreters` | Check Python and Node.js after relocation and reject a changed Python library ZIP. Add `--vm` to read each CPU's compressed Python report with the other CPU's Node.js. |
+| `--ffmpeg` | Check FLAC, PCM, H.264 and AAC with both media commands and reject a changed library. Add `--vm` for a 96,000-byte audio transfer. |
+
+For an experimental ARM64 extension test, run `bun tests/vscode-extension.ts` on x86_64 Linux after `bun mac.ts setup vscode --arch both --vm`. It runs in a disposable guest and checks the document returned by the editor. Allow up to 25 minutes. The extension host can exit during startup even when the editor reports success, so this check is separate from the main suite.
 
 Full ARM64 window packages include a native Linux guest session supervisor. The Bun worker in the guest is used only for automated desktop tests. Interactive runs use the compiled supervisor and the private display client.
 
