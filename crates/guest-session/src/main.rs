@@ -21,7 +21,8 @@ impl Drop for Process {
 }
 
 fn status(code: ExitStatus) -> i32 {
-  code.code()
+  code
+    .code()
     .unwrap_or_else(|| 128 + code.signal().unwrap_or(1))
 }
 
@@ -63,7 +64,7 @@ fn find_window(app: &mut Child, title: &str) -> io::Result<String> {
   Err(Error::other("timed out waiting for a visible window"))
 }
 
-fn serve(title: &str, args: &[String]) -> io::Result<i32> {
+fn serve(title: &str, args: &[String], grace: Duration) -> io::Result<i32> {
   let mut app = Process(
     Command::new("darling")
       .arg("exec")
@@ -102,27 +103,38 @@ fn serve(title: &str, args: &[String]) -> io::Result<i32> {
       if !code.success() {
         return Err(Error::other("display channel stopped"));
       }
-      // Chromium can take over 30 seconds to finish quitting under
-      // translation. Keep waiting for the real process status after
-      // the X window goes away, with a limit for apps left running.
-      deadline = Some(Instant::now() + Duration::from_secs(180));
+      // Start the deadline when the display client reports the window
+      // closed. An interactive session can otherwise run indefinitely.
+      deadline = Some(Instant::now() + grace);
     }
     sleep(Duration::from_millis(100));
   }
 }
 
+fn launch(args: &[String]) -> io::Result<(&str, &[String], Duration)> {
+  let invalid = || Error::other("invalid guest session");
+  let [mode, title, command @ ..] = args else {
+    return Err(invalid());
+  };
+  // The translated browser took 384 seconds to exit after its last
+  // window closed. Keep the usual three-minute limit for other apps.
+  let (command, seconds) = match command {
+    [flag, rest @ ..] if flag == "--chromium" => (rest, 480),
+    _ => (command, 180),
+  };
+  if mode != "live" || command.len() < 3 || command[0] != "darling" || command[1] != "exec" {
+    return Err(invalid());
+  }
+  Ok((title, &command[2..], Duration::from_secs(seconds)))
+}
+
 fn session() -> io::Result<i32> {
   let args = env::args().skip(1).collect::<Vec<_>>();
-  if args.len() < 5
-    || args[0] != "live"
-    || args[2] != "darling"
-    || args[3] != "exec"
-    || env::var_os("DISPLAY").is_none()
-    || env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
-  {
+  let (title, command, grace) = launch(&args)?;
+  if env::var_os("DISPLAY").is_none() || env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
     return Err(Error::other("invalid guest session"));
   }
-  let result = serve(&args[1], &args[4..]);
+  let result = serve(title, command, grace);
   let stopped = Command::new("darling")
     .arg("shutdown")
     .stdout(Stdio::null())
@@ -151,6 +163,30 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn browser_grace_is_a_session_option_only() {
+    let mut args = ["live", "New Tab", "darling", "exec", "app", "--chromium"]
+      .map(String::from)
+      .to_vec();
+    let (title, command, grace) = launch(&args).unwrap();
+    assert_eq!(title, "New Tab");
+    assert_eq!(command, ["app", "--chromium"]);
+    assert_eq!(grace.as_secs(), 180);
+
+    args.insert(2, "--chromium".into());
+    let (_, command, grace) = launch(&args).unwrap();
+    assert_eq!(command, ["app", "--chromium"]);
+    assert_eq!(grace.as_secs(), 480);
+    for end in 0..6 {
+      assert!(launch(&args[..end]).is_err());
+    }
+    args[2] = "--other".into();
+    assert!(launch(&args).is_err());
+    args[2] = "--chromium".into();
+    args[4] = "shell".into();
+    assert!(launch(&args).is_err());
+  }
 
   #[test]
   fn title_is_literal_and_cpu_specific() {

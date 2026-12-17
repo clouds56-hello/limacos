@@ -270,10 +270,14 @@ function withImage<T>(
   }
 }
 
+export function sessionArgs(title: string, profile: DesktopProgram["profile"]) {
+  return profile === "chromium" ? ["live", title, "--chromium"] : ["live", title];
+}
+
 export function stageArmGuest(
   directory: string, guest: ArmGuest, program: GuestProgram, graphics?: "metal" | { viewer: string },
 ) {
-  const cases = typeof graphics === "object" ? [["live", graphics.viewer]] : [];
+  const cases = typeof graphics === "object" && "profile" in program ? [sessionArgs(graphics.viewer, program.profile)] : [];
   withImage(guest, program, undefined, cases, [], [0], graphics, (scratch, boot) => {
     const kernel = join(directory, "kernel");
     copyFileSync(guest.kernel, kernel);

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { decodeGuest } from "./guest";
+import { decodeGuest, sessionArgs } from "./guest";
 
 const sample = [
   "boot messages",
@@ -43,4 +43,10 @@ test("incomplete or repeated guest results and wrong architectures fail closed",
   expect(() => decodeGuest("MR1 TIMEOUT\n" + sample, 1, 1)).toThrow("timed out");
   expect(() => decodeGuest("MR1 ERROR 0 4 74657374\nMR1 END 1", 1, 1)).toThrow("test");
   expect(() => decodeGuest("MR1 DESKTOP 1 4 74657374\nMR1 END 1", 2, 14)).toThrow("desktop worker failed. test");
+});
+
+test("only the interactive Chromium guest requests extra time for shutdown", () => {
+  expect(sessionArgs("New Tab", "chromium")).toEqual(["live", "New Tab", "--chromium"]);
+  expect(sessionArgs("New Tab", "window")).toEqual(["live", "New Tab"]);
+  expect(sessionArgs("Visual Studio Code", "vscode")).toEqual(["live", "Visual Studio Code"]);
 });
