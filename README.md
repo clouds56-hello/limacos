@@ -337,7 +337,7 @@ xvfb-run -a dbus-run-session -- ./dist/browser/mac -- --headless --dump-dom \
   'data:text/html,<p>pending</p><script>document.querySelector("p").textContent=6*7</script>'
 ```
 
-For [both CPUs](#test-both-desktop-architectures), add `--arch both --vm` to setup and `--arch both` to stage. Use `--vm` on the resulting launcher for a fresh, interactive ARM64 session with no app arguments or host file transfers. Expect slow redraws. The editor test took about 10 to 19 minutes in QEMU. In one session Chromium needed over six minutes to exit after its window closed. The viewer shows a timer while the process finishes. See [the editor](tests/evidence/vscode/arm64.png) and [the browser](tests/evidence/chromium/arm64.png) in the ARM64 viewer.
+For [both CPUs](#test-both-desktop-architectures), add `--arch both --vm` to setup and `--arch both` to stage. Use `--vm` on the resulting launcher for a fresh, interactive ARM64 session with no app arguments or host file transfers. Expect slow redraws. We saw the editor test take between 6 and 19 minutes in QEMU. In one session Chromium needed over six minutes to exit after its window closed. The viewer shows a timer while the process finishes. See [text typed into VS Code](tests/evidence/vscode/arm64.png) and [the Chromium address bar](tests/evidence/chromium/arm64.png) in the ARM64 viewer.
 
 Keep the pinned apps local. For offline setup, place the four [verified archives](tools/profiles/chromium/releases.ts) alongside the runtime downloads and pass `--from`. Chromium uses a distinct cache filename for each CPU.
 

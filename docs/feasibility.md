@@ -132,6 +132,15 @@ In a separate run, ARM64 FFmpeg produced a two-second MP4 with 320×180 H.264 vi
 
 We ran both applications on x86_64 Linux with Darling, using native execution for the Intel builds and an ARM64 Linux guest in QEMU for the ARM builds. The [walkthrough](../README.md#run-vs-code-and-chromium) includes a local edit, save and browser preview.
 
+One focused run of `bun tests/verify.ts --chromium-apps ./results/editor-browser` took 9 minutes 19 seconds. These are elapsed times per test, including startup and shutdown. Emulation speed varied with host load.
+
+| Desktop test | Intel | Translated ARM64 |
+| --- | ---: | ---: |
+| VS Code opened a file, typed and saved `hello from macos 42` | 23 s | 362 s |
+| Chromium displayed the result of a button click | 18 s | 149 s |
+
+Both editors saved identical bytes and both browsers reported `42` in the title. All four processes exited normally. The source and prepared toolkit each [rechecked](../tests/verify.ts) the ten saved files, including eight screenshots.
+
 The [release profiles](../tools/profiles/chromium/releases.ts) pin the macOS archives, executable, embedded framework and extracted file tree separately for each CPU. We matched both VS Code 1.151.0 SHA-256 values to Microsoft's update metadata. We compared both Chromium 162.0.8221.0 archives against the object sizes and MD5 values for [snapshot 1774533](https://www.chromium.org/getting-involved/download-chromium/) before pinning their SHA-256 values. The staged app contains the original vendor files. The launcher verifies the manifest on each invocation, including JavaScript and helper apps.
 
 | App | Linked images | Resolved imports | Private frameworks | Additional embedded images on Intel / ARM64 |
@@ -165,7 +174,7 @@ We tried the editor's redraw scheduling in two experimental Chromium runs. Both 
 
 The [Qt viewer](../native/display/viewer.cpp) initially switched to the editor as soon as any two raw pixels differed. A nearly empty frame triggered that check, and the window then stayed dark for almost three minutes. For these two apps the viewer now [looks for rows with text or icon detail](../native/display/first-paint.h), ignoring the fourth byte of each X11 pixel. After five minutes it shows the frame even if the toolbar is missing. Other apps keep the original 30-second limit.
 
-In a new profile, VS Code's sign-in walkthrough could cover the editor each time the VM booted. The launcher uses the editor's own `--skip-welcome` flag. We opened [a new document in the ARM64 viewer](../tests/evidence/vscode/arm64.png) with Command+N. Neither interactive package needs Bun. One launch stayed blank after the five-minute fallback and failed to respond to Command+Q. The next launch of that package displayed the workbench after 314 seconds, opened `Untitled-1` and exited 0 about 45 seconds after Command+Q.
+In a new profile, VS Code's sign-in walkthrough could cover the editor each time the VM booted. The launcher uses the editor's own `--skip-welcome` flag. In the staged ARM64 viewer we opened an untitled document with Command+N and [typed a line of Rust](../tests/evidence/vscode/arm64.png) in plain text mode. We checked that the line appeared, selected the text with Command+A, cleared it with Backspace and quit normally. Neither interactive package needs Bun. One launch stayed blank after the five-minute fallback and failed to respond to Command+Q. The next launch of that package displayed the workbench after 314 seconds, opened `Untitled-1` and exited 0 about 45 seconds after Command+Q.
 
 The editor test gives its IPC socket a short name through a private link to disk-backed storage. It waits for the insertion cursor, types a line, presses Command+S, then verifies the visible text and saved file independently. A highlighted line alone appeared too early in one guest run and the editor missed the first three characters. The [native launcher test](../tests/verify-launch.ts) also checks the editor CLI's version, help and a local extension listing without a host JavaScript runtime. We observed failures loading some optional services, including the Copilot runtime.
 
