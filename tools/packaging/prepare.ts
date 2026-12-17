@@ -28,6 +28,7 @@ export function prepare(path: string, archs: Arch[], health: Health, window: boo
       "tests/verify.ts", "tests/verify-launch.ts", "tests/verify-probe.ts",
       "tests/vscode-extension.ts",
       "tests/fixtures/vscode/package.json", "tests/fixtures/vscode/extension.js", "tests/fixtures/vscode/suite.js",
+      "examples/desktop/preview.html",
       "examples/interpreters/orders.json", "examples/interpreters/totals.py",
       "examples/interpreters/totals.mjs", "examples/interpreters/aggregate.cjs",
       "examples/rust-cli/Cargo.toml", "examples/rust-cli/Cargo.lock", "examples/rust-cli/src",

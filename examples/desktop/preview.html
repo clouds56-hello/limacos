@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Local preview</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #152749;
+        color: white;
+        font: 1rem Helvetica, sans-serif;
+      }
+      main { width: min(85%, 44rem) }
+      p { font-weight: bold; letter-spacing: 0.15em }
+      h1 { font-size: clamp(2rem, 5vw, 3.5rem); margin: 0.5em 0 }
+      output { display: block; font: bold clamp(2rem, 8vw, 5rem) monospace; margin-bottom: 0.5em }
+      button {
+        padding: 1em 2em;
+        background: #5ce7ce;
+        color: #102243;
+        border: none;
+        border-radius: 0.5em;
+        font: bold 1.25rem Helvetica, sans-serif;
+        cursor: pointer;
+      }
+      button:focus-visible { outline: 3px solid white; outline-offset: 5px }
+      button:hover { text-decoration: underline }
+      body.solved { background: #0e735d }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p>LOCAL PREVIEW</p>
+      <h1>What did the editor save?</h1>
+      <output></output>
+      <button type="button">Show result</button>
+    </main>
+    <script>
+      const factor = 1;
+      const answer = factor * 7;
+      const output = document.querySelector("output");
+      const button = document.querySelector("button");
+
+      function show(solved) {
+        output.textContent = factor + " × 7 = " + (solved ? answer : "?");
+        button.textContent = solved ? "Reset" : "Show result";
+        document.title = (solved ? "Verified " : "Preview ") + answer;
+        document.body.classList.toggle("solved", solved);
+      }
+
+      button.onclick = () => show(!document.body.classList.contains("solved"));
+      show(false);
+    </script>
+  </body>
+</html>

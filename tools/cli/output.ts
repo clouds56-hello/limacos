@@ -11,7 +11,7 @@ export const help = `Build and test macOS and selected iOS applications on Linux
   bun mac.ts setup desktop [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup flutter [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup metal [--arch native|both] [--vm] [--from directory] [--json]
-  bun mac.ts setup butterfly|vscode|chromium [--arch native|both] [--vm] [--from directory] [--json]
+  bun mac.ts setup <butterfly|vscode|chromium> [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup deephud [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ripgrep [--arch native|both] [--vm] [--from directory] [--json]
   bun mac.ts setup ffmpeg [--arch native|both] [--vm] [--from directory] [--json]
@@ -75,6 +75,9 @@ Examples
   bun mac.ts test interpreters --arch both
   bun mac.ts run python -- -c 'import sys; print(sys.platform)'
   bun mac.ts run node --vm -- -p 'process.arch'
+  bun mac.ts run vscode -- ./README.md
+  bun mac.ts run chromium -- ./examples/desktop/preview.html
+  bun mac.ts test chromium --arch both --artifacts ./results
   bun mac.ts run jq -- '.[]' data.json
   bun mac.ts test ffmpeg --arch both
   bun mac.ts run ffprobe -- -v error -show_streams sample.mp4
