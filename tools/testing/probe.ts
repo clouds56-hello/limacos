@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { probeDir as root, hostArch, type Arch } from "../core/platform";
 import { packagedAapt, sha256 } from "../build/probe";
 import { capture, temporary, type Evidence } from "../core/process";
-import type { Launch } from "../profiles/recipe";
+import { captureNative, type NativeLaunch } from "./native";
 import type { decodeGuest } from "../arm64/guest";
 import type { Suite } from "../planning/target";
 
@@ -113,13 +113,13 @@ function checkAapt(ctx: Context, live: boolean, file?: string) {
 type VmWorkload = (cwd: string, cases: string[][], outputs: string[]) => ReturnType<typeof decodeGuest>;
 type Command = (args: string[], cwd: string) => ReturnType<typeof capture>;
 
-export function verifyDarlingAapt(launch: Launch | VmWorkload, arch: Arch, report: Evidence, artifacts: string | undefined,
+export function verifyDarlingAapt(launch: NativeLaunch | VmWorkload, arch: Arch, report: Evidence, artifacts: string | undefined,
   live: boolean, inputSha256: string) {
   report.inputSha256 = inputSha256;
   temporary(scratch => {
     const ctx = context(arch, [], scratch, report, artifacts);
     if (typeof launch === "function") compareAapt(ctx, live, { vm: launch });
-    else compareAapt(ctx, live, (args, cwd) => capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000));
+    else compareAapt(ctx, live, (args, cwd) => captureNative(launch, cwd, args));
   });
 }
 

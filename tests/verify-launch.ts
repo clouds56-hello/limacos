@@ -13,7 +13,7 @@ import { codeRevision, releases } from "../tools/profiles/chromium/releases";
 import { readTotals, totals } from "../tools/profiles/interpreters/checks";
 import { installation, verifyDarling } from "../tools/setup/darling";
 import { fileHash, runnerHome } from "../tools/setup/download";
-import { stopTestDesktop } from "../tools/testing/desktop";
+import { stopTestSession } from "../tools/testing/native";
 import { prepareExtension } from "./vscode-extension";
 
 function makeStager(work: string, vm: boolean) {
@@ -62,7 +62,7 @@ function makeStager(work: string, vm: boolean) {
       });
       if (result.exitCode !== 0 || result.exitedDueToTimeout) {
         const arch = hostArch();
-        stopTestDesktop(verifyDarling(installation(arch), arch).launcher, prefix, env);
+        stopTestSession(verifyDarling(installation(arch), arch).launcher, prefix, env);
         if (result.exitedDueToTimeout) throw new Error(name + " display command timed out");
       }
       assert.equal(result.exitCode, 0, name + " display command failed. " + result.stderr.toString().slice(-500));

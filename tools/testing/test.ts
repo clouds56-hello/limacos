@@ -1,18 +1,19 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { verify, verifyDarlingAapt } from "./probe";
 import { virtualCli, virtualMetal } from "./guest";
 import { withNative } from "../packaging/stage";
 import { verifyDesktop } from "./desktop";
 import { buildProbe } from "../build/probe";
-import { capture, evidence, temporary, type Evidence } from "../core/process";
+import { evidence, temporary, type Evidence } from "../core/process";
 import { matchCommand } from "../profiles/registry";
 import type { Health } from "../core/doctor";
 import type { Plan, Job } from "../planning/plan";
 import type { verifyStandalone } from "../build/signature";
 import type { verifyBundle } from "../build/app";
-import { checkRecipe, type Launch } from "../profiles/recipe";
+import { captureNative, stopTestSession, type NativeLaunch } from "./native";
+import { checkRecipe } from "../profiles/recipe";
 import { forDisplay } from "../core/privacy";
 
 type Result = Plan & Evidence & {
@@ -30,8 +31,8 @@ type TestOptions = {
 };
 
 export function runTests(jobs: Job[], health: Health, options: TestOptions = {}) {
-  // Native Darling prefixes are large. Give the verified CLI workflows one
-  // disposable prefix for the run, while preserving explicit user prefixes.
+  // Native Darling prefixes are large. Share a disposable prefix while
+  // CLI checks pass, leaving explicitly selected prefixes alone.
   const disposable = jobs.some(({ plan }) => plan.cliCommand && !plan.vm && !plan.prefix && !plan.missing.length);
   return disposable ? temporary(dir => runJobs(jobs, health, options, join(dir, "prefix")))
     : runJobs(jobs, health, options);
@@ -54,17 +55,18 @@ function runJobs(jobs: Job[], health: Health, { destination, verification, onSta
     onStart?.(plan, results.length);
     if (plan.missing.length) continue;
     const start = performance.now();
+    const testPrefix = plan.cliCommand && !plan.prefix && !plan.vm ? prefix : undefined;
     try {
       const dir = artifacts && join(artifacts, arch, recipe?.id ?? plan.name);
       if (dir) mkdirSync(dir, { recursive: true });
-      const local = prefix && plan.cliCommand && !plan.prefix && !plan.vm
-        ? { ...job, plan: { ...plan, prefix } } : job;
-      const native = <T>(fn: (launch: Launch) => T) => withNative(local, health, [], {}, (cmd, env) => fn({ cmd, env }));
+      const local = testPrefix ? { ...job, plan: { ...plan, prefix: testPrefix } } : job;
+      const native = <T>(fn: (launch: NativeLaunch) => T) => withNative(local, health, [], {}, (cmd, env) =>
+        fn({ cmd, env, managed: Boolean(plan.managedBuild) }));
       if (plan.compatibility || recipe?.window) {
         verifyDesktop(job, health, item, dir);
       } else if (plan.metal) {
         const result = plan.vm ? virtualMetal(plan) : native(launch =>
-          temporary(work => capture(launch.cmd, work, launch.env, undefined, 60_000)));
+          temporary(work => captureNative(launch, work)));
         const expected = "Metal blit completed. Matched 4096 bytes.";
         if (result.status !== 0 || result.stdout.toString().trim() !== expected) {
           throw new Error("Metal exited with " + result.status + ". " + result.stdout + result.stderr.toString().slice(-512));
@@ -83,7 +85,7 @@ function runJobs(jobs: Job[], health: Health, { destination, verification, onSta
           item.inputSha256 = plan.sha256;
           const run = (cwd: string, cases: string[][]) => plan.vm ? virtualCli(plan, cwd, cases, []).cases
             : native(launch =>
-              cases.map(args => capture([...launch.cmd, ...args], cwd, launch.env, undefined, 60_000)));
+              cases.map(args => captureNative(launch, cwd, args)));
           command.verify({ host: health.host, arch }, run, item, dir);
         } else if (plan.vm) {
           verifyDarlingAapt((cwd, cases, outputs) => virtualCli(plan, cwd, cases, outputs),
@@ -110,6 +112,12 @@ function runJobs(jobs: Job[], health: Health, { destination, verification, onSta
     } catch (error) {
       item.status = "failed";
       item.error = error instanceof Error ? error.message : String(error);
+      if (testPrefix) {
+        // A failed initialization can leave a partial copy. Keep it out of
+        // subsequent CLI checks. Explicit user prefixes never enter here.
+        stopTestSession(health.managed?.launcher, testPrefix, { PATH: process.env.PATH });
+        prefix = join(dirname(testPrefix), "prefix-" + results.length);
+      }
     } finally {
       item.elapsedMs = Math.round(performance.now() - start);
     }
