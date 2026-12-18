@@ -59,13 +59,28 @@ export function discardPrompt(image: Image) {
 
 export const stroke: [number, number][] = [];
 for (let i = 0; i <= 8; i++) stroke.push([231 + 13 * i, 285 + 14 * i]);
+export const corner = stroke.length - 1;
 for (let i = 1; i <= 15; i++) stroke.push([335 + 15 * i, 397 - 14 * i]);
+
+// Butterfly smooths the stroke, and X11 can coalesce motion events.
+function nearInk(image: Image, [x, y]: [number, number]) {
+  return dark(image, x - 10, y - 10, 21, 21) >= 4;
+}
+
+function firstArm(image: Image) {
+  return stroke.slice(0, corner + 1).filter(point => nearInk(image, point)).length >= 6;
+}
+
+// While the pen is down, the smoothed line can lag one point behind
+// the cursor. Require ink near the bend before reversing direction.
+export function reachedCorner(image: Image) {
+  return pen(image) && firstArm(image) &&
+    (nearInk(image, stroke[corner - 1]) || nearInk(image, stroke[corner]));
+}
 
 export function drawn(image: Image) {
   if (!pen(image)) return false;
   const ink = dark(image, 160, 148, 500, 320);
   if (ink < 450 || ink > 3200) return false;
-  // The application smooths the stroke, and X11 can coalesce motion events.
-  const near = ([x, y]: [number, number]) => dark(image, x - 10, y - 10, 21, 21) >= 4;
-  return stroke.slice(0, 9).filter(near).length >= 6 && stroke.slice(9).filter(near).length >= 12;
+  return firstArm(image) && stroke.slice(corner + 1).filter(point => nearInk(image, point)).length >= 12;
 }

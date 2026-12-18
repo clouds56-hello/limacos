@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { capture } from "../core/process";
 import { packFrame, readWindow, toPng, type Frame } from "./frame";
 import { active, compactHovered, digits, partialRecovery, pausedTimer, ready, recoveryDialog, savedTimer } from "../profiles/deephud/timer";
-import { discardPrompt, drawn, editor, pen, stroke, templates } from "../profiles/butterfly/canvas";
+import { corner, discardPrompt, drawn, editor, pen, reachedCorner, stroke, templates } from "../profiles/butterfly/canvas";
 import { isChromiumApp } from "../profiles/chromium/releases";
 import {
   checkEditor, chromiumExit, control, extensionDocument, fixture, keepWaiting, modifiedTab, titles, typedText,
@@ -297,8 +297,15 @@ async function desktop(phase: string, cmd: string[], alias?: string) {
       save(await frame("the pen palette", blank), "canvas");
       const move = ([x, y]: [number, number]) => ["mousemove", "--window", id, String(x), String(y), "sleep",
         translated ? (y === 397 ? "3.25" : "1.25") : "0.10"];
-      command(["xdotool", ...move(stroke[0]), "mousedown", "1", ...stroke.slice(1).flatMap(move),
-        "mouseup", "1", "mousemove", "--window", id, "650", "270"]);
+      const down = [...move(stroke[0]), "mousedown", "1", ...stroke.slice(1, corner + 1).flatMap(move)];
+      const up = [...stroke.slice(corner + 1).flatMap(move), "mouseup", "1", "mousemove", "--window", id, "650", "270"];
+      if (translated) {
+        command(["xdotool", ...down]);
+        await frame("ink at the bend of the check mark", reachedCorner, 15_000);
+        command(["xdotool", ...up]);
+      } else {
+        command(["xdotool", ...down, ...up]);
+      }
       save(await frame("a check mark on the canvas", drawn, 25_000), "stroke");
       click(610, 29);
       save(await frame("Undo to restore the blank canvas", blank), "undo");

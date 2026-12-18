@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isButterfly } from "./profile";
-import { discardPrompt, drawn, editor, pen, templates } from "./canvas";
+import { corner, discardPrompt, drawn, editor, pen, reachedCorner, stroke, templates } from "./canvas";
 import type { Target } from "../../planning/target";
 import { temporary } from "../../core/process";
 import { readRecipe } from "../recipe";
@@ -50,7 +50,9 @@ test.skipIf(!Bun.which("magick"))("real Butterfly frames distinguish the toolbar
   }
   expect(editor(plain)).toBe(false);
   expect(editor(blank) && pen(blank)).toBe(true);
+  expect(reachedCorner(blank)).toBe(false);
   expect(drawn(blank)).toBe(false);
+  expect(reachedCorner(mark)).toBe(true);
   expect(drawn(mark)).toBe(true);
   expect(editor(mark)).toBe(false);
   expect(editor(undo) && pen(undo)).toBe(true);
@@ -58,7 +60,24 @@ test.skipIf(!Bun.which("magick"))("real Butterfly frames distinguish the toolbar
   for (const shot of [home, blank, mark, undo]) expect(discardPrompt(shot)).toBe(false);
   // Missing the first arm must fail even when the longer arm has enough ink.
   for (let y = 148; y < 470; y++) mark.pixels.fill(255, 3 * y * 800, 3 * (y * 800 + 335));
+  expect(reachedCorner(mark)).toBe(false);
   expect(drawn(mark)).toBe(false);
   blank.pixels.fill(255);
   expect(editor(blank) || templates(blank) || drawn(blank) || discardPrompt(blank)).toBe(false);
+});
+
+test("the pointer can turn only after the first arm reaches the bend", () => {
+  const frame = { width: 800, height: 600, pixels: Buffer.alloc(800 * 600 * 3, 255) };
+  const offset = (x: number, y: number) => 3 * (y * frame.width + x);
+  frame.pixels.set([240, 32, 32], offset(224, 108));
+  frame.pixels.set([32, 176, 195], offset(704, 108));
+  // Emulated Flutter painted three, then six, then eight points while
+  // the button was down. Six points alone do not establish the bend.
+  for (let i = 0; i < corner; i++) {
+    const [x, y] = stroke[i];
+    const start = offset(x, y);
+    frame.pixels.fill(0, start, start + 12);
+    expect(reachedCorner(frame)).toBe(i === corner - 1);
+  }
+  expect(drawn(frame)).toBe(false);
 });
