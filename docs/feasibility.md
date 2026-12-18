@@ -141,6 +141,10 @@ One focused run of `bun tests/verify.ts --chromium-apps ./results/editor-browser
 
 Both editors saved identical bytes and both browsers reported `42` in the title. All four processes exited normally. The source and prepared toolkit each [rechecked](../tests/verify.ts) the ten saved files, including eight screenshots.
 
+A separate [full installation run](../README.md#verify-a-full-installation) passed all 92 jobs in about 77 minutes, with 46 jobs per architecture. Both verifiers confirmed 324 checks and matched all 195 saved output hashes. In that run VS Code took 26 seconds on Intel and 326 seconds under translation. Chromium took 22 and 102 seconds respectively. Earlier runs on a busy host encountered timeouts in several GUI tests.
+
+A successful exit does not guarantee that every Darling helper has stopped. After that full run, six idle `mldr` processes still had working directories in deleted test folders. We confirmed their executable and exact disposable directory before stopping them.
+
 The [release profiles](../tools/profiles/chromium/releases.ts) pin the macOS archives, executable, embedded framework and extracted file tree separately for each CPU. We matched both VS Code 1.151.0 SHA-256 values to Microsoft's update metadata. We compared both Chromium 162.0.8221.0 archives against the object sizes and MD5 values for [snapshot 1774533](https://www.chromium.org/getting-involved/download-chromium/) before pinning their SHA-256 values. The staged app contains the original vendor files. The launcher verifies the manifest on each invocation, including JavaScript and helper apps.
 
 | App | Linked images | Resolved imports | Private frameworks | Additional embedded images on Intel / ARM64 |
